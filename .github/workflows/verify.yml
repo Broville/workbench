@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .tmp
-          node scripts/workshop-fixture.mjs .tmp/native-ci.json
+          node scripts/pm-fixture.mjs .tmp/native-ci.json
           node server/local.mjs --port 8766 --data .tmp/native-ci.json > .tmp/native-ci.log 2>&1 &
           service=$!
           trap 'kill "$service" 2>/dev/null || true' EXIT

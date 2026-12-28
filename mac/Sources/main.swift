@@ -201,6 +201,29 @@ import UniformTypeIdentifiers
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}
+    if let r=m.state.pmReviews?.first(where:{$0.source.provider=="github"}),let blank=m.state.pmReviews?.first(where:{$0.source.provider=="local"}),let q=m.state.questions?.first(where:{$0.responseType=="choice"}),let textQuestion=m.state.questions?.first(where:{$0.responseType=="text"}){
+        verify(r.status=="pending" && r.source.issueNumber==42 && r.source.prUrl.hasSuffix("/pull/43") && r.candidate.count==40,"native exact synthetic PM and designated PR decoded")
+        verify(r.changes.count>0 && r.whatToTest.count>0 && r.checks.count>0 && !r.appUrl.isEmpty,"native structured Showcase sections")
+        do{
+            guard let meta=m.state.artifactBindings?.first(where:{r.artifactIds.contains($0.id)}) else{fatalError("PM fixture attachment")}
+            let bytes=try await m.client().privateArtifact(meta,download:true);verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil,"native PM original verified preview")
+            let d=NativeAttachmentDraft();d.add([try nativeFile("Fictional-PM-Feedback.jpg",bytes)])
+            guard let files=await m.upload(d,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{fatalError("native PM feedback upload")}
+            let feedback=await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":"changes_requested","grade":"A++","notes":"Fictional exact feedback","artifactIds":files.map(\.id)])
+            verify(feedback && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.mergeAuthorized==false,"native A++ request changes never approves")
+            let pmChecks:[[String:Any]]=[["label":"Fixture check","status":"passed","required":true,"evidenceUrl":"https://example.com/fixture-check"]]
+            let revised=await m.write("pm.publish",["projectId":r.projectId,"issueId":r.issueId,"revision":2,"candidate":r.candidate,"title":"Revised Fictional PM","description":"## Goal\nFictional revision","changes":["Fictional correction"],"whatToTest":["Verify exact revision"],"checks":pmChecks,"limitations":[String](),"appUrl":r.appUrl,"guideUrl":r.guideUrl,"artifactIds":[String](),"mergeAfterPM":true,"evidenceUrl":r.evidenceUrl])
+            guard let next=m.state.pmReviews?.first(where:{$0.issueId==r.issueId && $0.revision==2}) else{fatalError("native PM revision")}
+            verify(revised && next.previousId==r.id && next.source.prUrl==r.source.prUrl,"native same issue and designated PR revision")
+            let approved=await m.write("pm.decide",["projectId":next.projectId,"issueId":next.issueId,"id":next.id,"revision":next.revision,"candidate":next.candidate,"outcome":"approved","grade":"B+","notes":"Fictional approval","artifactIds":[String]()])
+            await m.refresh();verify(approved && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.grade=="B+" && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.productionAuthorized==false && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.grade=="A++","native B+ approves exact PM and retains prior grade")
+            let ungraded=await m.write("pm.decide",["projectId":blank.projectId,"issueId":blank.issueId,"id":blank.id,"revision":blank.revision,"candidate":blank.candidate,"outcome":"approved","grade":"","notes":"","artifactIds":[String]()])
+            verify(ungraded && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.grade=="" && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.mergeAuthorized==false,"native optional blank grade and local source has no merge authority")
+            let answer=await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":q.options.first!.id,"response":"Fictional answer"])
+            let free=await m.write("question.respond",["projectId":textQuestion.projectId,"id":textQuestion.id,"optionId":"","response":"Fictional text"])
+            verify(answer && free && m.state.questions?.first(where:{$0.id==q.id})?.status=="answered" && m.state.questions?.first(where:{$0.id==textQuestion.id})?.response?.text=="Fictional text","native explicit choice and free-text responses")
+        }catch{fatalError("native PM qualification: "+error.localizedDescription)}
+    }else{fatalError("native structured review fixture missing")}
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{
@@ -222,6 +245,8 @@ import UniformTypeIdentifiers
     }
     if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
     if let r=m.state.reviews.first(where:{$0.mode=="workshop"}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}
+    if let r=m.state.pmReviews?.first{m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden PM Showcase layout")}
+    if let q=m.state.questions?.first{m.selectReview(q.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==q.id,"actual native hidden question layout")}
     window.contentView=nil;window.close()
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{

@@ -16,6 +16,7 @@ const q=(s,id="atlas")=>s.projects.find(p=>p.id===id).queueControl;
 const queueAct=(s,type,issueId,extra={})=>act(s,type,{projectId:"atlas",queueRevision:q(s).revision,issueId,...extra});
 const report=(type,i,op,reportId,extra={})=>({type,reportId,projectId:i.projectId,issueId:i.id,observedAt:now,op,draftRevision:i.draftRevision,...extra});
 const send=(s,i,op,reportId,extra={})=>applyReport(s,report("issue.adapter",i,op,reportId,extra),grant,{now});
+const prProof=(head="a".repeat(40))=>({prUrl:"https://github.com/example/atlas/pull/9",prNumber:9,prHead:head,prIssueId:"5001",checksUrl:"https://github.com/example/atlas/pull/9/checks",checksHead:head});
 const actual=(i,n=1,over={})=>({provider:"github",repositoryId:"123456",externalId:String(5000+n),number:n,url:"https://github.com/example/atlas/issues/"+n,state:"open",title:i.title,body:i.body+"\n\n<!-- workbench-request:"+i.id+" -->",marker:"<!-- workbench-request:"+i.id+" -->",matches:1,observedAt:now,evidenceUrl:"https://api.github.com/repos/example/atlas/issues/"+n,...over});
 test("unified owner intake keeps immutable source, references and automatic split, exact approval, feedback and revision history",async()=>{
  let s=base();s.artifacts=[{id:"fixture-art",ownerNamespace:"instance-owner",mime:"image/png",size:5,sha256:"a".repeat(64)}];
@@ -86,8 +87,12 @@ test("selected root fences actual worker and verifies closure before next automa
  await assert.rejects(send(s,i,"lookup","close-running",{receipt:actual(i,1,{state:"closed"})}),/terminal worker success/);
  s=(await applyReport(s,worker("success",1,{evidenceUrl:"https://example.com/done"}),issueGrant,{now})).state;
  assert.match(presentState(s,now).projects[0].lifecycle.reason,/closure/);
- s=(await send(s,i,"lookup","close-verified",{receipt:actual(i,1,{state:"closed"})})).state;assert.equal(q(s).activeIssueId,j.id);assert.equal(s.issues[0].status,"closed");assert.equal(presentState(s,now).projects[0].lifecycle.lane,"waiting");
- await assert.rejects(send(s,i,"lookup","replay-open",{receipt:actual(i,1)}),/cannot reopen/);
+ await assert.rejects(send(s,i,"lookup","close-before-pm",{receipt:actual(i,1,{state:"closed"})}),/PM Testing/);
+ s=(await send(s,i,"lookup","pr-verified",{receipt:actual(i,1,prProof())})).state;
+ s=act(s,"pm.publish",{projectId:"atlas",issueId:i.id,revision:1,candidate:"a".repeat(40),title:"Fictional PM",changes:["Change"],whatToTest:["Test"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.com/check"}],limitations:[],appUrl:"https://example.com/canary",artifactIds:[],mergeAfterPM:true,evidenceUrl:"https://example.com/done"});
+ s=act(s,"pm.decide",{projectId:"atlas",issueId:i.id,id:s.pmReviews[0].id,revision:1,candidate:"a".repeat(40),outcome:"approved"});
+ s=(await send(s,i,"lookup","close-verified",{receipt:actual(i,1,{state:"closed",...prProof()})})).state;assert.equal(q(s).activeIssueId,j.id);assert.equal(s.issues[0].status,"closed");assert.equal(presentState(s,now).projects[0].lifecycle.lane,"waiting");
+ await assert.rejects(send(s,i,"lookup","replay-open",{receipt:actual(i,1,prProof())}),/cannot reopen/);
 });
 test("Site/local materialization has no fictional issue number and requires terminal evidence for local closure",async()=>{
  let s=base("site");s.projects[0].sourceUrl="https://example.com/site";
@@ -97,6 +102,9 @@ test("Site/local materialization has no fictional issue number and requires term
  const issueGrant={...grant,workstreams:[...grant.workstreams,"issue:"+i.id]};
  const worker=(op,seq,extra={})=>({type:"worker.lifecycle",projectId:"atlas",workstreamId:"issue:"+i.id,reportId:"site-"+op,observedAt:now,summary:"Fixture",op,seq,generation:1,taskId:i.id,runId:"site-run",...extra});
  s=(await applyReport(s,worker("start",0),issueGrant,{now})).state;s=(await applyReport(s,worker("success",1,{evidenceUrl:"https://example.com/done"}),issueGrant,{now})).state;
+ assert.throws(()=>queueAct(s,"issue.local_close",i.id),/PM Testing/);
+ s=act(s,"pm.publish",{projectId:"atlas",issueId:i.id,revision:1,candidate:"site-version-1",title:"Fictional Site PM",changes:["Change"],whatToTest:["Test"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.com/check"}],limitations:[],appUrl:"https://example.com/site-preview",artifactIds:[],mergeAfterPM:false,evidenceUrl:"https://example.com/done"});
+ s=act(s,"pm.decide",{projectId:"atlas",issueId:i.id,id:s.pmReviews[0].id,revision:1,candidate:"site-version-1",outcome:"approved",grade:"B+"});
  s=queueAct(s,"issue.local_close",i.id);assert.equal(s.issues[0].status,"closed");assert.equal(q(s).activeIssueId,null);assert.equal(presentState(s,now).projects[0].lifecycle.lane,"completed");
 });
 test("structured CAS and authenticated route scope: exact owner ingress, duplicate source, concurrent reservation, paged issue library",async()=>{

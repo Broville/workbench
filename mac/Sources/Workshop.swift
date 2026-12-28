@@ -47,16 +47,16 @@ struct WorkshopDetail:View{
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:16){
         LabelCaps(value:m.projectName(r.projectId)+" / Workshop")
         HStack{Text(r.title).font(.system(size:27,weight:.semibold));Spacer();Badge(value:r.status)}
-        Text("Iteration "+String(r.iteration ?? 1)).caption()
+        Text("Iteration "+String(r.iteration ?? 1)).caption();CopyMarkdown(value:visualMarkdown(r))
         HStack{if let id=r.previousReviewId{ButtonP(title:"Previous Iteration"){m.selectReview(id)}};if let id=r.nextReviewId{ButtonP(title:"Next Iteration"){m.selectReview(id)}}else if ["pending","decided"].contains(r.status){ButtonP(title:"New Iteration",disabled: !m.writable){iteration=true}}}
         if r.status=="draft"{draftEditor}
         else{
-            Text(r.description).small()
+            NativeMarkdown(raw:r.description)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:240),spacing:12)],spacing:12){ForEach(r.options){o in candidate(o)}}
             PrivateAttachmentList(m:m,ids:r.artifactIds ?? [])
             if r.status=="pending"{TextEditor(text:$notes).frame(height:100).accessibilityLabel("Direction Notes")
                 HStack{ButtonP(title:"Save Ratings Draft",disabled: !m.writable){Task{await rate(false)}};Spacer();ButtonP(title:"Record Direction",prominent:true,disabled: !m.writable || chosen.isEmpty){Task{await rate(true)}}}
-            }else if let d=r.decision{Text("Selected Direction: "+d.optionId).small();Text(d.notes).small()}
+            }else if let d=r.decision{Text("Selected Direction: "+d.optionId).small();NativeMarkdown(raw:d.notes)}
         }
         Text(m.message).caption()
     }.padding(24)}.sheet(isPresented:$iteration){WorkshopCreateSheet(m:m,previous:r)}}
@@ -72,7 +72,7 @@ struct WorkshopDetail:View{
         HStack{ButtonP(title:"Save Draft",prominent:true,disabled: !m.writable || title.isEmpty || options.count+images.files.count>5 || supports.count+files.files.count>5){Task{await save()}};Spacer();ButtonP(title:"Publish Saved Draft",disabled: !m.writable || r.options.count<2){Task{_ = await m.write("review.workshop_publish",["id":r.id,"draftRevision":r.draftRevision ?? 0])}}}
     }}
     func candidate(_ o:ReviewOption)->some View{Card{VStack(alignment:.leading,spacing:8){
-        Text(o.label).font(.system(size:15,weight:.semibold));Text(o.id).caption().textSelection(.enabled);ButtonP(title:"Copy ID"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(o.id,forType:.string)};Text(o.description).small()
+        Text(o.label).font(.system(size:15,weight:.semibold));Text(o.id).caption().textSelection(.enabled);ButtonP(title:"Copy ID"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(o.id,forType:.string)};NativeMarkdown(raw:o.description)
         if let id=o.artifactId,let meta=m.state.artifactBindings?.first(where:{$0.id==id && $0.verified}){AttachmentThumbnail(m:m,meta:meta,large:true)}
         if r.status=="pending"{
             ButtonP(title:chosen==o.id ? "Selected Direction":"Choose Direction",prominent:chosen==o.id,disabled: !m.writable){chosen=o.id}
@@ -80,7 +80,7 @@ struct WorkshopDetail:View{
             TextField("Option Notes",text:Binding(get:{optionNotes[o.id] ?? ""},set:{optionNotes[o.id]=$0})).disabled(!m.writable)
         }else{
             if chosen==o.id{Badge(value:"Selected Direction",tint:P.green)}
-            Text("Grade: "+((grades[o.id] ?? "").isEmpty ? "Unrated":grades[o.id]!)).small();Text(optionNotes[o.id] ?? "").small()
+            Text("Grade: "+((grades[o.id] ?? "").isEmpty ? "Unrated":grades[o.id]!)).small();NativeMarkdown(raw:optionNotes[o.id] ?? "")
         }
     }.frame(maxWidth:.infinity,alignment:.leading)}}
     func save()async{

@@ -1,3 +1,4 @@
+import {isStructuredAction,structuredAction} from "./pm-review.mjs";
 import {registerSource} from "./projects.mjs";
 import {isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
@@ -29,6 +30,9 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision)throw new APIError("Conflict",409,{revision:current.revision});
   const state=structuredClone(current);const p=fields(action.payload);
   let projectId=null,summary="",evidenceUrl="",context={};
+  if(isStructuredAction(action.type)){
+    const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
+  }
   if(isWorkshopAction(action.type)){
     const r=applyWorkshop(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }

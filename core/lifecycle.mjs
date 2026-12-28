@@ -125,7 +125,7 @@ export function projectObservation(project,hasPendingReview,now){
   else if(w.phase==="hold_ready"){lane="waiting";reason="Resource ready; awaiting actual worker continuation";}
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
  }else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
- else if(project.queueControl?.activeIssueId){lane="waiting";reason=w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start";}
+ else if(project.queueControl?.activeIssueId){lane="waiting";reason=project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start";}
  else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
  else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
  else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}

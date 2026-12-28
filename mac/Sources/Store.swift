@@ -42,13 +42,17 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
     func projectLabel(_ p:Project)->String{ProjectLanes.label(projectLane(p))}
     func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
+    var pendingPM:[PMReview]{(state.pmReviews ?? []).filter{$0.status=="pending"}}
+    var pendingQuestions:[StructuredQuestion]{(state.questions ?? []).filter{$0.status=="pending"}}
+    var pendingCount:Int{pending.count+pendingPM.count+pendingQuestions.count}
+    var firstReviewId:String?{pendingPM.first?.id ?? pendingQuestions.first?.id ?? pending.first?.id ?? state.pmReviews?.first?.id ?? state.questions?.first?.id ?? state.reviews.first?.id}
     var pending:[Review]{state.reviews.filter{$0.status=="pending"}}
     var running:[Workstream]{state.workstreams.filter{$0.status=="running" && !$0.stale}}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func changeSection(_ s:Section){section=s;selected=nil
-        switch s{case .reviews:selected=pending.first?.id ?? state.reviews.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
+        switch s{case .reviews:selected=firstReviewId;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
     func selectReview(_ id:String){section = .reviews;selected=id}
     func selectProject(_ id:String){section = .projects;selected=id}
@@ -100,11 +104,14 @@ enum LinkState {case disconnected,connecting,connected,failed}
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
             case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
-            case .reviews:if !state.reviews.contains(where:{$0.id==selected}){selected=pending.first?.id ?? state.reviews.first?.id}
+            case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}){selected=firstReviewId}
             case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
             case .today:break
         }
+    }
+    func openReviewURL(_ raw:String){
+        guard let u=URL(string:raw),let host=u.host?.lowercased(),u.user==nil,u.password==nil,u.scheme=="https" || (u.scheme=="http" && ["localhost","127.0.0.1","::1","[::1]"].contains(host)) else{return};NSWorkspace.shared.open(u)
     }
     func openURL(_ raw:String){
         guard let url=URL(string:raw),url.host != nil,url.user==nil,url.password==nil,(url.scheme?.lowercased()=="https" || ((try? APIEndpoint(baseURL).sameOrigin(url)) == true)) else{return}
