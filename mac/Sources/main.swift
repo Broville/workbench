@@ -184,9 +184,21 @@ import UniformTypeIdentifiers
             verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
             let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]
             let rated=await m.write("review.workshop_rate",["id":review.id,"draftRevision":review.draftRevision ?? 0,"ratingRevision":0,"optionId":choice,"notes":"Fictional draft","ratings":grades])
-            verify(rated && m.state.reviews.first(where:{$0.id==review.id})?.ratingDraft?.optionId==choice,"native persisted ratings draft")
+            await m.refresh();verify(rated && m.state.reviews.first(where:{$0.id==review.id})?.ratingDraft?.optionId==choice,"native persisted ratings draft")
             let selected=await m.write("review.workshop_decide",["id":review.id,"draftRevision":review.draftRevision ?? 0,"ratingRevision":1,"optionId":choice,"notes":"Fictional direction","ratings":grades])
             verify(selected && m.state.reviews.first(where:{$0.id==review.id})?.decision?.grade=="F","native direction independent of grade")
+            verify(nativeZoom(1.25)==1.25 && nativeZoom(0)==0.25 && nativeZoom(4)==3,"native preview zoom bounds")
+            let nextId="native-iteration-"+UUID().uuidString,opts=review.options.compactMap{o in o.artifactId.map{["label":o.label,"description":o.description,"artifactId":$0]}}
+            var next:[String:Any]=["projectId":p.id,"draftId":nextId,"draftRevision":0,"previousReviewId":review.id,"title":"Fictional native iteration","description":"Review history retained","options":opts,"artifactIds":[String]()]
+            let created=await m.write("review.workshop_save",next)
+            guard let n=m.state.reviews.first(where:{$0.draftId==nextId}) else{fatalError("native workshop iteration")}
+            verify(created && n.iteration==2 && n.status=="draft" && Set(n.options.map(\.id)).isDisjoint(with:Set(review.options.map(\.id))),"native iteration retains unique visual identities")
+            next["draftRevision"]=n.draftRevision ?? 1;next["title"]="Fictional native revised iteration"
+            let revised=await m.write("review.workshop_save",next);await m.refresh()
+            verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
+            let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
+            verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
+
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}
     print("Actual shared-contract integration verified against isolated generic fixture service.")

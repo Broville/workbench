@@ -77,3 +77,16 @@ node server/local.mjs --port 8771 --data .tmp/phase4-fictional.json
 Open `http://127.0.0.1:8771/#reviews` or connect the native development build to that isolated local instance. Choose Workshop Fixture in Issue Library. The fixture path must be new; use a different path for another run. The preserved native acceptance suite additionally exercises authenticated private original download, selected file decode, isolated pasteboard and item provider, upload/seal, issue binding and independent design decisions.
 
 **Temporary consolidation test policy:** Only the named same-repository Phase 4–6 PR branches and corresponding normal merge pushes (standard `Merge pull request #... from Broville/<exact phase branch>` titles) skip both hosted jobs. Run the portable and browser suites locally for every intermediate phase; native executable checks remain pending until final Phase 7. Phase 7 must remove both job conditions and complete the full Linux/macOS suite before PM testing. Other PR branches and unrelated main commits keep normal CI. This exception does not change repository permissions or disable Actions globally.
+
+#### Hosted CI Deferred To Phase 7 — Native Parity Checklist
+
+The isolated `Workshop Fixture` is shared by actual browser acceptance and the preserved native `--hidden-smoke` / `--live-test` executable checks. The Phase 4 browser suite passed all three profiles; status below is deferred native qualification, not a native pass.
+
+| Native path | Synthetic action and required evidence at Phase 7 |
+| --- | --- |
+| Picker / paste / drop | Select a newly created fictional JPEG URL through the same native picker handler; use a named temporary pasteboard and actual item provider; decode real pixels, remove one file, confirm exact source-bound upload/set seal. Exercise visible OS picker/drop on an authorized native test environment when available. |
+| Original preview and download | Retrieve the verified private image with authenticated API, compare complete byte count and SHA-256; decode via NSImage and lay out hidden native workshop; make sure visual preview, zoom controls (25–300%, keyboard/gesture) and save panel download are usable in the native app. |
+| Optional grade and selection | Save A++ on one fixture option and F on the chosen option, reload persisted draft, record direction; selected grade F and both ratings remain. |
+| Revision / history | Start a new iteration using original sealed images, verify new disjoint global visual IDs, save and reload exact revision 2, publish; previous immutable decision remains. |
+
+The executable test covers local file URL, native pasteboard/item provider, exact hash/download, decoded image, zoom bounds, state actions and revised history. Full interactive native controls must still be visually qualified during Phase 7; CI hidden layout is not a substitute for a human-visible UI test.

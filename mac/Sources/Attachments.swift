@@ -18,6 +18,7 @@ func nativeHash(_ bytes:Data)->String{SHA256.hash(data:bytes).map{String(format:
 func nativeMime(_ name:String)->String?{
     ["png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","pdf":"application/pdf","txt":"text/plain","md":"text/markdown","markdown":"text/markdown","csv":"text/csv"][(name as NSString).pathExtension.lowercased()]
 }
+func nativeZoom(_ value:Double)->Double{min(3,max(0.25,value))}
 func nativeRaster(_ mime:String)->Bool{["image/png","image/jpeg"].contains(mime)}
 func nativeFile(_ name:String,_ bytes:Data,imagesOnly:Bool=false)throws->NativeUploadFile{
     guard let mime=nativeMime(name),!name.hasPrefix("."),!name.contains("/"),!name.contains("\\"),name.count<=180,bytes.count>0,bytes.count<=5*1024*1024 else{throw NativeUploadError(message:"Unsupported file or file exceeds 5 MiB")}
@@ -170,8 +171,8 @@ struct AttachmentPreviewSheet:View{
     @State var message=""
     var body:some View{VStack(alignment:.leading,spacing:12){
         HStack{Text(meta.name).font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Close"){dismiss()}}
-        if let image{HStack{ButtonP(title:"Zoom Out"){zoom=max(0.25,zoom-0.25)};Slider(value:$zoom,in:0.25...3,step:0.25).accessibilityLabel("Image Zoom");Text("\(Int(zoom*100))%").caption();ButtonP(title:"Zoom In"){zoom=min(3,zoom+0.25)};ButtonP(title:"Reset"){zoom=1}}
-            ScrollView([.horizontal,.vertical]){Image(nsImage:image).resizable().scaledToFit().frame(width:620*zoom).gesture(MagnificationGesture().onEnded{v in zoom=min(3,max(0.25,zoom*Double(v)))})}.frame(height:390)
+        if let image{HStack{ButtonP(title:"Zoom Out"){zoom=nativeZoom(zoom-0.25)};Slider(value:$zoom,in:0.25...3,step:0.25).accessibilityLabel("Image Zoom");Text("\(Int(zoom*100))%").caption();ButtonP(title:"Zoom In"){zoom=nativeZoom(zoom+0.25)};ButtonP(title:"Reset"){zoom=1}}
+            ScrollView([.horizontal,.vertical]){Image(nsImage:image).resizable().scaledToFit().frame(width:620*zoom).gesture(MagnificationGesture().onEnded{v in zoom=nativeZoom(zoom*Double(v))})}.frame(height:390)
         }
         Text(message).caption()
         ButtonP(title:"Download",icon:"arrow.down.to.line",disabled:m.link != .connected){Task{await download()}}
