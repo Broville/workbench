@@ -1,0 +1,92 @@
+import {APIError} from "./state.mjs";
+
+const statuses=new Set(["queued","running","waiting","blocked","verified","paused"]);
+const plain=(v,name,max=1000,required=true)=>{
+ if(v===undefined||v===null){if(!required)return "";throw new APIError("Invalid "+name);}
+ if(typeof v!=="string"||v.length>max||required&&!v.trim())throw new APIError("Invalid "+name);
+ return v.trim();
+};
+const obj=v=>{if(!v||typeof v!=="object"||Array.isArray(v))throw new APIError("Invalid report");return v;};
+const keys=(o,allowed)=>{if(Object.keys(o).some(k=>!allowed.includes(k)))throw new APIError("Unsupported report field");};
+const id=(v,name)=>{const s=plain(v,name,100);if(!/^[a-z0-9][a-z0-9._:-]{0,99}$/i.test(s))throw new APIError("Invalid "+name);return s;};
+const evidence=(v)=>{
+ const s=plain(v,"evidenceUrl",2048,false);if(!s)return "";
+ let u;try{u=new URL(s)}catch{throw new APIError("Invalid evidenceUrl")}
+ if(u.protocol!=="https:"||u.username||u.password)throw new APIError("Invalid evidenceUrl");
+ return u.href;
+};
+const normalizeWhen=(v,now)=>{
+ const s=plain(v,"observedAt",40);const t=Date.parse(s),n=Date.parse(now);
+ if(!/Z$/.test(s)||!Number.isFinite(t)||t>n+120000||t<n-7*86400000)throw new APIError("observedAt must be UTC, recent, and not in the future");
+ return new Date(t).toISOString();
+};
+async function hash(value){
+ const a=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)));
+ return Array.from(new Uint8Array(a),b=>b.toString(16).padStart(2,"0")).join("");
+}
+function normalize(payload,grant,now){
+ const p=obj(payload);const type=p.type;
+ const common=["type","reportId","projectId","observedAt","summary","evidenceUrl"];
+ const extra=type==="progress"?["workstreamId","workstreamKey","title","status","nextStep"]:type==="review.request"?["title","description","options"]:[];
+ if(!["progress","event","review.request"].includes(type))throw new APIError("Unsupported report type");
+ keys(p,[...common,...extra]);
+ const projectId=id(p.projectId,"projectId");
+ if(!grant.projects.includes(projectId)||!grant.types.includes(type))throw new APIError("Report outside scope",403);
+ const x={type,reportId:id(p.reportId,"reportId"),projectId,observedAt:normalizeWhen(p.observedAt,now),summary:plain(p.summary,"summary",1000),evidenceUrl:evidence(p.evidenceUrl)};
+ if(type==="progress"){
+  if(Boolean(p.workstreamId)===Boolean(p.workstreamKey))throw new APIError("Provide exactly one workstreamId or workstreamKey");
+  if(p.workstreamId){x.workstreamId=id(p.workstreamId,"workstreamId");if(!grant.workstreams.includes(x.workstreamId))throw new APIError("Report outside scope",403);}
+  else{x.workstreamKey=id(p.workstreamKey,"workstreamKey");x.title=plain(p.title,"title",160);}
+  if(!statuses.has(p.status))throw new APIError("Invalid status");
+  x.status=p.status;x.nextStep=plain(p.nextStep,"nextStep",1000,false);
+  if(x.status==="verified"&&!x.evidenceUrl)throw new APIError("Verified reports require evidence");
+ }
+ if(type==="review.request"){
+  x.title=plain(p.title,"title",160);x.description=plain(p.description,"description",2000,false);
+  if(!Array.isArray(p.options)||p.options.length<2||p.options.length>12)throw new APIError("Provide 2–12 review options");
+  const seen=new Set();
+  x.options=p.options.map(option=>{
+    const o=obj(option);keys(o,["id","label","description","mediaUrl"]);const k=id(o.id,"option id");
+    if(seen.has(k))throw new APIError("Duplicate option id");seen.add(k);
+    // Private artifact ingress is a separate future capability; no remote tracking pixels.
+    const mediaUrl=plain(o.mediaUrl,"mediaUrl",2048,false);
+    if(mediaUrl&&!/^\/assets\/[a-z0-9_/-]+\.(png|jpe?g|webp|gif|svg|mp4)$/i.test(mediaUrl))throw new APIError("Agent media must reference an existing same-origin asset");
+    return {id:k,label:plain(o.label,"label",160),description:plain(o.description,"description",1000,false),mediaUrl};
+  });
+ }
+ return x;
+}
+export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID()}={}){
+ if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
+ const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
+ const p=normalize(payload,grant,now);
+ const digest=await hash(p);
+ const existing=(current.reportReceipts||[]).find(x=>x.reporterId===reporterId&&x.reportId===p.reportId);
+ if(existing){if(existing.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId:p.reportId}};}
+ if(!current.projects.some(x=>x.id===p.projectId))throw new APIError("Report outside scope",403);
+ const state=structuredClone(current);
+ const eventId=uuid();
+ if(p.type==="progress"){
+  const streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
+  let stream=state.workstreams.find(x=>x.id===streamId);
+  if(!stream){
+   if(p.workstreamId)throw new APIError("Report outside scope",403);
+   stream={id:streamId,projectId:p.projectId,title:p.title,status:"queued",nextStep:"",updatedAt:p.observedAt,evidenceUrl:""};
+   state.workstreams.push(stream);
+  }else{
+   if(stream.projectId!==p.projectId||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+   if(stream.status==="paused"&&p.status!=="paused")throw new APIError("Paused work requires owner resumption",409);
+   if(Date.parse(stream.updatedAt)>Date.parse(p.observedAt))throw new APIError("Report is older than current workstream",409);
+  }
+  if(p.title&&!p.workstreamId)stream.title=p.title;
+  stream.status=p.status;stream.nextStep=p.nextStep;stream.updatedAt=p.observedAt;stream.evidenceUrl=p.evidenceUrl;
+  stream.reporterId=reporterId;stream.reporterLabel=reporterLabel;
+ }
+ if(p.type==="review.request"){
+  state.reviews.push({id:"review:"+eventId,projectId:p.projectId,title:p.title,description:p.description,status:"pending",options:p.options,decision:null,reporterId,reporterLabel});
+ }
+ state.events.push({id:eventId,projectId:p.projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+p.summary,createdAt:now,evidenceUrl:p.evidenceUrl,observedAt:p.observedAt,reporterId,reporterLabel});
+ state.reportReceipts=[...(state.reportReceipts||[]),{reportId:p.reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
+ if(new TextEncoder().encode(JSON.stringify(state)).length>900000)throw new APIError("Instance capacity reached; export and archive before continuing",413);
+ return {state,receipt:{accepted:true,duplicate:false,reportId:p.reportId}};
+}

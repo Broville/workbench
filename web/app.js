@@ -116,9 +116,9 @@ function previewImage(option){
   img.addEventListener('error',()=>img.replaceWith(el('div',{class:'media-missing',text:'Preview unavailable'})));
   return img;
 }
-function smallReview(r){return el('article',{class:'review-teaser'},el('div',{class:'row-meta',text:projectName(r.projectId)}),el('h3',{text:r.title}),r.description?el('p',{text:r.description}):null,el('div',{class:'review-previews'},(r.options||[]).slice(0,2).map(o=>el('figure',{},previewImage(o),el('figcaption',{text:o.label})))),el('a',{class:'button-link',href:routeHref('reviews',r.id)},'Review options',icon('arrow')));}
+function smallReview(r){return el('article',{class:'review-teaser'},el('div',{class:'row-meta',text:projectName(r.projectId)+(r.reporterLabel?" · "+r.reporterLabel+" reported":"")}),el('h3',{text:r.title}),r.description?el('p',{text:r.description}):null,el('div',{class:'review-previews'},(r.options||[]).slice(0,2).map(o=>el('figure',{},previewImage(o),el('figcaption',{text:o.label})))),el('a',{class:'button-link',href:routeHref('reviews',r.id)},'Review options',icon('arrow')));}
 function workRow(w,{projectVisible=true}={}){
-  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
+  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
 }
 function eventList(events,short=false){
   if(!events.length)return empty('Nothing recorded','Workspace changes and reported evidence appear here.');

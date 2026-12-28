@@ -19,7 +19,9 @@ export default defineConfig({
    WORKBENCH_HOST:bindings.text(required("WORKBENCH_HOST")),
    ACCESS_ISSUER:bindings.text(required("ACCESS_ISSUER")),
    ACCESS_AUDIENCE:bindings.text(required("ACCESS_AUDIENCE")),
-   OWNER_EMAIL:bindings.text(required("OWNER_EMAIL"))
+   OWNER_EMAIL:bindings.text(required("OWNER_EMAIL")),
+   REPORT_AUDIENCE:bindings.text(process.env.REPORT_AUDIENCE||""),
+   REPORTER_GRANTS:bindings.text(process.env.REPORTER_GRANTS||"[]")
   }
  }
 });

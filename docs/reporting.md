@@ -1,0 +1,47 @@
+# Agent reporting — v0.2
+
+A provider-neutral, write-scoped reporting contract. Any authorized tool or person can send JSON; no vendor SDK, model, or chat history access is required. It is distinct from the owner API and never executes the report. The hosted transport uses Cloudflare Access service identity; self-hosted integrations may implement another authenticated transport to the same shared reducer.
+
+## Authentication and scope
+
+Set up one **separate**, narrowly scoped Access application for the exact `/api/report` path, with a Service Auth policy referencing only intended reporting service token IDs. Do not add these service identities to the owner's application. Use a short expiry and rotate/revoke credentials as needed. The Worker validates the signed Access assertion against the separate report audience and the service token Client ID in `common_name`; rejects user identities, mixed/incorrect audiences, other paths, and GET. The owner application continues to require the owner's identity and authenticated browser session. No service token can list workspace content, approve decisions, change unrelated work, publish, delete or run a command.
+
+An operator supplies server-side `REPORT_AUDIENCE` and `REPORTER_GRANTS` (JSON string). Example **fictional** grant:
+```json
+[{"id":"build-bot","label":"Build Bot","clientId":"fictional.access","enabled":true,"projects":["atlas"],"workstreams":["map"],"types":["progress","event","review.request"]}]
+```
+Only grant exact authorized project and existing-workstream IDs; stable keyed new workstreams must be owned by their reporter. Omit or disable a grant to disable its origin authorization. Use individual service identities, not a shared team-wide credential. Keep token secrets in the authorized agent's secure store or a file readable only by the local owner; never include in the app, web assets, public repo, screenshots, transcripts, report body, or shell arguments. The grant file and deployment configuration remain private. Application-side scope checks complement the edge policy.
+
+## Report API
+
+`POST /api/report`, content-type application/json and machine-only access. No owner revision or workspace read needed. Every report has:
+- `type`: progress, event, or review.request.
+- `reportId`: stable, unique per reporter, 1–100 safe ID characters. **Retry the identical payload with the same ID** following network uncertainty.
+- `projectId`: exact configured project ID.
+- `observedAt`: ISO UTC timestamp within seven days and not materially in the future.
+- `summary`: concise fact, not a command or chain of thought.
+- `evidenceUrl`: optional HTTPS link, required for a report claiming verified status. Do not embed secrets in URLs.
+
+Progress report either targets an exact assigned existing workstream or creates/continues an agent-owned stable key:
+```json
+{"type":"progress","reportId":"build-17-test","projectId":"atlas","observedAt":"2026-12-28T17:00:00Z","summary":"Recorded completion of the test suite.","workstreamId":"map","status":"verified","nextStep":"Human review","evidenceUrl":"https://example.com/results"}
+```
+For a new or agent-owned stream replace workstreamId with `workstreamKey` (stable) and `title`. Status values: queued, running, waiting, blocked, verified, paused. An older observation cannot overwrite newer work; an owner-paused stream cannot be resumed by a reporter. The UI distinguishes reported verification from independent verification.
+For `event`, only common fields. For `review.request`, include `title`, `description`, and `options` (2–12 with unique IDs, label, optional description, optional same-origin /assets/ media URL). Reports cannot select or grade a review. External evidence links are not automatically opened; no third-party media previews through the report endpoint.
+
+A new accepted report returns 201, duplicate exact replay 200, unauthorized 403, malformed 400, conflicting ID/stale observation/paused work 409. Response contains only accepted/duplicate/reportId, never private project state. D1 compare-and-swap serializes concurrent mutations; after an ambiguous request re-send **identical report ID and payload**. Reports are attributed to the authenticated principal, never a supplied actor name.
+
+```sh
+# Workbench environment/credential configuration stays outside the repo.
+node scripts/report.mjs /path/to/report.json
+```
+Set WORKBENCH_REPORT_URL to the exact HTTPS /api/report; supply WORKBENCH_REPORT_CLIENT_ID and WORKBENCH_REPORT_CLIENT_SECRET from secure owner-configured storage. The CLI never reads the workspace, follows redirects, or prints credentials.
+
+## Deployment checklist
+
+1. Verify the owner SSO remains unchanged (root, assets and owner API).
+2. Create a separate Access service token and exact-path application. Configure the grant, build with example config, deploy only to the intended private instance.
+3. Verify agent only POST works, no service credential can GET owner state, POST owner actions, access root/static assets or choose a decision; anonymous and wrong-token requests fail. Test dedup, scope, expiry, concurrent work, and owner-paused stream behavior before real reports.
+4. Roll back by disabling the reporter grant or revoking its dedicated token; do not weaken the owner gate. Review events and source links are informational reports, never action approvals.
+
+The generic source includes no real reporter credentials, grant configuration, or projects. Initial scope does not automatically ingest other chat histories or expose native Dot internals.

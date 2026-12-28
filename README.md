@@ -40,3 +40,6 @@ Next: native sign-in via managed OAuth; private uploads; explicit agent reportin
 License: MIT. Generic sample maps and icon artwork are included solely as fictional demonstration assets; no private project data or credentials are distributed.
 
 Agent authors can adopt the optional [Workbench reporting protocol](skills/workbench/SKILL.md) with any toolchain. It is deliberately a data contract rather than a model vendor or agent runtime.
+
+### Scoped reporting (v0.2)
+[Agent reporting](docs/reporting.md) accepts machine-only progress, evidence and review requests through a separate least-privilege credential. Reports are attributed, scoped and deduplicated. The reporter cannot read owner workspace state or submit decisions. The portable CLI `scripts/report.mjs` uses the same contract for any authorized agent; no AI provider required.
