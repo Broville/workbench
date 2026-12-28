@@ -21,8 +21,9 @@ struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
 struct IssueApproval:Codable,Equatable {let draftRevision:Int;let approvedAt:String}
 struct IssueReceipt:Codable,Equatable {let observedAt:String;let source:String;let evidenceUrl:String?}
-struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil}
+struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt;var prHead:String?=nil}
+struct ManagedIssueTarget:Codable,Equatable{let identity:ProjectIdentity;let sourceUrl:String}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil
@@ -55,7 +56,7 @@ struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {

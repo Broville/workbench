@@ -1,0 +1,119 @@
+import SwiftUI
+import AppKit
+
+struct PMPointer:Codable,Equatable{let id:String;let revision:Int;let candidate:String;let status:String;let latestGrade:String}
+struct PMSource:Codable,Equatable{let provider:String;let repositoryId:String;let externalId:String;let issueNumber:Int?;let issueUrl:String;let prUrl:String;let checksUrl:String}
+struct PMCheck:Codable,Equatable{let label:String;let status:String;let required:Bool;let evidenceUrl:String}
+struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool}
+struct PMReview:Codable,Identifiable,Equatable{
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?
+    var markdown:String{
+        let checked=checks.map{"- "+$0.label+" — "+$0.status+($0.required ? " (required)":"")}.joined(separator:"\n")
+        return ["# "+title,description,"## Changes",changes.map{"- "+$0}.joined(separator:"\n"),"## What To Test",whatToTest.map{"- "+$0}.joined(separator:"\n"),"## Verified Checks",checked,"## Limitations",limitations.map{"- "+$0}.joined(separator:"\n"),"Candidate: "+candidate,"Issue: "+source.issueUrl,"PR: "+source.prUrl,"Checks: "+source.checksUrl,"App: "+appUrl,"Guide: "+guideUrl].joined(separator:"\n")
+    }
+}
+struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
+struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;let createdAt:String}
+struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?}
+func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";default:return status.capitalized}}
+func visualMarkdown(_ r:Review)->String{
+    let options=r.options.map{"## "+$0.label+"\n"+$0.description+($0.visualId.map{"\nVisual ID: "+$0} ?? "")}.joined(separator:"\n\n")
+    var output=["# "+r.title,r.description,options].joined(separator:"\n\n")
+    if let d=r.decision {output += "\n\n## Recorded Preference\n"+(r.options.first(where:{$0.id==d.optionId})?.label ?? d.optionId)+"\nGrade: "+(d.grade.isEmpty ? "Not Graded":d.grade)+"\n"+d.notes;for rating in d.ratings ?? []{output += "\n- "+rating.optionId+" · "+(rating.grade.isEmpty ? "Not Graded":rating.grade)+" · "+rating.notes}}
+    return output
+}
+struct CopyMarkdown:View{let value:String;@State private var copied=false
+    var body:some View{ButtonP(title:copied ? "Copied":"Copy Markdown"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(value,forType:.string);copied=true}}
+}
+// Render a conservative Markdown subset as native text; raw HTML and embedded content are never interpreted.
+struct NativeMarkdown:View{
+    let raw:String
+    enum Block{case heading(String),paragraph(String),bullet(String),code(String),table([[String]])}
+    var blocks:[Block]{
+        let lines=raw.components(separatedBy:"\n");var out:[Block]=[],i=0
+        func row(_ s:String)->[String]{s.trimmingCharacters(in:.whitespacesAndNewlines).trimmingCharacters(in:CharacterSet(charactersIn:"|")).components(separatedBy:"|").map{$0.trimmingCharacters(in:.whitespaces)}}
+        while i<lines.count{let line=lines[i]
+            if line.hasPrefix("```"){var code:[String]=[];i+=1;while i<lines.count && !lines[i].hasPrefix("```"){code.append(lines[i]);i+=1};out.append(.code(code.joined(separator:"\n")))}
+            else if line.contains("|") && i+1<lines.count && row(lines[i+1]).count>1 && row(lines[i+1]).allSatisfy({$0.range(of:"^:?-{3,}:?$",options:.regularExpression) != nil}){var cells=[row(line)];i+=2;while i<lines.count && lines[i].contains("|"){cells.append(row(lines[i]));i+=1};out.append(.table(cells));continue}
+            else if line.range(of:"^#{1,5}\\s+",options:.regularExpression) != nil{out.append(.heading(line.replacingOccurrences(of:"^#{1,5}\\s+",with:"",options:.regularExpression)))}
+            else if line.range(of:"^\\s*([-*]|[0-9]+\\.)\\s+",options:.regularExpression) != nil{out.append(.bullet(line))}
+            else if !line.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{out.append(.paragraph(line))}
+            i+=1
+        };return out
+    }
+    func inline(_ value:String)->Text{
+        let regex=try! NSRegularExpression(pattern:"(\\*\\*[^*]+\\*\\*|`[^`]+`)")
+        var result=Text(""),end=value.startIndex
+        for m in regex.matches(in:value,range:NSRange(value.startIndex...,in:value)){guard let r=Range(m.range,in:value) else{continue};result=result+Text(verbatim:String(value[end..<r.lowerBound]));let part=String(value[r]);if part.hasPrefix("**"){result=result+Text(verbatim:String(part.dropFirst(2).dropLast(2))).bold()}else{result=result+Text(verbatim:String(part.dropFirst().dropLast())).font(.system(.body,design:.monospaced))};end=r.upperBound}
+        return result+Text(verbatim:String(value[end...]))
+    }
+    var body:some View{VStack(alignment:.leading,spacing:7){
+        ForEach(Array(blocks.enumerated()),id:\.offset){_,block in
+            switch block{
+            case .heading(let s):inline(s).font(.system(size:15,weight:.semibold)).padding(.top,5)
+            case .paragraph(let s):inline(s).font(.system(size:13)).fixedSize(horizontal:false,vertical:true)
+            case .bullet(let s):inline(s.hasPrefix("- ") || s.hasPrefix("* ") ? "• "+String(s.dropFirst(2)):s).font(.system(size:13)).fixedSize(horizontal:false,vertical:true)
+            case .code(let s):Text(verbatim:s).font(.system(size:12,design:.monospaced)).textSelection(.enabled).padding(9).frame(maxWidth:.infinity,alignment:.leading).background(P.card,in:RoundedRectangle(cornerRadius:6))
+            case .table(let rows):ScrollView(.horizontal){VStack(alignment:.leading,spacing:1){ForEach(Array(rows.enumerated()),id:\.offset){n,row in HStack(spacing:1){ForEach(Array(row.enumerated()),id:\.offset){_,cell in inline(cell).font(.system(size:12,weight:n==0 ? .semibold:.regular)).frame(minWidth:110,alignment:.leading).padding(8).background(P.card)}}}}}
+            }
+        }
+    }.frame(maxWidth:.infinity,alignment:.leading)}
+}
+struct PMReviewDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let r:PMReview
+    @State var decision:String?
+    var actionable:Bool{guard let i=m.state.issues?.first(where:{$0.id==r.issueId}),let p=m.state.projects.first(where:{$0.id==r.projectId}) else{return false};return r.status=="pending" && i.pm?.id==r.id && i.pm?.status=="pending" && i.target?.sourceUrl==p.sourceUrl && (r.source.provider != "github" || i.external?.prHead==r.candidate)}
+    var history:[PMReview]{(m.state.pmReviews ?? []).filter{$0.issueId==r.issueId && $0.id != r.id}.sorted{$0.revision<$1.revision}}
+    var body:some View{FlowScroll{VStack(alignment:.leading,spacing:15){
+        LabelCaps(value:m.projectName(r.projectId)+" / PM Testing")
+        HStack{Text(r.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:structuredLabel(r.status))}
+        NativeMarkdown(raw:r.description)
+        Card{VStack(alignment:.leading,spacing:7){Text("Exact Candidate · Revision "+String(r.revision)).font(.system(size:14,weight:.semibold));Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled);Text(r.source.provider+" · "+r.source.externalId+" · "+r.reporterLabel).caption();CopyMarkdown(value:r.markdown)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link("Source Evidence",r.evidenceUrl)}
+        }.frame(maxWidth:.infinity,alignment:.leading)}
+        Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
+        Text("What To Test").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.whatToTest.map{"- "+$0}.joined(separator:"\n"))
+        Text("Verified Checks").font(.system(size:17,weight:.semibold));ForEach(Array(r.checks.enumerated()),id:\.offset){_,c in HStack{Text(c.label).small();Spacer();Badge(value:c.status.replacingOccurrences(of:"_",with:" ").capitalized,tint:c.status=="passed" ? P.green:P.amber);Text(c.required ? "Required":"Optional").caption();link("Evidence",c.evidenceUrl)}}
+        if !r.limitations.isEmpty{Text("Limitations").font(.system(size:15,weight:.semibold));NativeMarkdown(raw:r.limitations.map{"- "+$0}.joined(separator:"\n"))}
+        PrivateAttachmentList(m:m,ids:r.artifactIds)
+        if !history.isEmpty{Text("Review History").font(.system(size:16,weight:.semibold));ForEach(history){h in ButtonP(title:"Revision "+String(h.revision)+" · "+structuredLabel(h.status)+(h.decision?.grade.isEmpty==false ? " · "+h.decision!.grade:"")){m.selectReview(h.id)}}}
+        if let d=r.decision{Text("Recorded Feedback").font(.system(size:17,weight:.semibold));Text("Decision: "+structuredLabel(d.outcome)+" · Grade: "+(d.grade.isEmpty ? "Not Graded":d.grade)).small();NativeMarkdown(raw:d.notes);PrivateAttachmentList(m:m,ids:d.artifactIds);Text(r.status=="superseded" ? "Historical decision. No current merge authority.":d.mergeAuthorized ? "Exact-head merge scope only. No production authority.":"No merge or production authority.").caption()}
+        if actionable{Text("Approval is explicit. Grade and comments are optional.").small();HStack{ButtonP(title:"Request Changes",disabled:!m.writable){decision="changes_requested"};Spacer();ButtonP(title:"Approve Exact Candidate",prominent:true,disabled:!m.writable){decision="approved"}}}
+    }.padding(24)}.sheet(isPresented:Binding(get:{decision != nil},set:{if !$0{decision=nil}})){PMDecisionSheet(m:m,r:r,outcome:decision ?? "changes_requested")}}
+    @ViewBuilder func link(_ title:String,_ value:String)->some View{if !value.isEmpty{ButtonP(title:title){m.openReviewURL(value)}}}
+}
+struct PMDecisionSheet:View{
+    @ObservedObject var m:WorkbenchStore
+    let r:PMReview;let outcome:String
+    @Environment(\.dismiss) var dismiss
+    @State var grade=""
+    @State var notes=""
+    @StateObject var attachments=NativeAttachmentDraft()
+    var approve:Bool{outcome=="approved"}
+    var body:some View{SheetShell(title:approve ? "Confirm?":"Request Changes",help:m.projectName(r.projectId)+" · PM Testing · Revision "+String(r.revision)){
+        Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
+        if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
+        Text(approve ? (r.mergeAfterPM ? "Approve exact candidate; normal exact-head merge scope only, no production approval.":"Approve exact candidate; no merge or production authority."):"Keep the same issue and PR, then present a fresh revision.").small()
+        Picker("Grade (Optional)",selection:$grade){ForEach(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F"],id:\.self){Text($0.isEmpty ? "Not Graded":$0).tag($0)}}
+        LabelCaps(value:approve ? "Comments (Optional)":"Actionable Feedback");TextEditor(text:$notes).frame(height:90)
+        ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:180)
+        Text(m.message).caption()
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)]){dismiss()}}}}
+    }}
+}
+struct QuestionDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let q:StructuredQuestion
+    @State private var selected=""
+    @State private var response=""
+    var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
+        LabelCaps(value:m.projectName(q.projectId)+" / Response Required");HStack{Text(q.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:q.status=="pending" ? "Awaiting Response":"Responded")}
+        Text("What Is Being Asked?").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:q.prompt);CopyMarkdown(value:q.prompt);Text("This is a question, not a development approval.").caption()
+        if q.status=="pending"{if q.responseType=="choice"{ForEach(q.options){o in Card{VStack(alignment:.leading,spacing:7){HStack{Text(o.label).font(.system(size:15,weight:.semibold));Spacer();ButtonP(title:selected==o.id ? "Selected":"Choose",prominent:selected==o.id,disabled:!m.writable){selected=o.id}};NativeMarkdown(raw:o.description)}}}}
+            Text(q.responseType=="text" ? "Response":"Comments (Optional)").small();TextEditor(text:$response).frame(height:115)
+            ButtonP(title:"Send Response",prominent:true,disabled:!m.writable || (q.responseType=="choice" ? selected.isEmpty:response.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)){Task{_ = await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":selected,"response":response])}}
+        }else if let r=q.response{Text("Recorded Response").font(.system(size:17,weight:.semibold));Text(q.options.first(where:{$0.id==r.optionId})?.label ?? "").small();NativeMarkdown(raw:r.text)}
+        Text(m.message).caption()
+    }.padding(24)}}
+}

@@ -1,3 +1,4 @@
+import {invalidatePMForSource,requirePMClosure} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 import {ownsRun} from "./lifecycle.mjs";
@@ -52,7 +53,7 @@ function proposalList(raw,scopes){
  return [initialDraft(raw)];
 }
 function makeIssue(s,p,request,d,now,uuid){
- const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,createdAt:now,updatedAt:now};s.issues.push(i);return i;
+ const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};s.issues.push(i);return i;
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
@@ -93,7 +94,7 @@ export function pipelineAction(s,type,payload,now,uuid){
  if(type==="issue.local_close"){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
   if(!["local","site"].includes(p.identity.provider)||i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId!==i.id||ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Local closure requires exact selected root and terminal success receipt",409);
-  i.status="closed";i.closedAt=now;i.external.state="closed";i.external.receipt={observedAt:now,source:"local-terminal-receipt",marker:i.id,evidenceUrl:p.worker.terminal.evidenceUrl};i.updatedAt=now;
+  requirePMClosure(s,p,i);i.status="closed";i.closedAt=now;i.external.state="closed";i.external.receipt={observedAt:now,source:"local-terminal-receipt",marker:i.id,evidenceUrl:p.worker.terminal.evidenceUrl};i.updatedAt=now;
   queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);autoSelect(s,p,now);return record(p,i,"Verified local root closed");
  }
  if(type==="intake.split"){
@@ -197,12 +198,13 @@ export function pipelineReport(s,payload,grant,now,uuid){
  if(i.external&&i.external.externalId!==external.externalId)fail("Provider identity cannot change",409);
  if(i.external?.receipt?.observedAt&&Date.parse(external.receipt.observedAt)<Date.parse(i.external.receipt.observedAt))fail("Stale provider receipt",409);
  if(i.status==="closed"&&external.state==="open")fail("Closed root cannot reopen through replay; new explicit request required",409);
+ invalidatePMForSource(s,i,external);
  const first=!i.external;i.external=external;i.updatedAt=now;if(i.attempt)i.attempt.outcome="verified";
  i.status=external.state;
  if(external.state==="closed"){
   if(queue(p).activeIssueId===i.id){
    if(ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Selected root requires terminal worker success before closure release",409);
-   queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);
+   requirePMClosure(s,p,i,external);queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);
   }
   if(i.queued){i.queued=false;bump(p)}delete i.queuePending;fillPending(s,p);
   i.closedAt=external.receipt.observedAt;autoSelect(s,p,now);
@@ -210,4 +212,4 @@ export function pipelineReport(s,payload,grant,now,uuid){
  return {event:record(p,i,"Verified provider issue "+external.state+"; canonical identity retained"),receipt:{issueId:i.id,status:i.status,externalId:external.externalId}};
 }
 
-export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;}
+export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;}

@@ -90,3 +90,37 @@ The isolated `Workshop Fixture` is shared by actual browser acceptance and the p
 | Revision / history | Start a new iteration using original sealed images, verify new disjoint global visual IDs, save and reload exact revision 2, publish; previous immutable decision remains. |
 
 The executable test covers local file URL, native pasteboard/item provider, exact hash/download, decoded image, zoom bounds, state actions and revised history. Full interactive native controls must still be visually qualified during Phase 7; CI hidden layout is not a substitute for a human-visible UI test.
+
+### Phase 5: Structured Reviews, PM Testing And Feedback Grading
+
+Review Studio distinguishes Issue Draft Approval, PM Testing Approval, Response Required, and Visual Preferences. A PM Showcase must identify the exact selected, PM-draft-approved root, current immutable candidate and linked provider evidence; provide changes, test steps, checks and limitations, an actual app/Canary link or verified private raster evidence, and optional Field Guide. GitHub candidates require the exact designated PR/head and a recent scoped provider-adapter receipt. Local/Site candidates use their actual provider identity and exact terminal evidence; no fictional GitHub issue/PR numbers or merge authority.
+
+Owner feedback is explicit `approved` or `changes_requested`; grade (A++ through F or blank) and optional comments are independent of that decision. Changes require actionable feedback or private evidence, retain the same selected issue and PR, and require a fresh exact revision. Pending or approved prior candidates become superseded if the verified PR head changes, never reusing authority. Prior decisions, grades, evidence and lineage survive revision. Newly created managed roots must obtain exact PM approval before eligible selected closure; pre-existing stored roots are preserved, and any root entering structured PM is governed by the same fence.
+
+A configured project-scoped reporter may publish `pm.showcase` or `question.request` with a fresh unique report ID; owner-only actions `pm.decide` and `question.respond` record decisions. The original reporter can retrieve only its own exact response or feedback through separately enabled `question.observe` / `pm.observe` read-only scopes, not private bytes or owner state. `pm.merge_scope` is a separate explicit reporter grant returning only a fresh exact approved expected-head scope with required checks passed. External agents must independently verify provider protections/checks/authorization before normal merge; no credentials, executable commands, dispatch, bypass or production authority are supplied. Existing visual decision reader remains unchanged.
+
+Markup is display-only: headings, lists, tables, fenced code and simple inline styling; web links permit HTTPS, raw HTML and embedded remote images are inert. Copy Markdown and actual source links remain available. Private evidence is source-bound; upload validation and role isolation carry forward.
+
+Run the fictional review demo in an isolated local directory:
+
+```sh
+npm ci --ignore-scripts
+npm test
+node scripts/pm-fixture.mjs .tmp/phase5-fictional.json
+node server/local.mjs --port 8771 --data .tmp/phase5-fictional.json
+```
+
+Open `http://127.0.0.1:8771/#reviews`. Open Review Fictional Candidate; review changes, what to test, exact issue/PR/check links, and private preview; request changes with grade A++ (not an approval), then review a revised fixture. Open Fictional Local PM Testing and approve with grade blank, with no GitHub merge scope. Answer the two fictional questions independently. Synthetic example URLs are not real provider builds; browser acceptance drives an isolated fixture adapter to submit new exact head and checks without external network access.
+
+#### Hosted CI Deferred To Phase 7 — Native Parity Checklist
+
+The preserved `--hidden-smoke` and `--live-test` executable tests use the shared fictional `pm-fixture.mjs`, including all earlier Phase 4 paths; no hosted native execution is claimed for Phase 5.
+
+| Native path | Required final Phase 7 evidence |
+| --- | --- |
+| Distinct inbox and Markdown | Open exact Issue Draft Approval, PM Testing and question views; native headings/lists/tables/code, Copy Markdown, actual source links, readable dark layout, and no active embedded HTML. |
+| Private Showcase/feedback | Actual sealed screenshot fetch, decoded native preview, exact byte/SHA through native API, selected local file/paste/drop, zoom and download controls, attachment source `pm_feedback:<issueId>:<revision>`. |
+| Optional grade and exact decision | Request Changes with A++ and attachment; prior revision remains visible and merge scope is false. Submit revision 2 on same issue/designated PR, then B+ approval; historical and current grades both persist after refresh; approve separate local candidate with blank grade, no merge scope. |
+| Questions and stale source | Choice and free text respond, never approve; verify read-only originating reporter scoped feedback, stale source invalidation, exact candidate/PR race and provider protection through existing portable tests. |
+
+The actual native integration path exercises authenticated private decoded bytes, source-scoped feedback upload, A++ changes, second same-PR revision, B+ approval, blank grade, choice and free-text response, and hidden native layouts. Full interactive native qualification and both hosted suites are still required at final Phase 7; intermediate local Chromium proof is not native execution.

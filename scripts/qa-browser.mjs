@@ -45,7 +45,7 @@ try{
    await page.getByRole("radio",{name:"B — Night"}).check();
    await page.getByLabel("Grade (optional)",{exact:true}).selectOption("A+");
    await page.getByLabel("Notes",{exact:true}).fill("Fictional browser feedback");
-   await page.getByRole("button",{name:"Record preference",exact:true}).scrollIntoViewIfNeeded();
+   await page.getByRole("button",{name:"Copy Markdown",exact:true}).waitFor();assert.ok(await page.locator(".review-detail .markdown-body").count()>0);await page.getByRole("button",{name:"Record preference",exact:true}).scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(output,name+"-review.png")});
    await page.getByRole("button",{name:"Record preference",exact:true}).click();
    await page.getByText("Recorded preference: B — Night · A+",{exact:true}).waitFor();

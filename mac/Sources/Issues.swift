@@ -3,16 +3,7 @@ import UniformTypeIdentifiers
 
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
 func issueStatus(_ s:String)->String{switch s{case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";default:return "Superseded"}}
-struct DraftText:View{
-    let bodyText:String
-    var body:some View{VStack(alignment:.leading,spacing:5){
-        ForEach(Array(bodyText.components(separatedBy:"\n").enumerated()),id:\.offset){_,line in
-            if line.hasPrefix("## "){Text(String(line.dropFirst(3))).font(.system(size:14,weight:.semibold)).padding(.top,5)}
-            else if line.hasPrefix("- "){HStack(alignment:.top,spacing:7){Text("•");Text(String(line.dropFirst(2))).fixedSize(horizontal:false,vertical:true)}.font(.system(size:13))}
-            else if !line.isEmpty{Text(verbatim:line).font(.system(size:13)).fixedSize(horizontal:false,vertical:true)}
-        }
-    }.frame(maxWidth:.infinity,alignment:.leading)}
-}
+struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
 struct IssueLibraryDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
@@ -52,6 +43,7 @@ struct IssueLibraryDetail:View{
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
+        if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
         if ["draft","changes_requested"].contains(i.status){DraftText(bodyText:i.body)
             HStack{if i.status=="draft"{ButtonP(title:"Approve Draft",prominent:true,disabled:!m.writable){op(i,"approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op(i,"feedback")};ButtonP(title:"Revise Draft",disabled:!m.writable){op(i,"revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op(i,"split")}}
@@ -70,7 +62,7 @@ struct IssueLibraryDetail:View{
             ButtonP(title:"Move Up",disabled:!m.writable || n==0){move(n,n-1)}
             ButtonP(title:"Move Down",disabled:!m.writable || n==rows.count-1){move(n,n+1)}
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
-        else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded"{ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
+        else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
         DisclosureGroup("Source And Exact Draft"){VStack(alignment:.leading,spacing:8){
             Text("Issue Identity: "+i.id).caption().textSelection(.enabled)
             if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(verbatim:r.input.text).small().fixedSize(horizontal:false,vertical:true);if !r.input.artifactIds.isEmpty{PrivateAttachmentList(m:m,ids:r.input.artifactIds)}}

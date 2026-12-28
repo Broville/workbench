@@ -42,7 +42,7 @@ struct RootView:View {
         switch m.section {
         case .today:TodayDetail(m:m)
         case .projects:if let p=m.state.projects.first(where:{$0.id==m.selected}){ProjectDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"folder",title:"Select a project",detail:"Connect to a Workbench service or create a project when connected.")}
-        case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
+        case .reviews:if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
@@ -55,7 +55,7 @@ struct Sidebar:View {
         VStack(alignment:.leading,spacing:13){
             LabelCaps(value:"Workspace")
             ForEach(Section.allCases){s in
-                Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && !m.pending.isEmpty{Text("\(m.pending.count)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
+                Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && m.pendingCount>0{Text("\(m.pendingCount)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
             }
             Spacer()
             VStack(alignment:.leading,spacing:7){LabelCaps(value:"Source");Text(m.fixture ? "Example state":m.link == .connected ? "Connected service":"Disconnected").font(.system(size:12,weight:.semibold));Text("Reported status is not independent verification.").caption().fixedSize(horizontal:false,vertical:true)}.padding(9).background(P.pane,in:RoundedRectangle(cornerRadius:6))
@@ -80,7 +80,7 @@ struct MiddlePane:View{
                     switch m.section{
                     case .today:
                         metric("Issue Draft Approval",(m.state.issues ?? []).filter{$0.status=="draft"}.count,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}
-                        metric("Pending reviews",m.pending.count,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        metric("Pending reviews",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
                         metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
                         metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
@@ -89,6 +89,9 @@ struct MiddlePane:View{
                     case .issues:
                         ForEach(m.state.projects.filter{$0.identity != nil}){p in row(p.name,"\((m.state.issues ?? []).filter{$0.projectId==p.id}.count) issue records",(p.queueControl?.pendingDrafts ?? 0)>0 ? "Issue Draft Approval":nil,p.id)}
                     case .reviews:
+                        ForEach((m.state.issues ?? []).filter{$0.status=="draft"}){i in Button{m.selectIssues(i.projectId)}label:{VStack(alignment:.leading,spacing:4){Text(i.title).small();Text("Issue Draft Approval").caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(8)}.buttonStyle(.plain)}
+                        ForEach((m.state.pmReviews ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
+                        ForEach((m.state.questions ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){q in row(q.title,"Response Required · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
                         ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .activity:
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
@@ -117,7 +120,9 @@ struct TodayDetail:View {
                 Card{VStack(alignment:.leading,spacing:10){Text("Connect to Workbench").font(.system(size:18,weight:.semibold));Text("No source has been verified. Connect before reading or writing tasks.").small();ButtonP(title:"Configure connection",icon:"gearshape",prominent:true){m.settingsOpen=true}}.frame(maxWidth:.infinity,alignment:.leading)}
             }
             heading("Waiting for your decision","Pending reviews · not approvals to deploy")
-            if m.pending.isEmpty{Text("No pending reviews in the currently loaded state.").small()}
+            if m.pendingCount==0{Text("No pending reviews in the currently loaded state.").small()}
+            ForEach(m.pendingPM){r in Card{HStack{VStack(alignment:.leading){Text(r.title).font(.system(size:15,weight:.semibold));Text("PM Testing · "+m.projectName(r.projectId)).small()};Spacer();ButtonP(title:"Open Showcase",prominent:true){m.selectReview(r.id)}}}}
+            ForEach(m.pendingQuestions){q in Card{HStack{VStack(alignment:.leading){Text(q.title).font(.system(size:15,weight:.semibold));Text("Response Required · "+m.projectName(q.projectId)).small()};Spacer();ButtonP(title:"Answer Question"){m.selectReview(q.id)}}}}
             ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
             heading("Worker Status","Attributed lease and recovery evidence")
             if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
@@ -174,10 +179,10 @@ struct ReviewDetail:View{
     var body:some View{
         FlowScroll{
             VStack(alignment:.leading,spacing:16){
-                HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));Text(r.description).small().fixedSize(horizontal:false,vertical:true);if let label=r.reporterLabel{Text("Reported by "+label).caption()}};Spacer();Badge(value:r.status)}
+                HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));NativeMarkdown(raw:r.description);CopyMarkdown(value:visualMarkdown(r));if let label=r.reporterLabel{Text("Reported by "+label).caption()}};Spacer();Badge(value:r.status)}
                 HStack{LabelCaps(value:"Compare candidates");Spacer();Text("Select an option to record your decision").caption()}
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:12),GridItem(.flexible(),spacing:12)],alignment:.leading,spacing:12){ForEach(r.options){o in candidate(o)}}
-                if let decision=r.decision{Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Recorded decision");Text(r.options.first{$0.id==decision.optionId}?.label ?? decision.optionId).font(.system(size:18,weight:.semibold));Text("Grade: "+(decision.grade.isEmpty ? "Not graded":decision.grade)).small();Text(decision.notes).small();Text(Stamp.display(decision.createdAt)).caption()}.frame(maxWidth:.infinity,alignment:.leading)}}
+                if let decision=r.decision{Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Recorded decision");Text(r.options.first{$0.id==decision.optionId}?.label ?? decision.optionId).font(.system(size:18,weight:.semibold));Text("Grade: "+(decision.grade.isEmpty ? "Not graded":decision.grade)).small();NativeMarkdown(raw:decision.notes);Text(Stamp.display(decision.createdAt)).caption()}.frame(maxWidth:.infinity,alignment:.leading)}}
                 else if r.status=="pending" {decisionPanel}
                 Text("Review decisions record feedback only; they do not authorize deployment or tool execution.").caption()
             }.padding(24)
@@ -189,7 +194,7 @@ struct ReviewDetail:View{
             VStack(alignment:.leading,spacing:9){
                 HStack{Text(o.label).font(.system(size:14,weight:.semibold));Spacer();if selected{Image(systemName:"checkmark.circle.fill").foregroundStyle(P.accentText)}else{Image(systemName:"circle").foregroundStyle(P.dim)}}
                 MediaView(m:m,option:o)
-                Text(o.description).small().lineLimit(3)
+                NativeMarkdown(raw:o.description)
                 if selected{Badge(value:"Selected",tint:P.accentText)}
             }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(selected ? P.accent.opacity(0.09):P.card,in:RoundedRectangle(cornerRadius:8)).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(selected ? P.accent:P.stroke,lineWidth:selected ? 2:1))
         }.buttonStyle(.plain).accessibilityLabel(o.label+(selected ? ", selected":""))
@@ -233,6 +238,8 @@ struct ProjectDetail:View{
             HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
             ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}
             Text("Reviews").font(.system(size:18,weight:.semibold))
+            ForEach((m.state.pmReviews ?? []).filter{$0.projectId==p.id}){r in Card{HStack{Text("PM Testing · "+r.title).small();Spacer();ButtonP(title:"Showcase"){m.selectReview(r.id)}}}}
+            ForEach((m.state.questions ?? []).filter{$0.projectId==p.id}){q in Card{HStack{Text("Question · "+q.title).small();Spacer();ButtonP(title:"Response"){m.selectReview(q.id)}}}}
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)

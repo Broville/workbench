@@ -21,5 +21,5 @@ export function presentRecord(kind, value, now, hasPendingReview=false) {
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {
-  return {...state, observedAt: now, projects: state.projects.map(p=>presentRecord("projects",p,now,state.reviews.some(r=>r.projectId===p.id&&r.status==="pending"))),workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
+  return {...state, observedAt: now, projects: state.projects.map(p=>presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"))),workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
 }
