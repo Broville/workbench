@@ -16,7 +16,7 @@ The local bundle is ad-hoc signed and includes Workbench.icns from the shared pu
 
 ## Work areas
 
-- **Today:** pending review decisions, stale-running workstreams (24-hour derived threshold), blocked/waiting, captures and reported activity. Disconnected indicator and last synced revision are explicit. No fake work status.
+- **Today:** pending review decisions, stale-running workstreams (server-provided 24-hour expiry, conservative unknown state), blocked/waiting, captures and reported activity. Disconnected indicator and last synced revision are explicit. No fake work status.
 - **Projects:** project objective, source link, workstreams and review links; create projects and workstreams, update reported status, next step and evidence pointers.
 - **Reviews:** native side-by-side candidate media, explicit choice, A++ through F (or optional blank) grade, notes and recorded decision. Create a two-option review. A review decision never authorizes deployment, commands or tool execution.
 - **Activity:** read the reported event and optional evidence pointer. Reported proof links do not verify work themselves.
@@ -47,3 +47,5 @@ build/Workbench.app/Contents/MacOS/Workbench --live-test http://127.0.0.1:8766
 15 native core tests; 11 synthetic local Cloudflare process/argument/auth/cancel/cache-cleanup tests; 3 actual native hidden window/API/media assertions; 8 real API GET/action/conflict assertions against isolated generic data passed. Six labeled offscreen fixture views including narrow 1050-point review. All UI proofs use generic illustrative fixtures, not actual activity, owner data or service decisions. Interactive SwiftUI uses the same views; offscreen rendering substitutes static text for platform-backed TextEditor and scroll clips. No visible launch or actual real user interaction was performed; real OS keyboard/mouse interaction, real Cloudflare browser login/remote token and accessibility assistive-tech remain unverified. See evidence/*.txt and proofs/*.png. Screenshot files contain only fictional Atlas/Field Notes examples.
 
 Cloudflare CLI reference: `cloudflared access login --help` documents the browser flow, JWT-only output with `--no-verbose`, and CLI local token cache. Upstream cache behavior: https://github.com/cloudflare/cloudflared/blob/master/token/token.go . Real sign-in was not invoked during tests.
+
+See [structured foundation](../docs/foundation.md) for v0.5 server compatibility and status observation semantics. The native client continues using the existing bounded owner API; v2 paging is not yet wired into UI navigation.

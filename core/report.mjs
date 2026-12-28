@@ -80,7 +80,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   }
   if(p.title&&!p.workstreamId)stream.title=p.title;
   stream.status=p.status;stream.nextStep=p.nextStep;stream.updatedAt=p.observedAt;stream.evidenceUrl=p.evidenceUrl;
-  stream.reporterId=reporterId;stream.reporterLabel=reporterLabel;
+  stream.reporterId=reporterId;stream.reporterLabel=reporterLabel;stream.reportSource="agent-report";
   context={entityId:stream.id,title:stream.title,status:stream.status,nextStep:stream.nextStep};
  }
  if(p.type==="review.request"){
@@ -89,6 +89,5 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
  }
  state.events.push({id:eventId,projectId:p.projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+p.summary,createdAt:now,evidenceUrl:p.evidenceUrl,observedAt:p.observedAt,reporterId,reporterLabel,...context});
  state.reportReceipts=[...(state.reportReceipts||[]),{reportId:p.reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
- if(new TextEncoder().encode(JSON.stringify(state)).length>900000)throw new APIError("Instance capacity reached; export and archive before continuing",413);
  return {state,receipt:{accepted:true,duplicate:false,reportId:p.reportId}};
 }

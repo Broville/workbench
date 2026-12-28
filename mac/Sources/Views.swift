@@ -114,7 +114,7 @@ struct TodayDetail:View {
             ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
             heading("Needs attention","Blocked, waiting or stale reported work")
             if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
-            ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))").caption()};Spacer();Badge(value:w.stale ? "stale":w.status);ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
+            ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption()};Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status));ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
             heading("Recent activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
@@ -164,7 +164,7 @@ struct ReviewDetail:View{
     var body:some View{
         FlowScroll{
             VStack(alignment:.leading,spacing:16){
-                HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));Text(r.description).small().fixedSize(horizontal:false,vertical:true)};Spacer();Badge(value:r.status)}
+                HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));Text(r.description).small().fixedSize(horizontal:false,vertical:true);if let label=r.reporterLabel{Text("Reported by "+label).caption()}};Spacer();Badge(value:r.status)}
                 HStack{LabelCaps(value:"Compare candidates");Spacer();Text("Select an option to record your decision").caption()}
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:12),GridItem(.flexible(),spacing:12)],alignment:.leading,spacing:12){ForEach(r.options){o in candidate(o)}}
                 if let decision=r.decision{Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Recorded decision");Text(r.options.first{$0.id==decision.optionId}?.label ?? decision.optionId).font(.system(size:18,weight:.semibold));Text("Grade: "+(decision.grade.isEmpty ? "Not graded":decision.grade)).small();Text(decision.notes).small();Text(Stamp.display(decision.createdAt)).caption()}.frame(maxWidth:.infinity,alignment:.leading)}}
@@ -221,9 +221,9 @@ struct WorkstreamCard:View{
     @State var editing=false
     var body:some View{Card{
         VStack(alignment:.leading,spacing:9){
-            HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:w.stale ? "stale":w.status)}
+            HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status))}
             Text(w.nextStep).small()
-            HStack{Text("Reported \(Stamp.display(w.updatedAt))").caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable){editing=true}}
+            HStack{Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable){editing=true}}
         }.frame(maxWidth:.infinity,alignment:.leading)
     }.sheet(isPresented:$editing){WorkEdit(m:m,w:w)}}
 }

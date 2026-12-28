@@ -1,0 +1,155 @@
+import {APIError, emptyState} from "../core/state.mjs";
+import {artifactMetadata} from "../core/artifacts.mjs";
+import {decisionInbox,decisionQuery} from "../core/decisions.mjs";
+import {presentRecord} from "../core/status.mjs";
+
+export const REQUIRED = ["projects","workstreams","reviews","captures","events"];
+export const KINDS = [...REQUIRED,"reportReceipts","artifacts"];
+const bytes = v => new TextEncoder().encode(JSON.stringify(v)).length;
+export const SNAPSHOT_MAX = 7 * 1024 * 1024;
+export const recordId = (kind, r) => kind === "reportReceipts" ? JSON.stringify([r.reporterId,r.reportId]) : r.id;
+const fail = message => { throw new APIError(message, 503); };
+function rows(state) {
+  return KINDS.flatMap(kind => (state[kind] || []).map((r,ordinal) => {
+    const id = recordId(kind,r);
+    if (typeof id !== "string" || !id.length || id.length > 512 || bytes(r)>65536) fail("Invalid or oversized retained record");
+    if(kind==="reportReceipts" && (typeof r.reporterId!=="string" || typeof r.reportId!=="string")) fail("Invalid retained receipt");
+    if(kind==="artifacts") artifactMetadata(r);
+    return {kind,id,ordinal,record:JSON.stringify(r)};
+  }));
+}
+export function validateLegacy(state) {
+  if(!state || state.schemaVersion!==1 || !Number.isSafeInteger(state.revision) || state.revision<0 ||
+     Object.keys(state).some(k=>!["schemaVersion","revision",...KINDS.filter(k=>k!=="artifacts")].includes(k)) ||
+     REQUIRED.some(k=>!Array.isArray(state[k])) || (state.reportReceipts!==undefined&&!Array.isArray(state.reportReceipts))) fail("Unsupported legacy schema");
+  const records=rows(state);
+  if(new Set(records.map(r=>JSON.stringify([r.kind,r.id]))).size!==records.length) fail("Duplicate retained record identity");
+  return state;
+}
+export function assertSnapshotSize(state) {
+  if(bytes(state)>SNAPSHOT_MAX)throw new APIError("Workspace exceeds legacy snapshot limit; use paginated records and v2 actions",413);
+}
+const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
+const metaSQL="SELECT m.*, (SELECT revision FROM workbench_state WHERE id=1) AS current_legacy_revision FROM workbench_meta m WHERE id=1";
+function checkMeta(meta){
+ if(!meta||meta.schema_version!==2||meta.legacy_revision!==meta.current_legacy_revision)fail("Migration state unavailable or legacy writer detected");
+ return meta;
+}
+const results = r => r.results || [];
+function restore(meta, records) {
+ const s={...emptyState(),revision:meta.revision};
+ if(meta.has_report_receipts)s.reportReceipts=[];
+ for(const row of records){(s[row.kind] ??= []).push(JSON.parse(row.record));}
+ return s;
+}
+// Both adapters use the same SQL, transactional batch and revision guards.
+export class SqlStore {
+ constructor(db){this.db=db;}
+ async readLegacy(){
+   const row=await stmt(this.db,"SELECT revision,state FROM workbench_state WHERE id=1").first();
+   if(!row)return null;
+   let data;try{data=validateLegacy(JSON.parse(row.state));}catch(e){fail("Invalid retained legacy state: "+e.message);}
+   if(data.revision!==row.revision)fail("Legacy revision mismatch");
+   return data;
+ }
+ async migrate(){
+   const existing=await stmt(this.db,metaSQL).first();
+   if(existing){checkMeta(existing);return;}
+   const old=await this.readLegacy(), revision=old?.revision??0;
+   // Batch inserts each record directly from the frozen legacy row. Never rewrite it.
+   const guard="NOT EXISTS (SELECT 1 FROM workbench_meta WHERE id=1)";
+   const plan=KINDS.filter(k=>k!=="artifacts").map(kind=>
+     stmt(this.db,`INSERT INTO workbench_records(kind,id,ordinal,record)
+        SELECT ?, ${kind==="reportReceipts"?"json_array(json_extract(j.value,'$.reporterId'),json_extract(j.value,'$.reportId'))":"json_extract(j.value,'$.id')"}, CAST(j.key AS INTEGER), j.value
+        FROM workbench_state s, json_each(s.state,?) j WHERE s.id=1 AND s.revision=? AND ${guard}`,kind,"$."+kind,revision));
+   plan.push(stmt(this.db,`INSERT INTO workbench_meta(id,schema_version,revision,legacy_revision,has_report_receipts)
+      SELECT 1,2,?,?,? WHERE ${guard} AND ((SELECT revision FROM workbench_state WHERE id=1) IS ?)`,
+      revision,old?revision:null,old?.reportReceipts?1:0,old?revision:null));
+   await this.db.batch(plan);
+   checkMeta(await stmt(this.db,metaSQL).first());
+ }
+ async readSnapshot({readOnly=false}={}){
+   if(!readOnly)await this.migrate();
+   const [m,n,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_records"),stmt(this.db,"SELECT kind,record FROM workbench_records WHERE (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_records)<=? ORDER BY kind,ordinal",SNAPSHOT_MAX)]);
+   const meta=results(m)[0];
+   if(!meta){if(readOnly)return (await this.readLegacy())??emptyState();fail("Missing migration");}
+   checkMeta(meta);
+   if(results(n)[0].bytes>SNAPSHOT_MAX)throw new APIError("Workspace exceeds legacy snapshot limit; use paginated records and v2 actions",413);
+   const s=restore(meta,results(r));assertSnapshotSize(s);return s;
+ }
+ // Decision reader never migrates or writes. A migrated store reads only the requested slice.
+ async decisions(grant,url){
+   const {after,afterId,limit}=decisionQuery(grant,url);
+   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,`SELECT r.record AS review,p.record AS project
+     FROM workbench_records r JOIN workbench_records p ON p.kind='projects' AND p.id=json_extract(r.record,'$.projectId')
+     WHERE r.kind='reviews' AND json_extract(r.record,'$.status')='decided'
+       AND (?=1 OR p.id IN (SELECT value FROM json_each(?)))
+       AND (? IS NULL OR julianday(json_extract(r.record,'$.decision.createdAt'))>julianday(?)
+          OR julianday(json_extract(r.record,'$.decision.createdAt'))=julianday(?) AND r.id>?)
+     ORDER BY julianday(json_extract(r.record,'$.decision.createdAt')),r.id LIMIT ?`,
+     grant.projects==="all"?1:0,JSON.stringify(grant.projects==="all"?[]:grant.projects),after,after,after,afterId,limit+1)]);
+   const meta=results(m)[0];if(!meta)return decisionInbox((await this.readLegacy())??emptyState(),grant,url);
+   checkMeta(meta);
+   const records=results(r);
+   return decisionInbox({reviews:records.map(x=>JSON.parse(x.review)),projects:records.map(x=>JSON.parse(x.project))},grant,url);
+ }
+ // Read only the entities a reducer can touch; receipt and event insertion remain atomic.
+ async readMutation(selectors){
+   await this.migrate();
+   const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind=? AND id=?",kind,id))]);
+   return restore(checkMeta(results(m)[0]),rs.flatMap(results));
+ }
+ async rollbackSnapshot(){
+   // Export a new v1-compatible snapshot only when there is no v2-only artifact data.
+   const snapshot=await this.readSnapshot();
+   if(snapshot.artifacts?.length)throw new APIError("Cannot downgrade private artifact metadata",409);
+   return validateLegacy(snapshot);
+ }
+ async currentRevision(){return checkMeta(await stmt(this.db,metaSQL).first()).revision;}
+ async recordArtifact(metadata,expectedRevision){
+   const m=artifactMetadata(metadata),before=await this.readMutation([["artifacts",m.id]]);
+   if(before.revision!==expectedRevision)throw new APIError("Conflict",409,{revision:before.revision});
+   if(before.artifacts?.length){
+     if(JSON.stringify(artifactMetadata(before.artifacts[0]))===JSON.stringify(m))return before.revision;
+     throw new APIError("Artifact identities are immutable",409);
+   }
+   if(!await this.commit(before,{...before,artifacts:[m],revision:before.revision+1}))throw new APIError("Conflict",409);
+   return before.revision+1;
+ }
+ async commit(previous,next){
+   if(next.revision!==previous.revision+1)fail("Invalid mutation revision");
+   const old=new Map(rows(previous).map(r=>[JSON.stringify([r.kind,r.id]),r.record]));
+   const changed=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
+   if(changed.length>50)fail("Mutation too large");
+   const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))";
+   const plan=changed.map(r=>stmt(this.db,`INSERT INTO workbench_records(kind,id,ordinal,record)
+       SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM workbench_records WHERE kind=?),0),? WHERE ${guard}
+       ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record`,r.kind,r.id,r.kind,r.record,previous.revision));
+   plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)`,next.revision,next.reportReceipts?1:0,previous.revision));
+   const result=await this.db.batch(plan);
+   return result.at(-1).meta.changes===1;
+ }
+ async page(url){
+   await this.migrate();
+   const q=url.searchParams,kind=q.get("kind"),after=q.get("after")??"-1",limit=q.get("limit")??"50",revision=q.get("revision");
+   if([...q.keys()].some(k=>!["kind","after","limit","revision"].includes(k)) || !KINDS.includes(kind) || kind==="reportReceipts" ||
+       !/^(?:-1|0|[1-9][0-9]*)$/.test(after)||!Number.isSafeInteger(Number(after))||
+       !/^[1-9][0-9]{0,2}$/.test(limit)||Number(limit)>100 ||
+       (revision!==null&&(!/^\d+$/.test(revision)||!Number.isSafeInteger(Number(revision)))) || (Number(after)>=0&&revision===null))throw new APIError("Invalid page cursor");
+   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT ordinal,record FROM workbench_records WHERE kind=? AND ordinal>? ORDER BY ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
+   const meta=checkMeta(results(m)[0]);if(revision!==null&&Number(revision)!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:meta.revision});
+   const all=results(r),page=all.slice(0,Number(limit)),now=new Date().toISOString();
+   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:page.map(row=>presentRecord(kind,JSON.parse(row.record),now)),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
+ }
+}
+export function actionSelectors(action){
+ const p=action?.payload??{};
+ const targets={"workstream.update":"workstreams","review.decide":"reviews"};
+ return targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
+}
+export function reportSelectors(p,grant){
+ const trim=v=>typeof v==="string"?v.trim():null;
+ const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
+ const id=key ? "agent:"+gid+":"+project+":"+key : trim(p?.workstreamId);
+ return [["projects",project],["workstreams",id],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
+}

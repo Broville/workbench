@@ -4,7 +4,7 @@ import {APIError} from "./state.mjs";
  * Read-only projection of recorded review preferences, never owner workspace state.
  * A total order by (decision time, review id) prevents same-millisecond decisions from being skipped.
  */
-export function decisionInbox(state,grant,url){
+export function decisionQuery(grant,url){
  if(!grant||(grant.projects!=="all"&&!Array.isArray(grant.projects)))throw new APIError("Reader not configured",403);
  const q=url.searchParams;
  if([...q.keys()].some(k=>!["after","afterId","limit"].includes(k)))throw new APIError("Unsupported query");
@@ -16,6 +16,10 @@ export function decisionInbox(state,grant,url){
  const rawLimit=q.get("limit")??"50";
  if(!/^[1-9][0-9]{0,2}$/.test(rawLimit)||Number(rawLimit)>100)throw new APIError("Limit must be 1–100");
  const limit=Number(rawLimit);
+ return {after:after?new Date(boundary).toISOString():null,boundary,afterId,limit};
+}
+export function decisionInbox(state,grant,url){
+ const {boundary,afterId,limit}=decisionQuery(grant,url);
  const entries=[];
  for(const r of state.reviews){
   if(r.status!=="decided"||!r.decision||!(grant.projects==="all"||grant.projects.includes(r.projectId)))continue;

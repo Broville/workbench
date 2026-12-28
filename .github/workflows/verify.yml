@@ -22,3 +22,20 @@ jobs:
       - run: zsh mac/build.sh
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --self-test
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --access-test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Native isolated service smoke
+        shell: bash
+        run: |
+          mkdir -p .tmp
+          node server/local.mjs --demo --port 8766 --data .tmp/native-ci.json > .tmp/native-ci.log 2>&1 &
+          service=$!
+          trap 'kill "$service" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            curl --fail --silent http://127.0.0.1:8766/api/state >/dev/null && break
+            sleep 0.2
+          done
+          curl --fail --silent http://127.0.0.1:8766/api/state >/dev/null
+          mac/build/Workbench.app/Contents/MacOS/Workbench --hidden-smoke http://127.0.0.1:8766
+          mac/build/Workbench.app/Contents/MacOS/Workbench --live-test http://127.0.0.1:8766

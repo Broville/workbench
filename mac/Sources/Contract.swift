@@ -3,12 +3,19 @@ import AppKit
 import ImageIO
 
 struct Project:Codable,Identifiable,Equatable {let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String}
-struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String
-    var stale:Bool {status=="running" && (Stamp.parse(updatedAt).map{Date().timeIntervalSince($0)>24*3600} ?? true)}
+struct WorkObservation:Codable,Equatable {let effectiveStatus:String;let observedAt:String?;let expiresAt:String?;let source:String;let reporterId:String?;let reporterLabel:String?;let independentVerification:Bool}
+struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil
+    func effectiveStatus(at now:Date)->String {
+        guard status=="running" else{return status}
+        guard observation?.effectiveStatus=="running", let expiry=(observation?.expiresAt).flatMap(Stamp.parse), now<expiry else{return "stale"}
+        return "running"
+    }
+    var stale:Bool {effectiveStatus(at:Date())=="stale"}
+    var displayStatus:String {let s=effectiveStatus(at:Date());return s=="running" || s=="verified" ? s+" (reported)" : s}
 }
 struct ReviewOption:Codable,Identifiable,Equatable {let id:String;let label:String;let description:String;let mediaUrl:String}
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String}
-struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?}
+struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
 struct WorkbenchState:Codable,Equatable {
