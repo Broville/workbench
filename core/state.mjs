@@ -1,4 +1,5 @@
 import {registerSource} from "./projects.mjs";
+import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
 import {controlWorker,shelfProject} from "./lifecycle.mjs";
 const statuses = new Set(["queued","running","waiting","blocked","verified","paused"]);
 const grades = new Set(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D","F"]);
@@ -27,6 +28,11 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision)throw new APIError("Conflict",409,{revision:current.revision});
   const state=structuredClone(current);const p=fields(action.payload);
   let projectId=null,summary="",evidenceUrl="",context={};
+  if(isPipelineAction(action.type)){
+    const result=pipelineAction(state,action.type,p,now,uuid);if(result.duplicate)return current;
+    const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project);
+    state.events.push({id:uuid(),projectId:p.projectId,type:action.type,summary:result.summary,createdAt:now,evidenceUrl:"",...result.context});state.revision++;return state;
+  }
   switch(action.type){
     case "project.create":{
       const x={id:uuid(),name:text(p.name,"name",120,true),description:text(p.description,"description",2000),status:"active",objective:text(p.objective,"objective",1000),sourceUrl:url(p.sourceUrl,"sourceUrl")};
@@ -39,7 +45,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     }
     case "project.shelf":
     case "project.unshelf":{
-      const x=find(state.projects,p.id,"Project");projectId=x.id;shelfProject(x,action.type==="project.shelf"?"shelf":"unshelf",now,uuid);
+      const x=find(state.projects,p.id,"Project");projectId=x.id;shelfProject(x,action.type==="project.shelf"?"shelf":"unshelf",now,uuid);if(x.queueControl&&action.type==="project.unshelf"){autoSelect(state,x,now);refreshPipelineSummary(state,x);}
       summary=x.shelfRequested?"Shelf requested: "+x.name:(x.status==="shelved"?"Shelved: ":"Unshelved or shelf request withdrawn: ")+x.name;
       context={entityId:x.id,title:x.name,status:"reported",worker:x.worker??null};break;
     }

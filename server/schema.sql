@@ -22,3 +22,14 @@ CREATE TABLE IF NOT EXISTS workbench_records (
 CREATE UNIQUE INDEX IF NOT EXISTS workbench_project_identity
  ON workbench_records(json_extract(record,'$.identity.provider'),json_extract(record,'$.identity.externalId'))
  WHERE kind='projects' AND json_extract(record,'$.identity.provider') IS NOT NULL;
+
+-- Additive Phase 3 records; legacy v2 table and backup stay unchanged.
+CREATE TABLE IF NOT EXISTS workbench_pipeline_records (
+ kind TEXT NOT NULL CHECK(kind IN ('intakes','issues')),
+ id TEXT NOT NULL,ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ record TEXT NOT NULL CHECK(json_valid(record) AND length(CAST(record AS BLOB))<=65536),
+ PRIMARY KEY(kind,id), UNIQUE(kind,ordinal)
+) STRICT;
+CREATE INDEX IF NOT EXISTS workbench_pipeline_project ON workbench_pipeline_records(kind,json_extract(record,'$.projectId'));
+CREATE UNIQUE INDEX IF NOT EXISTS workbench_external_issue_identity ON workbench_pipeline_records(json_extract(record,'$.external.provider'),CASE WHEN json_extract(record,'$.external.provider')='github' THEN '' ELSE COALESCE(json_extract(record,'$.external.repositoryId'),json_extract(record,'$.target.identity.externalId')) END,json_extract(record,'$.external.externalId')) WHERE kind='issues' AND json_extract(record,'$.external.externalId') IS NOT NULL;
+CREATE VIEW IF NOT EXISTS workbench_all_records AS SELECT kind,id,ordinal,record FROM workbench_records UNION ALL SELECT kind,id,ordinal,record FROM workbench_pipeline_records;

@@ -49,3 +49,5 @@ The generic source includes no real reporter credentials, grant configuration, o
 ### Worker lifecycle extension (v0.6)
 
 Existing progress/event/review grants and receipt fields are unchanged. An existing explicitly configured reporting principal with the additional `worker.lifecycle` type may report a lease, checkpoint, acknowledgement or terminal outcome for its exact assigned project/workstream. Only this type returns its own bounded worker receipt; observe is read-only, does not advance revision/lease, and cannot read owner workspace state. It never authorizes tool execution. See [registry and lifecycle contract](lifecycle.md) for exact generation, sequence, controlId, operations and recovery semantics.
+
+Optional Phase 3 types `issue.adapter`, `issue.draft` and `issue.order` require explicit grant configuration. See [pipeline contract](pipeline.md) for exact approval, reservation/reconciliation, replay and order-recommendation rules. No existing grant is widened.

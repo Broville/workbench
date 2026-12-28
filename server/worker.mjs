@@ -45,7 +45,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
       const current=legacy?await store.readSnapshot():await store.readMutation(actionSelectors(action));
       const next=applyAction(current,action),response=legacy?presentState(next):{schemaVersion:2,revision:next.revision};
       if(legacy)assertSnapshotSize(response);
-      if(!await store.commit(current,next))return json({error:"Conflict; refresh current revision",revision:await store.currentRevision()},409);
+      if(next.revision!==current.revision&&!await store.commit(current,next))return json({error:"Conflict; refresh current revision",revision:await store.currentRevision()},409);
       return json(response);
     }
     if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);

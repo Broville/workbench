@@ -1,4 +1,5 @@
 import {APIError} from "./state.mjs";
+import {isPipelineReport,pipelineReport,refreshPipelineSummary} from "./pipeline.mjs";
 import {applyWorkerReport,workerReceipt} from "./lifecycle.mjs";
 
 const statuses=new Set(["queued","running","waiting","blocked","verified","paused"]);
@@ -71,6 +72,18 @@ function normalize(payload,grant,now){
 export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID()}={}){
  if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
  const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
+ if(isPipelineReport(payload?.type)){
+  const p=obj(payload),reportId=id(p.reportId,"reportId"),projectId=id(p.projectId,"projectId");
+  if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);
+  const digest=await hash(p),prior=(current.reportReceipts||[]).find(r=>r.reporterId===reporterId&&r.reportId===reportId);
+  if(prior){if(prior.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,createPermit:false}}}
+  const state=structuredClone(current),a=pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
+  if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
+  refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId));
+  const eventId=uuid();state.events.push({id:eventId,projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+a.event.summary,createdAt:now,evidenceUrl:"",observedAt:p.observedAt,reporterId,reporterLabel,...a.event.context});
+  state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
+  return {state,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
+ }
  const p=normalize(payload,grant,now);
  const digest=await hash(p);
  const existing=(current.reportReceipts||[]).find(x=>x.reporterId===reporterId&&x.reportId===p.reportId);

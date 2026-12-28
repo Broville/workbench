@@ -138,6 +138,30 @@ import SwiftUI
     verify(shelved && m.state.projects.first{$0.id==reg.id}?.lane()=="shelved","native registry shelf acknowledged with no worker")
     let restored=await m.write("project.unshelf",["id":reg.id])
     verify(restored && m.state.projects.first{$0.id==reg.id}?.lane()=="waiting","native unshelf does not invent running work")
+    if let project=m.state.projects.first(where:{$0.name=="Trellis"}){
+        let pi=project.id,initial=(m.state.issues ?? []).filter{$0.projectId==pi}
+        verify(initial.count==3 && initial.filter{$0.queued}.count==2 && initial.contains{$0.status=="draft"},"native issue library decodes queue and draft")
+        verify((m.state.intakes ?? []).contains{$0.projectId==pi && $0.source.channel=="voice"},"native source receipt retains owner voice provenance")
+        let source=UUID().uuidString
+        let requested=await m.write("intake.request",["projectId":pi,"channel":"workbench","sourceId":source,"text":"Native fictional request","artifactIds":[String]()])
+        verify(requested && (m.state.intakes ?? []).contains{$0.source.sourceId==source},"native owner request prepares durable issue draft")
+        guard let i=(m.state.issues ?? []).first(where:{$0.requestId=="workbench:"+source}) else{fatalError("missing prepared draft")}
+        let feedback=await m.write("issue.feedback",["projectId":pi,"issueId":i.id,"draftRevision":1,"feedback":"Fictional revision"])
+        verify(feedback && (m.state.issues ?? []).first{$0.id==i.id}?.status=="changes_requested","native actionable draft feedback")
+        let revised=await m.write("issue.revise",["projectId":pi,"issueId":i.id,"draftRevision":1,"title":"Native Revised Scope","body":"Native fictional exact revised body"])
+        verify(revised && (m.state.issues ?? []).first{$0.id==i.id}?.draftRevision==2,"native revision fence")
+        let approved=await m.write("issue.approve",["projectId":pi,"issueId":i.id,"draftRevision":2,"title":"Native Revised Scope","body":"Native fictional exact revised body"])
+        verify(approved && (m.state.issues ?? []).first{$0.id==i.id}?.queued==true && (m.state.issues ?? []).first{$0.id==i.id}?.external?.number==nil,"native exact PM draft approval and local materialization")
+        let qrev=m.state.projects.first{$0.id==pi}!.queueControl!.revision
+        let ids=(m.state.issues ?? []).filter{$0.projectId==pi && $0.queued}.sorted{($0.position ?? 0)<($1.position ?? 0)}.map(\.id).reversed()
+        let sorted=await m.write("queue.order",["projectId":pi,"queueRevision":qrev,"issueIds":Array(ids)])
+        verify(sorted && (m.state.issues ?? []).first{$0.id==ids.first}?.position==1,"native queue order change")
+        let flags=await m.write("queue.settings",["projectId":pi,"queueRevision":m.state.projects.first{$0.id==pi}!.queueControl!.revision,"autoImplementation":false,"autoOrder":true])
+        verify(flags && m.state.projects.first{$0.id==pi}?.queueControl?.autoOrder==true && m.state.projects.first{$0.id==pi}?.queueControl?.autoImplementation==false,"native independent automation toggles")
+        let select=await m.write("queue.start",["projectId":pi,"issueId":i.id,"queueRevision":m.state.projects.first{$0.id==pi}!.queueControl!.revision])
+        verify(select && m.state.projects.first{$0.id==pi}?.queueControl?.activeIssueId==i.id && m.state.projects.first{$0.id==pi}?.activeWorker()==false,"native Start reserves root without inventing worker")
+        verify((m.state.issues ?? []).contains{$0.status=="verification_pending"},"native unknown adapter outcome remains Verification Pending")
+    }
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{
@@ -157,6 +181,7 @@ import SwiftUI
         m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
         verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id,"actual native hidden worker project layout and identity")
     }
+    if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
     window.contentView=nil;window.close()
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{

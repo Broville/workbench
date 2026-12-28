@@ -2,10 +2,12 @@ import {APIError, emptyState} from "../core/state.mjs";
 import {artifactMetadata} from "../core/artifacts.mjs";
 import {decisionInbox,decisionQuery} from "../core/decisions.mjs";
 import {providerIdentity} from "../core/projects.mjs";
+import {isPipelineAction,isPipelineReport} from "../core/pipeline.mjs";
 import {presentRecord} from "../core/status.mjs";
 
 export const REQUIRED = ["projects","workstreams","reviews","captures","events"];
-export const KINDS = [...REQUIRED,"reportReceipts","artifacts"];
+export const PIPELINE_KINDS=["intakes","issues"];
+export const KINDS = [...REQUIRED,"reportReceipts","artifacts",...PIPELINE_KINDS];
 const bytes = v => new TextEncoder().encode(JSON.stringify(v)).length;
 export const SNAPSHOT_MAX = 7 * 1024 * 1024;
 export const recordId = (kind, r) => kind === "reportReceipts" ? JSON.stringify([r.reporterId,r.reportId]) : r.id;
@@ -21,7 +23,7 @@ function rows(state) {
 }
 export function validateLegacy(state) {
   if(!state || state.schemaVersion!==1 || !Number.isSafeInteger(state.revision) || state.revision<0 ||
-     Object.keys(state).some(k=>!["schemaVersion","revision",...KINDS.filter(k=>k!=="artifacts")].includes(k)) ||
+     Object.keys(state).some(k=>!["schemaVersion","revision",...KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k))].includes(k)) ||
      REQUIRED.some(k=>!Array.isArray(state[k])) || (state.reportReceipts!==undefined&&!Array.isArray(state.reportReceipts))) fail("Unsupported legacy schema");
   const records=rows(state);
   if(new Set(records.map(r=>JSON.stringify([r.kind,r.id]))).size!==records.length) fail("Duplicate retained record identity");
@@ -59,7 +61,7 @@ export class SqlStore {
    const old=await this.readLegacy(), revision=old?.revision??0;
    // Batch inserts each record directly from the frozen legacy row. Never rewrite it.
    const guard="NOT EXISTS (SELECT 1 FROM workbench_meta WHERE id=1)";
-   const plan=KINDS.filter(k=>k!=="artifacts").map(kind=>
+   const plan=KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k)).map(kind=>
      stmt(this.db,`INSERT INTO workbench_records(kind,id,ordinal,record)
         SELECT ?, ${kind==="reportReceipts"?"json_array(json_extract(j.value,'$.reporterId'),json_extract(j.value,'$.reportId'))":"json_extract(j.value,'$.id')"}, CAST(j.key AS INTEGER), j.value
         FROM workbench_state s, json_each(s.state,?) j WHERE s.id=1 AND s.revision=? AND ${guard}`,kind,"$."+kind,revision));
@@ -71,7 +73,7 @@ export class SqlStore {
  }
  async readSnapshot({readOnly=false}={}){
    if(!readOnly)await this.migrate();
-   const [m,n,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_records"),stmt(this.db,"SELECT kind,record FROM workbench_records WHERE (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_records)<=? ORDER BY kind,ordinal",SNAPSHOT_MAX)]);
+   const [m,n,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_all_records"),stmt(this.db,"SELECT kind,record FROM workbench_all_records WHERE (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_all_records)<=? ORDER BY kind,ordinal",SNAPSHOT_MAX)]);
    const meta=results(m)[0];
    if(!meta){if(readOnly)return (await this.readLegacy())??emptyState();fail("Missing migration");}
    checkMeta(meta);
@@ -97,9 +99,12 @@ export class SqlStore {
  // Read only the entities a reducer can touch; receipt and event insertion remain atomic.
  async readMutation(selectors){
    await this.migrate();
-   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="identity"?
+   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="projectPipeline"?
+     stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
+     kind==="externalIdentity"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.external.provider')=? AND json_extract(record,'$.external.externalId')=?",...JSON.parse(id)):
+     kind==="identity"?
      stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND json_extract(record,'$.identity.provider')=? AND json_extract(record,'$.identity.externalId')=?",...JSON.parse(id)):
-     stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind=? AND id=?",kind,id));
+     stmt(this.db,"SELECT kind,record FROM workbench_all_records WHERE kind=? AND id=?",kind,id));
    const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...queries]);
    const unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
    return restore(checkMeta(results(m)[0]),[...unique.values()]);
@@ -107,6 +112,7 @@ export class SqlStore {
  async rollbackSnapshot(){
    // Export a new v1-compatible snapshot only when there is no v2-only artifact data.
    const snapshot=await this.readSnapshot();
+   if(snapshot.intakes?.length||snapshot.issues?.length)throw new APIError("Cannot downgrade managed issue pipeline",409);
    if(snapshot.artifacts?.length)throw new APIError("Cannot downgrade private artifact metadata",409);
    if(snapshot.projects.some(p=>p.identity||p.worker||p.shelfRequested||p.beforeShelfStatus))throw new APIError("Cannot downgrade registered project or worker lifecycle state",409);
    return validateLegacy(snapshot);
@@ -128,9 +134,9 @@ export class SqlStore {
    const changed=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
    if(changed.length>50)fail("Mutation too large");
    const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))";
-   const plan=changed.map(r=>stmt(this.db,`INSERT INTO workbench_records(kind,id,ordinal,record)
-       SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM workbench_records WHERE kind=?),0),? WHERE ${guard}
-       ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record`,r.kind,r.id,r.kind,r.record,previous.revision));
+   const plan=changed.map(r=>{const table=PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
+       SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
+       ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record`,r.kind,r.id,r.kind,r.record,previous.revision);});
    plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)`,next.revision,next.reportReceipts?1:0,previous.revision));
    const result=await this.db.batch(plan);
    return result.at(-1).meta.changes===1;
@@ -142,7 +148,7 @@ export class SqlStore {
        !/^(?:-1|0|[1-9][0-9]*)$/.test(after)||!Number.isSafeInteger(Number(after))||
        !/^[1-9][0-9]{0,2}$/.test(limit)||Number(limit)>100 ||
        (revision!==null&&(!/^\d+$/.test(revision)||!Number.isSafeInteger(Number(revision)))) || (Number(after)>=0&&revision===null))throw new APIError("Invalid page cursor");
-   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_records q WHERE q.kind='reviews' AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_records r WHERE r.kind=? AND r.ordinal>? ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
+   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_records q WHERE q.kind='reviews' AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_all_records r WHERE r.kind=? AND r.ordinal>? ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
    const meta=checkMeta(results(m)[0]);if(revision!==null&&Number(revision)!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:meta.revision});
    const all=results(r),page=all.slice(0,Number(limit)),now=new Date().toISOString();
    return {schemaVersion:2,revision:meta.revision,observedAt:now,records:page.map(row=>presentRecord(kind,JSON.parse(row.record),now,Boolean(row.pending))),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
@@ -150,14 +156,25 @@ export class SqlStore {
 }
 export function actionSelectors(action){
  const p=action?.payload??{};
+ if(isPipelineAction(action?.type)){
+  const rows=[["projects",p.projectId],["projectPipeline",p.projectId]];
+  if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);if(Array.isArray(p.artifactIds))for(const id of p.artifactIds.slice(0,5))rows.push(["artifacts",id]);}
+  return rows;
+ }
  const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
  const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
+ if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id]);
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
  return selected;
 }
 export function reportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
+ if(isPipelineReport(p?.type)){
+  const rows=[["projects",project],["projectPipeline",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
+  if(typeof p?.receipt?.externalId==="string"&&typeof p?.receipt?.provider==="string")rows.push(["externalIdentity",JSON.stringify([p.receipt.provider,p.receipt.externalId])]);
+  return rows;
+ }
  const id=key ? "agent:"+gid+":"+project+":"+key : trim(p?.workstreamId);
  return [["projects",project],["workstreams",id],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
 }

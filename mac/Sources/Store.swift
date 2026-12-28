@@ -2,9 +2,9 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",reviews="Reviews",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",issues="Issue Library",reviews="Reviews",activity="Activity",capture="Capture"
     var id:String{rawValue}
-    var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
+    var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
 enum LinkState {case disconnected,connecting,connected,failed}
 @MainActor final class WorkbenchStore:ObservableObject {
@@ -48,10 +48,11 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func changeSection(_ s:Section){section=s;selected=nil
-        switch s{case .reviews:selected=pending.first?.id ?? state.reviews.first?.id;case .projects:selected=state.projects.first?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
+        switch s{case .reviews:selected=pending.first?.id ?? state.reviews.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
     func selectReview(_ id:String){section = .reviews;selected=id}
     func selectProject(_ id:String){section = .projects;selected=id}
+    func selectIssues(_ id:String){section = .issues;selected=id}
     func client()throws->APIClient{APIClient(base:try APIEndpoint(baseURL),token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
@@ -92,6 +93,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func repairSelection(){
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
+            case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
             case .reviews:if !state.reviews.contains(where:{$0.id==selected}){selected=pending.first?.id ?? state.reviews.first?.id}
             case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}

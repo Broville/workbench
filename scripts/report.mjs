@@ -16,4 +16,12 @@ if(receipt.worker!==undefined){
  if(!w||typeof w.taskId!=="string"||typeof w.runId!=="string"||!Number.isSafeInteger(w.generation)||!Number.isSafeInteger(w.lastSeq)||!["running","paused","hold_ready","pause_requested","resume_requested","recovery_requested","cancel_requested","succeeded","failed","cancelled"].includes(w.phase))throw Error("Unexpected scoped worker receipt");
  out.worker={taskId:w.taskId,runId:w.runId,generation:w.generation,lastSeq:w.lastSeq,phase:w.phase,leaseExpiresAt:typeof w.leaseExpiresAt==="string"?w.leaseExpiresAt:null,checkpointId:typeof w.checkpointId==="string"?w.checkpointId:null,requestedAction:["pause","resume","recover","cancel"].includes(w.requestedAction)?w.requestedAction:null,controlId:typeof w.controlId==="string"?w.controlId:null,holdReason:typeof w.holdReason==="string"?w.holdReason.slice(0,300):null,resumeCondition:typeof w.resumeCondition==="string"?w.resumeCondition.slice(0,300):null,holdRequiresOwnerResume:typeof w.holdRequiresOwnerResume==="boolean"?w.holdRequiresOwnerResume:null};
 }
-console.log(JSON.stringify(out));
+const input=JSON.parse(report);
+ if(["issue.adapter","issue.order","issue.draft"].includes(input.type)){
+  if(receipt.createPermit===true){
+   if(input.op!=="reserve"||receipt.duplicate||typeof receipt.attemptId!=="string"||typeof receipt.title!=="string"||typeof receipt.body!=="string"||typeof receipt.marker!=="string"||!receipt.target?.identity)throw Error("Unexpected creation reservation");
+   Object.assign(out,{createPermit:true,attemptId:receipt.attemptId,title:receipt.title,body:receipt.body,marker:receipt.marker,target:receipt.target});
+  }else if(input.op==="observe"&&!receipt.duplicate){Object.assign(out,{createPermit:false,issueId:receipt.issueId,status:receipt.status,draftRevision:receipt.draftRevision,attemptId:receipt.attemptId,target:receipt.target,title:receipt.title,body:receipt.body,marker:receipt.marker});}
+  else{Object.assign(out,{createPermit:false,issueId:receipt.issueId,status:receipt.status,externalId:receipt.externalId,verificationPending:receipt.verificationPending===true,ordered:receipt.ordered===true,recommended:receipt.recommended===true,draftRevision:receipt.draftRevision});}
+ }
+ console.log(JSON.stringify(out));

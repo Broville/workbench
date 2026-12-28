@@ -45,6 +45,7 @@ struct RootView:View {
         case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){ReviewDetail(m:m,r:r).id(r.id)}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
+        case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
 }
@@ -77,12 +78,15 @@ struct MiddlePane:View{
                 VStack(alignment:.leading,spacing:8){
                     switch m.section{
                     case .today:
+                        metric("Issue Draft Approval",(m.state.issues ?? []).filter{$0.status=="draft"}.count,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}
                         metric("Pending reviews",m.pending.count,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
                         metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
                         metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
                     case .projects:
                         ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
+                    case .issues:
+                        ForEach(m.state.projects.filter{$0.identity != nil}){p in row(p.name,"\((m.state.issues ?? []).filter{$0.projectId==p.id}.count) issue records",(p.queueControl?.pendingDrafts ?? 0)>0 ? "Issue Draft Approval":nil,p.id)}
                     case .reviews:
                         ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .activity:
@@ -221,6 +225,7 @@ struct ProjectDetail:View{
             sourceCard
             HStack{
                 ButtonP(title:"Edit Project",disabled:!m.writable){editProject=true}
+                if p.identity != nil {ButtonP(title:"Issue Library"){m.selectIssues(p.id)}}
                 ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
             }
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
@@ -375,9 +380,11 @@ struct CaptureDetail:View{
     @Environment(\.proofRender) var proof
     @State var text=""
     @State var project=""
+    @State var requestIssue=false
+    @State var sourceCapture:Capture?
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small()}
+            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small();ButtonP(title:"Request Issue",icon:"plus",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
             Card{
                 VStack(alignment:.leading,spacing:12){
                     LabelCaps(value:"Note")
@@ -386,10 +393,10 @@ struct CaptureDetail:View{
                     HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any]){text="";project="";m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}
                 }
             }
-            if let capture=m.state.captures.first(where:{$0.id==m.selected}){Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+Stamp.display(capture.createdAt)).small()}.frame(maxWidth:.infinity,alignment:.leading)}}
+            if let capture=m.state.captures.first(where:{$0.id==m.selected}){Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+Stamp.display(capture.createdAt)).small();if let pid=capture.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=capture;requestIssue=true}}}.frame(maxWidth:.infinity,alignment:.leading)}}
             Text("Captures are stored only after the service confirms the save.").caption()
         }.padding(24)
-    }}
+    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}}
 }
 struct SheetShell<Content:View>:View{
     let title:String;let help:String;@ViewBuilder var content:()->Content
