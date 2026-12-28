@@ -1,0 +1,66 @@
+// Optional real browser QA, requires an already available Playwright + Chromium runtime.
+import {createRequire} from "node:module";
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||"playwright");
+import assert from "node:assert/strict";
+import {demoState} from "../core/state.mjs";
+import {mkdtemp,writeFile,mkdir,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import path from "node:path";
+import net from "node:net";
+import {spawn} from "node:child_process";
+const output=path.resolve(process.env.WORKBENCH_PROOF_DIR||".tmp/foundation-proofs");
+await mkdir(output,{recursive:true});
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});
+const fixtures=[["desktop",1440,900],["tablet",1180,820],["phone",400,880]];
+try{
+ for(const [name,width,height] of fixtures){
+  const dir=await mkdtemp(path.join(tmpdir(),"wb-browser-fictional-")),data=path.join(dir,"state.json");
+  const state=demoState();
+  state.workstreams[0].reporterId="robot";state.workstreams[0].reporterLabel="Fictional Reporter";
+  state.workstreams.push({...state.workstreams[0],id:"stale-fixture",title:"Older Fixture",updatedAt:new Date(Date.now()-25*3600000).toISOString()});
+  state.reviews.push({id:"external-fixture",projectId:"atlas",title:"External Fixture",description:"No automatic cross-origin request.",status:"pending",options:[{id:"a",label:"External option",description:"",mediaUrl:"https://example.com/tracker.png"},{id:"b",label:"No media",description:"",mediaUrl:""}],decision:null});
+  await writeFile(data,JSON.stringify(state),{mode:0o600});
+  const socket=net.createServer();await new Promise(r=>socket.listen(0,"127.0.0.1",r));const port=socket.address().port;await new Promise(r=>socket.close(r));
+  const child=spawn(process.execPath,["server/local.mjs","--data",data,"--port",String(port)],{stdio:["ignore","pipe","pipe"]});
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("server startup timeout")),5000);child.once("exit",c=>reject(Error("server exit "+c)));child.stdout.once("data",()=>{clearTimeout(timer);resolve();});});
+  const page=await browser.newPage({viewport:{width,height},isMobile:name==="phone",hasTouch:name!=="desktop"});
+  const errors=[],remote=[];page.on("pageerror",e=>errors.push(e.message));page.on("request",r=>{if(r.url().startsWith("https://example.com/"))remote.push(r.url());});
+  // No external network request; fail if application tries.
+  await page.route("https://example.com/**",r=>r.abort());
+  const base="http://127.0.0.1:"+port;
+  try{
+   await page.goto(base);await page.getByRole("heading",{name:"Today",exact:true}).waitFor();
+   await page.getByText("Running (reported)",{exact:true}).first().waitFor();
+   await page.getByText("Stale · last reported running",{exact:true}).first().waitFor();
+   await page.getByText("Reported by Fictional Reporter",{exact:true}).first().waitFor();
+   assert.equal(remote.length,0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Today overflow");
+   await page.screenshot({path:path.join(output,name+"-today.png")});
+   await page.getByText("Stale · last reported running",{exact:true}).first().scrollIntoViewIfNeeded();
+   await page.screenshot({path:path.join(output,name+"-status.png")});
+   await page.locator('a[href="#projects"]:visible').first().click();await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
+   assert.ok(await page.getByText("Atlas",{exact:true}).count()>0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Projects overflow");
+   await page.goto(base+"/#reviews/style");await page.getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();
+   await page.getByRole("radio",{name:"B — Night"}).check();
+   await page.getByLabel("Grade (optional)",{exact:true}).selectOption("A+");
+   await page.getByLabel("Notes",{exact:true}).fill("Fictional browser feedback");
+   await page.getByRole("button",{name:"Record preference",exact:true}).scrollIntoViewIfNeeded();
+   await page.screenshot({path:path.join(output,name+"-review.png")});
+   await page.getByRole("button",{name:"Record preference",exact:true}).click();
+   await page.getByText("Recorded preference: B — Night · A+",{exact:true}).waitFor();
+   await page.goto(base+"/#reviews/external-fixture");await page.getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
+   await page.getByRole("link",{name:"Open External Preview",exact:true}).waitFor();
+   assert.equal(remote.length,0);
+   await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();
+   const area=page.locator("textarea:visible").first();await area.fill("Fictional browser idea");
+   await page.locator('form button[type="submit"]:visible').first().click();
+   await page.getByText("Fictional browser idea",{exact:true}).waitFor();
+   await page.goto(base+"/#activity");await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Activity overflow");
+   const saved=await (await page.request.get(base+"/api/state")).json();
+   assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.text==="Fictional browser idea"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
+   console.log(name,width+"x"+height,"PASS: shared status/expiry, provenance, review/grade, capture, activity, no cross-origin media or page errors");
+  }finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true});}
+ }
+}finally{await browser.close();}

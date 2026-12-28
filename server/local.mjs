@@ -1,21 +1,33 @@
 import http from "node:http";
-import { mkdir,readFile,writeFile,rename,stat } from "node:fs/promises";
+import { mkdir,readFile,writeFile,stat,chmod } from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {applyAction,emptyState,demoState,APIError} from "../core/state.mjs";
+import {localStore} from "./local-store.mjs";
+import {actionSelectors,assertSnapshotSize} from "./store.mjs";
+import {presentState} from "../core/status.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const args=process.argv.slice(2);
 const opt=(key,fallback)=>args.includes(key)?args[args.indexOf(key)+1]:fallback;
 const port=Number(opt("--port",process.env.WORKBENCH_PORT||"8765"));
 const data=path.resolve(opt("--data",process.env.WORKBENCH_DATA||path.join(root,"private","state.json")));
 if(!Number.isInteger(port)||port<1||port>65535)throw Error("Invalid port");
+process.umask(0o077);
 await mkdir(path.dirname(data),{recursive:true,mode:0o700});
-let state;
-try{ state=JSON.parse(await readFile(data,"utf8"));if(state.schemaVersion!==1||!Number.isSafeInteger(state.revision))throw Error("Unsupported state schema"); }
-catch(e){if(e.code!=="ENOENT")throw e;state=args.includes("--demo")?demoState():emptyState();await persist(state);}
-async function persist(value){let temp=data+".tmp";await writeFile(temp,JSON.stringify(value,null,2)+"\n",{mode:0o600});await rename(temp,data);}
+let legacyRaw;
+try{legacyRaw=await readFile(data,"utf8");}
+catch(e){if(e.code!=="ENOENT")throw e;
+  // Existing v2 database without its retained v1 file is not a new empty instance.
+  try{await stat(data+".sqlite");throw Error("Retained legacy file missing");}catch(err){if(err.code!=="ENOENT")throw err;}
+  legacyRaw=JSON.stringify(args.includes("--demo")?demoState():emptyState(),null,2)+"\n";
+  await writeFile(data,legacyRaw,{mode:0o600,flag:"wx"});
+}
+const store=localStore(data+".sqlite",JSON.parse(legacyRaw));
+await chmod(data+".sqlite",0o600);
+await store.migrate();
+const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
 let chain=Promise.resolve();
-const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' https:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 function respond(res,status,body,contentType="application/json; charset=utf-8"){
   res.writeHead(status,{...headers,"Content-Type":contentType});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
 }
@@ -33,10 +45,13 @@ const endpoint=http.createServer(async(req,res)=>{
     const origin=req.headers.origin;
     if(origin&&!["http://127.0.0.1:"+port,"http://localhost:"+port].includes(origin))return respond(res,403,{error:"Forbidden origin"});
     const u=new URL(req.url,"http://127.0.0.1:"+port);
-    if(u.pathname==="/api/state"&&req.method==="GET")return respond(res,200,state);
-    if(u.pathname==="/api/actions"&&req.method==="POST"){
-      const action=await readJSON(req);
-      const next=chain.then(async()=>{const update=applyAction(state,action);await persist(update);state=update;return update;});
+    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const view=presentState(await store.readSnapshot());assertSnapshotSize(view);return respond(res,200,view);}
+    if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
+    if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){
+      const action=await readJSON(req),legacy=u.pathname==="/api/actions";
+      const next=chain.then(async()=>{await verifyLegacy();const before=legacy?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=applyAction(before,action);
+        const response=legacy?presentState(update):{schemaVersion:2,revision:update.revision};if(legacy)assertSnapshotSize(response);
+        if(!await store.commit(before,update))throw new APIError("Conflict",409);return response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});

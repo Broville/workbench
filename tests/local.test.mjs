@@ -17,7 +17,7 @@ test("loopback API persists, rejects cross-origin/host, concurrent revisions and
   assert.equal((await post(0,"bad",{origin:"https://evil.example"})).status,403);
   const statuses=(await Promise.all([post(0,"first"),post(0,"second")])).map(r=>r.status).sort();assert.deepEqual(statuses,[200,409]);
   assert.equal((await state()).revision,1);assert.equal((await state()).captures.length,1);
-  assert.equal(JSON.parse(await readFile(data,"utf8")).revision,1);
+  assert.equal(JSON.parse(await readFile(data,"utf8")).revision,0); // frozen v1 backup
   await stop(p);p=await launch(data,port);assert.equal((await state()).revision,1);
   const forbidden=await fetch(base+"/api/actions",{method:"POST",headers:{"content-type":"text/plain"},body:"invalid"});assert.equal(forbidden.status,415);
  }finally{await stop(p);await rm(dir,{recursive:true,force:true});}

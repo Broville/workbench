@@ -14,12 +14,12 @@ Workbench tracks the decisions that need a person, the work in motion, and the e
 
 ## Quickstart
 
-Requires Node.js 22+. No third-party runtime packages for the local service.
+Requires Node.js 22.16+. No third-party runtime packages for the local service.
 ```sh
 npm test
 npm run demo
 ```
-Open `http://127.0.0.1:8765` for a **fictional demo**. The demo data is isolated in `.tmp/demo.json`. Start empty with `npm start`; choose an absolute private state path using `--data` or `WORKBENCH_DATA`. The loopback server is intentionally not reachable from the network. It rejects untrusted Host/Origin values and never executes commands from action payloads. Back up the state file (owner-only permissions recommended). Stop the demo before starting the empty instance on the same port.
+Open `http://127.0.0.1:8765` for a **fictional demo**. The demo data is isolated in `.tmp/demo.json` and its structured SQLite companion. Start empty with `npm start`; choose an absolute private state path using `--data` or `WORKBENCH_DATA`. The loopback server is intentionally not reachable from the network. It rejects untrusted Host/Origin values and never executes commands from action payloads. Keep the frozen v1 file and back up the structured SQLite database using SQLite online backup; see [structured foundation](docs/foundation.md). Stop the demo before starting the empty instance on the same port.
 
 A native SwiftUI macOS client uses the same HTTP API; see [macOS client](mac/README.md). The mobile-first web client is served by the same backend, not a separate data silo.
 
@@ -49,3 +49,6 @@ Agent authors can adopt the optional [Workbench reporting protocol](skills/workb
 
 ### Milestone Activity (v0.4)
 Activity combines closely related updates for the same workstream or review into a compact milestone, with the latest status, project, evidence, and next step. Expand an entry for detail and related history; turn on raw history to see every original event. Project and status colors can be toggled independently, and labels remain visible in monochrome. Older events are grouped only when their identity can be determined unambiguously, and a current next step is clearly distinguished from recorded historical context. No audit events are discarded.
+
+### Structured foundation (v0.5)
+[Versioned persistence, private metadata, server-derived status, access boundaries and recovery](docs/foundation.md) preserve the existing clients and reporting protocol without introducing new workflow features.

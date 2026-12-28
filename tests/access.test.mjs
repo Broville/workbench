@@ -17,7 +17,7 @@ test("signed assertion, owner, audience, expiry and issuer are all mandatory",as
  const req=async(override={},header)=>new Request("https://"+env.WORKBENCH_HOST+"/api/state",{headers:{"Cf-Access-Jwt-Assertion":await token(override,header)}});
  const opts={fetchKeys,now:200};
  assert.equal(await verifyAccess(await req(),env,opts),true);
- for(const bad of [{email:"not-owner@example.com"},{aud:["other"]},{iss:"https://other.cloudflareaccess.com"},{exp:200},{iat:400},{nbf:300}])assert.equal(await verifyAccess(await req(bad),env,opts),false);
+ for(const bad of [{email:"not-owner@example.com"},{aud:["other"]},{aud:[env.ACCESS_AUDIENCE,"other"]},{iss:"https://other.cloudflareaccess.com"},{exp:200},{iat:400},{nbf:300}])assert.equal(await verifyAccess(await req(bad),env,opts),false);
  assert.equal(await verifyAccess(await req({}, {alg:"none",kid:"test"}),env,opts),false);
  assert.equal(await verifyAccess(await req(),{...env,OWNER_EMAIL:""},opts),false);
  assert.equal(await verifyAccess(new Request("https://"+env.WORKBENCH_HOST,{headers:{"Cf-Access-Authenticated-User-Email":env.OWNER_EMAIL}}),env,opts),false);

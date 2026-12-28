@@ -9,3 +9,5 @@ The local application and hosted adapter have passed initial real-service tests.
 5. Configure native app and agent CLI against the same HTTPS endpoint. The Mac app supports an explicit session token or optional official Cloudflare login; native managed OAuth (no CLI dependency) is a future enhancement. Authenticate through the browser/official client, not by copying cookies or storing service secrets in the app bundle.
 
 For setup details, see [Cloudflare CLI configuration](https://developers.cloudflare.com/cf/projects/cloudflare-config/), [D1](https://developers.cloudflare.com/d1/get-started/), [Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/), and [JWT validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
+
+For an existing database moving to v0.5, stop old writers, verify a private backup and apply the additive schema. Read [structured foundation migration and rollback](foundation.md). Do not drop or rewrite the frozen v1 row. New installs use the same full schema. No actual service migration is authorized by this guide.

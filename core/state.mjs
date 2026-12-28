@@ -37,7 +37,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     case "workstream.update":{
       const x=find(state.workstreams,p.id,"Workstream");projectId=x.projectId;
       if(!statuses.has(p.status))throw new APIError("Invalid status");
-      x.status=p.status;x.nextStep=text(p.nextStep,"nextStep");x.evidenceUrl=url(p.evidenceUrl,"evidenceUrl");x.updatedAt=now;
+      x.status=p.status;x.nextStep=text(p.nextStep,"nextStep");x.evidenceUrl=url(p.evidenceUrl,"evidenceUrl");x.updatedAt=now; x.reportSource="owner-report";
       evidenceUrl=x.evidenceUrl;summary=x.title+": "+x.status;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
     }
     case "review.create":{
@@ -68,7 +68,6 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   const type=action.type==="event.record"?"reported."+text(p.type,"type",80,true):action.type;
   state.events.push({id:uuid(),projectId,type,summary,createdAt:now,evidenceUrl,...context});
   state.revision++;
-  if(new TextEncoder().encode(JSON.stringify(state)).length>900000)throw new APIError("Instance capacity reached; export and archive before continuing",413);
   return state;
 }
 export function demoState(){

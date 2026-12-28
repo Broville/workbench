@@ -68,8 +68,8 @@ function when(value){const t=new Date(value);if(!Number.isFinite(t.getTime()))re
 }
 function project(id){return data?.projects.find(x=>x.id===id);}
 function projectName(id){return id?project(id)?.name||'Unknown project':'Unassigned';}
-function wsStatus(w){return w.status==='running' && (!Number.isFinite(Date.parse(w.updatedAt)) || Date.now()-Date.parse(w.updatedAt)>48*3600000)?'stale':w.status;}
-function status(s){const known=['active','waiting','complete','shelved','queued','running','blocked','verified','paused','stale','pending','decided'];const value=known.includes(s)?s:'unknown';return el('span',{class:'status '+value,text:value==='stale'?'Stale · last reported running':value==='verified'?'Verified (reported)':value[0].toUpperCase()+value.slice(1)});}
+function wsStatus(w){if(w.status!=='running')return w.status;const o=w.observation;return o?.effectiveStatus==='running' && Number.isFinite(Date.parse(o.expiresAt)) && Date.now()<Date.parse(o.expiresAt)?'running':'stale';}
+function status(s){const known=['active','waiting','complete','shelved','queued','running','blocked','verified','paused','stale','pending','decided'];const value=known.includes(s)?s:'unknown';return el('span',{class:'status '+value,text:value==='stale'?'Stale · last reported running':value==='verified'?'Verified (reported)':value==='running'?'Running (reported)':value[0].toUpperCase()+value.slice(1)});}
 function sorted(list,field='createdAt'){return [...list].reverse().sort((a,b)=>(Date.parse(b[field])||0)-(Date.parse(a[field])||0));}
 function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiting:3,queued:4};return sorted(list,'updatedAt').sort((a,b)=>(priority[wsStatus(a)]??5)-(priority[wsStatus(b)]??5));}
 function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):'');}
@@ -113,13 +113,14 @@ function empty(title,copy,action=null){return el('div',{class:'empty'},el('h3',{
 function previewImage(option){
   const safe=safeURL(option.mediaUrl);
   if(!safe)return el('div',{class:'media-missing',text:'Preview unavailable'});
+  if(new URL(safe).origin!==location.origin)return el('div',{class:'media-missing'},link('Open External Preview',safe));
   const img=el('img',{src:safe,alt:(option.label||'Review option')+' preview',loading:'lazy',referrerpolicy:'no-referrer'});
   img.addEventListener('error',()=>img.replaceWith(el('div',{class:'media-missing',text:'Preview unavailable'})));
   return img;
 }
 function smallReview(r){return el('article',{class:'review-teaser'},el('div',{class:'row-meta',text:projectName(r.projectId)+(r.reporterLabel?" · "+r.reporterLabel+" reported":"")}),el('h3',{text:r.title}),r.description?el('p',{text:r.description}):null,el('div',{class:'review-previews'},(r.options||[]).slice(0,2).map(o=>el('figure',{},previewImage(o),el('figcaption',{text:o.label})))),el('a',{class:'button-link',href:routeHref('reviews',r.id)},'Review options',icon('arrow')));}
 function workRow(w,{projectVisible=true}={}){
-  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
+  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.observation?.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.observation.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
 }
 const activityPrefs={projectColor:true,statusColor:true,raw:false};
 try{const saved=JSON.parse(localStorage.getItem("workbench.activity.preferences")||"{}");for(const k of Object.keys(activityPrefs))if(typeof saved[k]==="boolean")activityPrefs[k]=saved[k];}catch{}
