@@ -51,7 +51,7 @@ const endpoint=http.createServer(async(req,res)=>{
       const action=await readJSON(req),legacy=u.pathname==="/api/actions";
       const next=chain.then(async()=>{await verifyLegacy();const before=legacy?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=applyAction(before,action);
         const response=legacy?presentState(update):{schemaVersion:2,revision:update.revision};if(legacy)assertSnapshotSize(response);
-        if(!await store.commit(before,update))throw new APIError("Conflict",409);return response;});
+        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);return response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});

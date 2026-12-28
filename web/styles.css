@@ -23,3 +23,9 @@
 .worker-facts dd{margin:0;overflow-wrap:anywhere}
 .project-actions{flex-wrap:wrap}
 .summary-strip{flex-wrap:wrap}
+
+.issue-card{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--surface);margin:10px 0;overflow-wrap:anywhere}.issue-card>header{display:flex;justify-content:space-between;gap:12px;align-items:start}.issue-card h3{margin:0;font-size:1rem}.issue-card details{padding:10px 0;margin-top:12px;border-top:1px solid var(--line)}.issue-card details summary{cursor:pointer;color:var(--muted);padding:8px 0}.draft-body{padding:10px 0;line-height:1.55}.draft-body h4{margin:12px 0 6px}.draft-body p{margin:6px 0;white-space:pre-wrap}.draft-body li{margin:4px 0}.source-text{white-space:pre-wrap}.feedback-note{border-left:3px solid var(--warn);padding-left:10px;color:var(--warn)}.issue-card[draggable=true]{cursor:grab}.issue-card .project-actions{gap:8px}.queue-controls{margin:0}.issue-card .status{flex-shrink:0;max-width:44%}@media(max-width:780px){.mobile-nav{grid-template-columns:repeat(6,minmax(0,1fr))}.issue-card{padding:14px}.issue-card h3{font-size:.96rem}.issue-card .project-actions button{min-height:44px}}
+
+.queue-drag-handle{cursor:grab;color:var(--muted);font-weight:800;padding:3px 5px;user-select:none}.issue-card>header h3{flex:1}.queue-drag-handle:active{cursor:grabbing}
+
+.queue-drag-handle{touch-action:none}.queue-dragging{outline:1px dashed var(--accent);opacity:.85}.queue-drop-target{outline:2px solid var(--accent)}

@@ -59,6 +59,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
  }
  if(op==="start"){
   freshObservation(p,now);
+  if(project.queueControl&&(project.queueControl.activeIssueId!==p.taskId||project.queueControl.activeWorkstreamId!==stream.id))reject("Worker task and workstream must match the selected managed issue root");
   if(project.status==="shelved"||project.shelfRequested)reject("Shelved or transitioning project cannot start work");
   if(ownsRun(w)||stream.workerRun?.retained)reject("Project already has a retained worker; no duplicate dispatch");
   if(stream.status==="paused")reject("Owner must resume a manually paused workstream before start");
@@ -113,7 +114,7 @@ export const LANES=["needs_me","actively_working","on_hold","waiting","verificat
 export function projectObservation(project,hasPendingReview,now){
  const w=project.worker;let lane="waiting",reason="No current worker lease";
  if(project.status==="shelved"){lane="shelved";reason="Shelved; existing history retained";}
- else if(hasPendingReview){lane="needs_me";reason="Review awaiting owner feedback";}
+ else if(hasPendingReview||project.queueControl?.pendingDrafts){lane="needs_me";reason=project.queueControl?.pendingDrafts?"Issue Draft Approval required":"Review awaiting owner feedback";}
  else if(w&&ownsRun(w)){
   if(["running","pause_requested","cancel_requested"].includes(w.phase)){
    if(leaseFresh(w,now)){lane="actively_working";reason=w.phase==="running"?"Current authenticated worker lease":w.phase==="pause_requested"?"Pause requested; worker still retained":"Cancellation requested; worker still retained";}
@@ -123,10 +124,15 @@ export function projectObservation(project,hasPendingReview,now){
   else if(w.phase==="paused"||w.phase==="resume_requested"){lane="on_hold";reason=w.phase==="paused"?"Checkpoint acknowledged; intentional hold":"Resume requested; checkpointed worker remains on hold";}
   else if(w.phase==="hold_ready"){lane="waiting";reason="Resource ready; awaiting actual worker continuation";}
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
- }else if(w?.phase==="succeeded"){lane="completed";reason="Latest task has an attributed terminal success receipt";}
+ }else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
+ else if(project.queueControl?.activeIssueId){lane="waiting";reason=w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start";}
+ else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
+ else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
+ else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}
+ else if(w?.phase==="succeeded"){lane="completed";reason="Latest task has an attributed terminal success receipt";}
  else if(w?.phase==="failed"){reason="Latest task reported failure";}
  else if(w?.phase==="cancelled"){reason="Latest task cancellation acknowledged";}
  else if(project.status==="complete"){lane="verification_pending";reason="Legacy completion reported without a verified terminal receipt";}
  const expired=ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&w.leaseExpiresAt!==null&&!leaseFresh(w,now);
- return {lane,reason,needsOwner:hasPendingReview,activeWorker:ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&leaseFresh(w,now),leaseExpired:!!expired,shelfPending:!!project.shelfRequested,observedAt:now};
+ return {lane,reason,needsOwner:!!(hasPendingReview||project.queueControl?.pendingDrafts),activeWorker:ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&leaseFresh(w,now),leaseExpired:!!expired,shelfPending:!!project.shelfRequested,observedAt:now};
 }

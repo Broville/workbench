@@ -40,3 +40,5 @@ Existing owner state/action responses remain schema 1 within the bounded compati
 ### Registry and lifecycle (v0.6)
 
 The owner may register/edit project identity, request shelf/unshelf and record exact worker control requests through the same revisioned endpoint. Both clients consume additive server project lifecycle projection. Existing status/decision/capture contracts remain. See [the scoped lifecycle contract](lifecycle.md).
+
+Phase 3 adds authenticated owner actions and explicitly scoped reporter types for durable issue intake, draft revisions, one-attempt provider receipts, issue library paging and managed queue. See [pipeline contract](pipeline.md); the existing owner, reporter and decision-reader boundaries do not change.

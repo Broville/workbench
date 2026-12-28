@@ -56,3 +56,7 @@ Activity combines closely related updates for the same workstream or review into
 ### Project registry and worker lifecycle (v0.6)
 
 [Stable provider identity, actual reported worker leases and terminal evidence, safe shelf/recovery and shared status projection](docs/lifecycle.md) extend the existing native/web clients. Workbench still does not dispatch or execute external work. A fictional lifecycle fixture is available for isolated testing.
+
+### Unified issue intake and managed queue (v0.7)
+
+[Issue Draft Approval, durable source receipts, scoped one-attempt provider reconciliation and managed queue](docs/pipeline.md) extend the existing status and native/web clients. Run the fictional pipeline fixture for isolated review. No provider execution, external credential changes, or private byte uploads are included.

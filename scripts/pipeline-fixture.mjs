@@ -1,0 +1,31 @@
+// Disposable fictional owner and adapter records only. No remote provider/network operations.
+import {makeLifecycleFixture} from "./lifecycle-fixture.mjs";
+import {applyAction} from "../core/state.mjs";
+import {applyReport} from "../core/report.mjs";
+import {localStore} from "../server/local-store.mjs";
+import {actionSelectors,reportSelectors} from "../server/store.mjs";
+import {mkdir,writeFile,chmod} from "node:fs/promises";
+import {pathToFileURL} from "node:url";
+import path from "node:path";
+export async function seedPipelineFixture(file){
+ const initial=await makeLifecycleFixture();await mkdir(path.dirname(file),{recursive:true,mode:0o700});
+ await writeFile(file,JSON.stringify(initial),{flag:"wx",mode:0o600});
+ const store=localStore(file+".sqlite",initial);await chmod(file+".sqlite",0o600);
+ const act=async(type,payload)=>{const a={type,payload};const before=await store.readMutation(actionSelectors(a));const next=applyAction(before,{...a,revision:before.revision});if(next!==before&&!await store.commit(before,next))throw Error("Fixture conflict")};
+ const project=async(name,identity,sourceUrl="")=>{await act("project.create",{name,description:"Fictional pipeline fixture",objective:"Verify the issue lifecycle",identity,sourceUrl});return (await store.readSnapshot()).projects.find(p=>p.name===name).id};
+ const local=await project("Trellis",{provider:"local",externalId:"trellis-fictional"});
+ const remote=await project("Orbit",{provider:"github",externalId:"87654321"},"https://github.com/example/orbit");
+ const intake=async(pid,key,text,channel="workbench")=>{await act("intake.request",{projectId:pid,sourceId:key,channel,text});return (await store.readSnapshot()).issues.find(i=>i.requestId===channel+":"+key)};
+ const approve=async(i)=>act("issue.approve",{projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});
+ await approve(await intake(local,"fixture-queue-a","Improve fictional board setup","chat"));
+ await approve(await intake(local,"fixture-queue-b","Verify fictional team choices","voice"));
+ await intake(local,"fixture-draft","Adjust fictional lobby layout","workbench");
+ const pending=await intake(remote,"fixture-remote","Investigate fictional settings issue","chat");await approve(pending);
+ const grant={id:"fictional-adapter",label:"Fictional Adapter",enabled:true,projects:[remote],types:["issue.adapter"],workstreams:[]};
+ const report={type:"issue.adapter",reportId:"fixture-reserve",projectId:remote,issueId:pending.id,observedAt:new Date().toISOString(),op:"reserve",draftRevision:1};
+ const before=await store.readMutation(reportSelectors(report,grant)),a=await applyReport(before,report,grant);if(!await store.commit(before,a.state))throw Error("Fixture reserve conflict");
+ // No external POST performed. This fixture is intentionally unknown and must not silently retry.
+ const lost={...report,reportId:"fixture-unknown",op:"unknown",attemptId:a.receipt.attemptId,observedAt:new Date().toISOString()};const b=await store.readMutation(reportSelectors(lost,grant));const result=await applyReport(b,lost,grant);if(!await store.commit(b,result.state))throw Error("Fixture unknown conflict");
+ store.db.close();return {local,remote};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){if(!process.argv[2])throw Error("Specify a new private fixture path");await seedPipelineFixture(path.resolve(process.argv[2]));console.log("Fictional pipeline fixture written; zero external executions.")}

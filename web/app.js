@@ -6,6 +6,7 @@ const icons = {
   projects:'<path d="M3 7h7l2-3h9v16H3z"/><path d="M3 9h18"/>',
   reviews:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 12l2 2m5-1 2 2 3-4"/>',
   activity:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  issues:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   capture:'<path d="M12 4v16M4 12h16"/>',
   refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5 8a8 8 0 0 1 14-1l1 5M4 12l1 5a8 8 0 0 0 14-1"/>',
   close:'<path d="m6 6 12 12M18 6 6 18"/>',
@@ -13,10 +14,10 @@ const icons = {
   external:'<path d="M13 5h6v6m0-6-8 8M19 13v6H5V5h6"/>',
   chevron:'<path d="m9 6 6 6-6 6"/>'
 };
-const routes = [{id:'today',name:'Today',mobile:'Today'},{id:'projects',name:'Projects',mobile:'Projects'},{id:'reviews',name:'Review Studio',mobile:'Review'},{id:'activity',name:'Activity',mobile:'Activity'},{id:'capture',name:'Capture',mobile:'Capture'}];
+const routes = [{id:'today',name:'Today',mobile:'Today'},{id:'projects',name:'Projects',mobile:'Projects'},{id:'issues',name:'Issue Library',mobile:'Issues'},{id:'reviews',name:'Review Studio',mobile:'Review'},{id:'activity',name:'Activity',mobile:'Activity'},{id:'capture',name:'Capture',mobile:'Capture'}];
 const states = ['queued','running','waiting','blocked','verified','paused'];
 const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
-let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all';
+let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
 const drafts = new Map();
 const dget = (key, fallback={}) => drafts.get(key) || fallback;
 const dset = (key, patch) => drafts.set(key,{...dget(key),...patch});
@@ -81,9 +82,9 @@ function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):''
 function page(name,id=''){location.hash=routeHref(name,id);}
 function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');current=routes.some(x=>x.id===r)?r:'today';try{selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';}}
 function nav(){
-  const n=data?.reviews.filter(r=>r.status==='pending').length||0;
+  const n=data?.reviews.filter(r=>r.status==='pending').length||0, drafts=(data?.issues||[]).filter(i=>i.status==='draft').length;
   for(const [id,mobile] of [['desktop-nav',false],['mobile-nav',true]]){
-    $(id).replaceChildren(...routes.map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-current':current===r.id?'page':undefined},icon(r.id),el('span',{text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null)));
+    $(id).replaceChildren(...routes.map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-current':current===r.id?'page':undefined},icon(r.id),el('span',{text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):r.id==='issues'&&drafts?el('span',{class:'nav-count','aria-label':drafts+' pending drafts',text:drafts}):null)));
   }
   $('breadcrumb').textContent='Workspace / '+routes.find(r=>r.id===current).name;
 }
@@ -180,7 +181,7 @@ function projectCard(p){
  el("div",{class:"row-meta",text:p.identity?p.identity.provider+" · "+p.identity.externalId:"Provider identity not registered"}),
  p.sourceReceipt?el("p",{class:"row-meta"},"Owner-Attested Source · ",link("Evidence",p.sourceReceipt.evidenceUrl)):p.sourceUrl?el("p",{class:"row-meta",text:"Source link supplied; identity not independently verified."}):null,
  el('div',{class:'project-actions'},link('Source ↗',p.sourceUrl),button('Edit Project',()=>projectDialog(p),{kind:'text-button',disabled:!online}),button(p.shelfRequested?"Withdraw Shelf Request":p.status==="shelved"?"Unshelve Project":"Shelve Project",()=>projectControl(p,p.status==="shelved"||p.shelfRequested?"unshelf":"shelf",p.status==="shelved"?"Unshelve Project":p.shelfRequested?"Withdraw Shelf Request":"Shelve Project"),{kind:'text-button',disabled:!online}),button('Add workstream',()=>workstreamDialog(null,p.id),{kind:'text-button',symbol:'capture',disabled:!online}),button('Add review',()=>reviewDialog(p.id),{kind:'text-button',symbol:'capture',disabled:!online})),
- workerPanel(p),el('details',{open:true},el('summary',{text:'Workstreams ('+ws.length+')'}),ws.length?el('div',{class:'row-list'},sorted(ws,'updatedAt').map(w=>workRow(w,{projectVisible:false}))):el('p',{class:'row-meta',text:'No workstreams yet.'})),rs.length?el('details',{},el('summary',{text:'Reviews ('+rs.length+')'}),rs.map(r=>el('div',{class:'row'},el('a',{class:'row-main',href:routeHref('reviews',r.id),text:r.title}),status(r.status)))):null);
+ p.identity?el('div',{class:'project-actions'},button('Issue Library',()=>{issueProject=p.id;page('issues')},{kind:'text-button'}),button('Request Issue',()=>requestIssueDialog(p.id),{kind:'text-button',disabled:!online})):null,workerPanel(p),el('details',{open:true},el('summary',{text:'Workstreams ('+ws.length+')'}),ws.length?el('div',{class:'row-list'},sorted(ws,'updatedAt').map(w=>workRow(w,{projectVisible:false}))):el('p',{class:'row-meta',text:'No workstreams yet.'})),rs.length?el('details',{},el('summary',{text:'Reviews ('+rs.length+')'}),rs.map(r=>el('div',{class:'row'},el('a',{class:'row-main',href:routeHref('reviews',r.id),text:r.title}),status(r.status)))):null);
 }
 function reviewDetail(r){
   const key='decision:'+r.id, d=dget(key), resolved=r.status==='decided';
@@ -198,7 +199,7 @@ function reviewDetail(r){
 function reviews(){
   const pending=data.reviews.filter(r=>r.status==='pending'), decided=data.reviews.filter(r=>r.status==='decided'), chosen=data.reviews.find(r=>r.id===selectedReview);
   if(chosen)return [head('Review Studio','Compare original options at a readable scale.',button('All reviews',()=>page('reviews'))),reviewDetail(chosen)];
-  return [head('Review Studio','Compare options, grade work and record your preference.',button('New review',()=>reviewDialog(),{kind:'primary',symbol:'capture',disabled:!online||!data.projects.length})),section('Awaiting review',pending.length?pending.map(smallReview):empty('You’re caught up','New review options will appear here.',data.projects.length?null:el('a',{href:'#projects'},'Create a project first'))),section('Decided',decided.length?el('div',{class:'row-list'},decided.map(r=>el('article',{class:'row'},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('reviews',r.id),text:r.title}),el('p',{text:projectName(r.projectId)+' · '+(r.options.find(o=>o.id===r.decision?.optionId)?.label||'Recorded preference')+(r.decision?.grade?' · '+r.decision.grade:'')})),status('decided')))):empty('No decisions recorded','Choose a review to record your preference.'))];
+  return [head('Review Studio','Compare options, grade work and record your preference.',button('New review',()=>reviewDialog(),{kind:'primary',symbol:'capture',disabled:!online||!data.projects.length})),section('Issue Draft Approval',(data.issues||[]).some(i=>i.status==='draft')?el('div',{class:'row-list'},(data.issues||[]).filter(i=>i.status==='draft').map(i=>el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:i.title}),el('p',{text:projectName(i.projectId)})),button('Review Draft',()=>{issueProject=i.projectId;page('issues')},{kind:'text-button'})))):empty('No issue drafts','Issue requests appear in the Issue Library.')),section('Awaiting review',pending.length?pending.map(smallReview):empty('You’re caught up','New review options will appear here.',data.projects.length?null:el('a',{href:'#projects'},'Create a project first'))),section('Decided',decided.length?el('div',{class:'row-list'},decided.map(r=>el('article',{class:'row'},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('reviews',r.id),text:r.title}),el('p',{text:projectName(r.projectId)+' · '+(r.options.find(o=>o.id===r.decision?.optionId)?.label||'Recorded preference')+(r.decision?.grade?' · '+r.decision.grade:'')})),status('decided')))):empty('No decisions recorded','Choose a review to record your preference.'))];
 }
 function activity(){const groups=activityGroups(data,activityPrefs.raw);return [head('Activity','Milestones, evidence, and the next step. Expand an update for its details.',button('Record event',()=>eventDialog(),{kind:'primary',symbol:'capture',disabled:!online})),el('div',{class:'activity-controls'},activityControl('projectColor','Project color'),activityControl('statusColor','Status color'),activityControl('raw','Show raw history')),el('p',{class:'row-meta activity-count',text:groups.length+(activityPrefs.raw?' events':' milestones')+' · '+data.events.length+' recorded events'}),eventList(groups)];}
 function field(label,control,help=''){const id=control.id||'control-'+Math.random().toString(36).slice(2,10);control.id=id;control.setAttribute('aria-labelledby',id+'-label');return el('label',{class:'field',htmlFor:id},el('span',{id:id+'-label',text:label}),control,help?el('small',{text:help}):null);}
@@ -212,12 +213,67 @@ function capture(){
   form.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(form);mutate('capture.create',{text:fd.get('text'),projectId:fd.get('projectId')||null},form,{key});});
   const notes=sorted(data.captures);
   const mobileAccent=el('select',{id:'mobile-accent',onChange:e=>setAccent(e.target.value)},['violet','blue','sage','amber'].map(v=>el('option',{value:v,selected:v===document.documentElement.dataset.accent,text:v[0].toUpperCase()+v.slice(1)})));
-  return [head('Capture','Save ideas and questions without changing your projects.'),form,section('Saved notes',notes.length?el('div',{class:'row-list'},notes.map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Write a note above to get started.')),el('section',{class:'settings-mobile'},field('Accent',mobileAccent))];
+  return [head('Capture','Save ideas or request work.',button('Request Issue',()=>requestIssueDialog(),{kind:'primary',disabled:!online||!data.projects.some(p=>p.identity)})),form,section('Saved notes',notes.length?el('div',{class:'row-list'},notes.map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}),c.projectId&&project(c.projectId)?.identity?button('Request Issue',()=>requestIssueDialog(c.projectId,c),{kind:'text-button',disabled:!online}):null)))):empty('No notes yet','Write a note above to get started.')),el('section',{class:'settings-mobile'},field('Accent',mobileAccent))];
+}
+const issueLabels={draft:"Issue Draft Approval",changes_requested:"Changes Requested",approved:"Approved · Awaiting Adapter",verification_pending:"Verification Pending",open:"Open",closed:"Closed",superseded:"Superseded"};
+function requestIssueDialog(pid='',capture=null){
+ const sourceId=capture?.id||crypto.randomUUID(),eligible=data.projects.filter(p=>p.identity),select=el('select',{name:'projectId',required:true},el('option',{value:'',text:'Select A Project',disabled:true,selected:!pid}),eligible.map(p=>el('option',{value:p.id,text:p.name,selected:p.id===pid})));
+ if(capture)select.disabled=true;
+ const notes=area('text',capture?.text||'',true,'Describe requested work; separate bullet lines become distinct drafts.',11000);if(capture)notes.readOnly=true;
+ dialog('Request Issue',[field('Project',select),field('Request',notes),el('p',{class:'fineprint',text:'Prepares a draft immediately; no provider issue is created until exact Issue Draft Approval. Attachments are not uploaded in this phase.'})],'intake.request',f=>({projectId:capture?pid:f.get('projectId'),channel:capture?'capture':'workbench',sourceId,text:f.get('text'),artifactIds:[]}), 'Prepare Draft');
+}
+function draftPreview(body){const box=el('div',{class:'draft-body'});let list=null;for(const line of body.split(/\r?\n/)){const h=line.match(/^#{1,4}\s+(.+)/),li=line.match(/^(-|\*|\d+\.)\s+(.+)/);if(h){list=null;box.append(el('h4',{text:h[1]}));}else if(li){const tag=/^\d/.test(li[1])?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=el(tag);box.append(list);}list.append(el('li',{text:li[2]}));}else{list=null;if(line.trim())box.append(el('p',{text:line}));}}return box}
+function issueDraftDialog(i,mode){
+ const base={projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision};
+ if(mode==='approve')dialog('Confirm?',[el('h3',{text:i.title}),el('p',{text:projectName(i.projectId)+' · Draft Revision '+i.draftRevision}),draftPreview(i.body),el('p',{class:'fineprint',text:'Approves this exact body and project source. The configured adapter may create the approved provider issue once. No other approval or external write is implied.'})],'issue.approve',()=>({...base,title:i.title,body:i.body}),'Approve Draft');
+ else if(mode==='feedback')dialog('Request Draft Changes',[field('What Should Change',area('feedback','',true,'Provide actionable feedback',4000))],'issue.feedback',f=>({...base,feedback:f.get('feedback')}),'Request Changes');
+ else if(mode==='split')dialog('Split Draft',[field('Separate Scopes',area('scopes','',true,'One distinct scope per line (2–8)',10000))],'intake.split',f=>({...base,scopes:f.get('scopes').split(/\r?\n/).filter(v=>v.trim()).map(v=>({title:v.trim().slice(0,160),body:v.trim()}))}),'Prepare Drafts');
+ else dialog('Revise Draft',[field('Title',input('title',i.title,true,'','text',160)),field('Body',area('body',i.body,true,'',12000))],'issue.revise',f=>({...base,title:f.get('title'),body:f.get('body')}),'Save Revision');
+}
+function issueQueueAction(p,i,action){
+ const labels={'queue.add':'Queue Issue','queue.remove':'Unqueue Issue','queue.start':'Start','issue.local_close':'Verify Local Closure'};
+ dialog(labels[action],[el('h3',{text:i.title}),el('p',{text:action==='queue.start'?'Select this exact issue root; the worker must independently acknowledge actual start.':action==='issue.local_close'?'Requires the exact terminal worker receipt.':'Update queue membership; issue history is retained.'})],action,()=>({projectId:p.id,issueId:i.id,queueRevision:p.queueControl?.revision||0}),'Confirm');
+}
+function queueSettings(p){
+ const q=p.queueControl||{revision:0,autoImplementation:false,autoOrder:false};
+ dialog('Queue Settings',[el('label',{class:'activity-control'},el('input',{type:'checkbox',name:'autoImplementation',checked:q.autoImplementation}),"Auto-Implementation"),el('p',{class:'fineprint',text:'Select eligible queued work automatically; does not execute a worker.'}),el('label',{class:'activity-control'},el('input',{type:'checkbox',name:'autoOrder',checked:q.autoOrder}),"Auto-Order"),el('p',{class:'fineprint',text:'Accept scoped agent ordering recommendations independently of automatic selection.'})],'queue.settings',f=>({projectId:p.id,queueRevision:q.revision,autoImplementation:f.has('autoImplementation'),autoOrder:f.has('autoOrder')}),'Save Settings');
+}
+function issueCard(p,i,{queueIndex=-1,queueRows=[],onMove=null}={}){
+ const q=p.queueControl||{},active=q.activeIssueId===i.id,source=(data.intakes||[]).find(r=>r.id===i.requestId),draft=['draft','changes_requested'].includes(i.status);
+ const actions=el('div',{class:'project-actions'});
+ if(draft){if(i.status==='draft')actions.append(button('Approve Draft',()=>issueDraftDialog(i,'approve'),{kind:'primary',disabled:!online}));actions.append(button('Request Changes',()=>issueDraftDialog(i,'feedback'),{disabled:!online}),button('Revise Draft',()=>issueDraftDialog(i,'revise'),{disabled:!online}),button('Split Draft',()=>issueDraftDialog(i,'split'),{disabled:!online}));}
+ if(i.status==='open'){
+  if(queueIndex>=0){actions.append(button('Start',()=>issueQueueAction(p,i,'queue.start'),{kind:'primary',disabled:!online||!!q.activeIssueId||p.status==='shelved'||!!p.shelfRequested||!!(p.worker&&!['succeeded','failed','cancelled'].includes(p.worker.phase))}),button('Unqueue',()=>issueQueueAction(p,i,'queue.remove'),{disabled:!online}),button('Move Up',()=>onMove(queueIndex,queueIndex-1),{disabled:!online||queueIndex===0}),button('Move Down',()=>onMove(queueIndex,queueIndex+1),{disabled:!online||queueIndex===queueRows.length-1}));}
+  else if(!active)actions.append(button('Queue Issue',()=>issueQueueAction(p,i,'queue.add'),{disabled:!online}));
+  else if(['local','site'].includes(i.external?.provider)&&p.worker?.phase==='succeeded'&&p.worker.taskId===i.id)actions.append(button('Verify Local Closure',()=>issueQueueAction(p,i,'issue.local_close'),{disabled:!online}));
+ }
+ const cls=draft?'pending':i.status==='verification_pending'?'stale':i.status==='closed'?'complete':active?'active':'waiting';
+ const card=el('article',{class:'issue-card','data-issue-id':i.id},el('header',{},queueIndex>=0?el('span',{class:'queue-drag-handle',role:'img','aria-label':'Drag To Reorder',title:'Drag To Reorder',text:'⋮⋮'}):null,el('h3',{text:(queueIndex>=0?(queueIndex+1)+'. ':'')+i.title}),el('span',{class:'status '+cls,text:active?'Selected Root':issueLabels[i.status]||i.status})),el('p',{class:'row-meta',text:(source?source.source.channel[0].toUpperCase()+source.source.channel.slice(1)+' Request':'Source Request')+' · Draft Revision '+i.draftRevision}),i.feedback?el('p',{class:'feedback-note',text:i.feedback}):null,
+ draft?draftPreview(i.body):null,el('div',{class:'project-actions'},i.external?.url?link(i.external.number?'GitHub Issue #'+i.external.number:'Provider Issue',i.external.url,'button-link'):null,i.external?.prUrl?link('Pull Request',i.external.prUrl,'button-link'):null,i.external?.checksUrl?link('Checks',i.external.checksUrl,'button-link'):null),
+ i.status==='verification_pending'?el('p',{class:'fineprint',text:'One creation attempt reserved. Verify the exact provider receipt; never retry creation blindly.'}):null,i.status==='approved'?el('p',{class:'fineprint',text:'Draft approved; scoped adapter must reserve the single creation attempt.'}):null,i.queuePending?el('p',{class:'fineprint',text:'Queue Full · awaiting available queue slot.'}):null,
+ el('details',{},el('summary',{text:'Source And Exact Draft'}),el('p',{class:'row-meta',text:'Issue Identity: '+i.id}),source?el('p',{class:'row-meta',text:'Source Receipt: '+source.source.sourceId}):null,source?el('p',{class:'source-text',text:source.input.text}):null,source?.input.artifactIds?.length?el('p',{text:'Private Artifact References: '+source.input.artifactIds.join(', ')}):null,draftPreview(i.body),i.approval?el('p',{class:'row-meta',text:'Approved '+dateTime(i.approval.approvedAt)}):null,i.external?.receipt?.evidenceUrl?link('Verified Receipt',i.external.receipt.evidenceUrl):null),actions);
+ if(queueIndex>=0&&online){const handle=card.querySelector('.queue-drag-handle');let dragging=false,over=null;const target=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('article.issue-card');const clear=()=>{over?.classList.remove('queue-drop-target');over=null;dragging=false;card.classList.remove('queue-dragging')};handle.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();handle.setPointerCapture(e.pointerId);dragging=true;card.classList.add('queue-dragging')});handle.addEventListener('pointermove',e=>{if(!dragging)return;const t=target(e);if(t!==over){over?.classList.remove('queue-drop-target');over=t;if(over!==card)over?.classList.add('queue-drop-target')}if(e.clientY<75)window.scrollBy(0,-35);else if(e.clientY>innerHeight-75)window.scrollBy(0,35)});handle.addEventListener('pointerup',e=>{if(!dragging)return;const t=target(e),id=t?.dataset.issueId,to=queueRows.findIndex(x=>x.id===id);clear();if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);if(to>=0&&to!==queueIndex)onMove(queueIndex,to)});handle.addEventListener('pointercancel',clear);handle.addEventListener('lostpointercapture',clear);}
+ return card;
+}
+function issues(){
+ const eligible=data.projects.filter(p=>p.identity);if(!eligible.some(p=>p.id===issueProject))issueProject=eligible[0]?.id||'';
+ const p=project(issueProject),q=p?.queueControl||{revision:0,autoImplementation:false,autoOrder:false},all=(data.issues||[]).filter(i=>i.projectId===issueProject),rows=all.filter(i=>i.queued&&i.status==='open').sort((a,b)=>a.position-b.position);
+ const select=el('select',{'aria-label':'Issue Project',onChange:e=>{issueProject=e.target.value;render()}},eligible.map(x=>el('option',{value:x.id,text:x.name,selected:x.id===issueProject})));
+ const form=el('form',{class:'queue-controls'},feedback());
+ const move=(a,b)=>{if(a===b||b<0||b>=rows.length)return;const ids=rows.map(x=>x.id);ids.splice(b,0,ids.splice(a,1)[0]);mutate('queue.order',{projectId:p.id,queueRevision:q.revision,issueIds:ids},form)};
+ return [head('Issue Library','Requested work, verified provider issues and ordered queue.',button('Request Issue',()=>requestIssueDialog(issueProject),{kind:'primary',disabled:!online||!eligible.length})),
+ p?el('div',{class:'controls-bar'},select,button('Queue Settings',()=>queueSettings(p),{disabled:!online})):empty('No Registered Projects','Register a stable project identity to request issues.',el('a',{href:'#projects'},'Projects')),
+ p?el('div',{class:'summary-strip'},el('span',{class:'status '+(q.autoImplementation?'active':'waiting'),text:'Auto-Implementation: '+(q.autoImplementation?'On':'Off')}),el('span',{class:'status '+(q.autoOrder?'active':'waiting'),text:'Auto-Order: '+(q.autoOrder?'On':'Off')})):null,
+ p?section('Issue Draft Approval',all.filter(i=>['draft','changes_requested'].includes(i.status)).map(i=>issueCard(p,i))):null,
+ p&&q.activeIssueId?section('Selected Root',all.filter(i=>i.id===q.activeIssueId).map(i=>issueCard(p,i))):null,
+ p&&q.recommendation?.queueRevision===q.revision?section('Order Recommendation',el('div',{class:'issue-card'},el('p',{text:q.recommendation.reason}),el('ol',{},q.recommendation.issueIds.map(id=>el('li',{text:all.find(i=>i.id===id)?.title||id}))),button('Apply Recommendation',()=>mutate('queue.order',{projectId:p.id,queueRevision:q.revision,issueIds:q.recommendation.issueIds},form),{disabled:!online}))):null,
+ p?section('Managed Queue',rows.length?el('div',{},form,rows.map((i,n)=>issueCard(p,i,{queueIndex:n,queueRows:rows,onMove:move}))):empty('Queue Empty','Approved provider issues enter this queue after verified materialization.')):null,
+ p?section('Issue Records',all.filter(i=>!i.queued&&i.id!==q.activeIssueId&&!['draft','changes_requested'].includes(i.status)).map(i=>issueCard(p,i))):null].filter(Boolean);
 }
 function render(){
   nav(); connection();const main=$('main');main.setAttribute('aria-busy','false');
   if(!data){main.replaceChildren(el('div',{class:'error-panel'},el('h1',{text:'Workbench is unavailable.'}),el('p',{text:problem||'Connecting to the workspace.'}),button('Try again',()=>load(),{kind:'primary',symbol:'refresh'})));return;}
-  const views={today,projects,reviews,activity,capture};main.replaceChildren(offlineBanner()||document.createTextNode(''),...views[current]());
+  const views={today,projects,issues,reviews,activity,capture};main.replaceChildren(offlineBanner()||document.createTextNode(''),...views[current]());
 }
 function setFormFeedback(form,msg,error=true){const root=form.querySelector('.form-feedback');if(root){root.textContent=msg;root.classList.toggle('error',error);}}
 async function mutate(type,payload,form,{key='',close=false}={}){
