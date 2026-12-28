@@ -52,3 +52,7 @@ Activity combines closely related updates for the same workstream or review into
 
 ### Structured foundation (v0.5)
 [Versioned persistence, private metadata, server-derived status, access boundaries and recovery](docs/foundation.md) preserve the existing clients and reporting protocol without introducing new workflow features.
+
+### Project registry and worker lifecycle (v0.6)
+
+[Stable provider identity, actual reported worker leases and terminal evidence, safe shelf/recovery and shared status projection](docs/lifecycle.md) extend the existing native/web clients. Workbench still does not dispatch or execute external work. A fictional lifecycle fixture is available for isolated testing.

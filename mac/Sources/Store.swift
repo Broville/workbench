@@ -27,6 +27,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     let fixture:Bool
     private let persist:Bool
     private var generation=0
+    private var quietInFlight=false
     private var session:URLSession?
     init(fixture:Bool=false,persist:Bool=false,session:URLSession?=nil){
         self.fixture=fixture;self.persist=persist;self.session=session
@@ -35,6 +36,12 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if fixture{state=Fixtures.state;link = .disconnected;message="Generic design fixture · not connected";section = .reviews;selected="r1"}
     }
     var writable:Bool{!fixture && link == .connected && !busy}
+    var activelyWorkingProjects:[Project]{state.projects.filter{projectActive($0)}}
+    var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verification_pending"}}
+    func projectActive(_ p:Project)->Bool{p.activeWorker(connected:link == .connected)}
+    func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
+    func projectLabel(_ p:Project)->String{ProjectLanes.label(projectLane(p))}
+    func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
     var pending:[Review]{state.reviews.filter{$0.status=="pending"}}
     var running:[Workstream]{state.workstreams.filter{$0.status=="running" && !$0.stale}}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
@@ -61,18 +68,26 @@ enum LinkState {case disconnected,connecting,connected,failed}
         do{let updated=try await client().fetch();guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection()}
         catch{guard generation==g else{return};link = .failed;message="Disconnected · "+error.localizedDescription}
     }
+    func quietRefresh()async{
+        guard !fixture,!busy,!quietInFlight,!settingsOpen,(link == .connected || (link == .failed && lastSynced != nil)) else{return}
+        quietInFlight=true;let g=generation;defer{quietInFlight=false}
+        do{let updated=try await client().fetch();guard generation==g,!busy,updated.revision>=state.revision else{return}
+            if updated != state{state=updated;repairSelection()};lastSynced=Date();if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
+        }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
+    }
     func write(_ type:String,_ payload:[String:Any])async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
         do{let updated=try await client().action(revision:state.revision,type:type,payload:payload);guard generation==g else{return false}
             state=updated;lastSynced=Date();message="Saved · revision \(updated.revision)";repairSelection();return true
-        }catch APIError.conflict{
+        }catch APIError.conflict(_,let detail){
             if generation==g{
-                busy=false;await refresh();showConflict=true;message="Conflict: refreshed server state. Review changes before retrying."
+                busy=false;await refresh();showConflict=true;message=(detail ?? "Conflict")+" · refreshed server state. Review before retrying."
             }
             return false
-        }catch{if generation==g{link = .failed;message="Not saved · "+error.localizedDescription};return false}
+        }catch APIError.http(let code,let detail) where (400...499).contains(code){if generation==g{message="Not saved · "+detail};return false}
+        catch{if generation==g{link = .failed;message="Not saved · "+error.localizedDescription};return false}
     }
     func repairSelection(){
         switch section{

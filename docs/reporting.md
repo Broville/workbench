@@ -45,3 +45,7 @@ Set WORKBENCH_REPORT_URL to the exact HTTPS /api/report; supply WORKBENCH_REPORT
 4. Roll back by disabling the reporter grant or revoking its dedicated token; do not weaken the owner gate. Review events and source links are informational reports, never action approvals.
 
 The generic source includes no real reporter credentials, grant configuration, or projects. Initial scope does not automatically ingest other chat histories or expose native Dot internals.
+
+### Worker lifecycle extension (v0.6)
+
+Existing progress/event/review grants and receipt fields are unchanged. An existing explicitly configured reporting principal with the additional `worker.lifecycle` type may report a lease, checkpoint, acknowledgement or terminal outcome for its exact assigned project/workstream. Only this type returns its own bounded worker receipt; observe is read-only, does not advance revision/lease, and cannot read owner workspace state. It never authorizes tool execution. See [registry and lifecycle contract](lifecycle.md) for exact generation, sequence, controlId, operations and recovery semantics.

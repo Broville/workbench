@@ -19,3 +19,6 @@ CREATE TABLE IF NOT EXISTS workbench_records (
   record TEXT NOT NULL CHECK(json_valid(record) AND length(CAST(record AS BLOB))<=65536),
   PRIMARY KEY(kind,id), UNIQUE(kind,ordinal)
 ) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS workbench_project_identity
+ ON workbench_records(json_extract(record,'$.identity.provider'),json_extract(record,'$.identity.externalId'))
+ WHERE kind='projects' AND json_extract(record,'$.identity.provider') IS NOT NULL;

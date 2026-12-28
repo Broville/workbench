@@ -1,4 +1,5 @@
 import {APIError} from "./state.mjs";
+import {applyWorkerReport,workerReceipt} from "./lifecycle.mjs";
 
 const statuses=new Set(["queued","running","waiting","blocked","verified","paused"]);
 const plain=(v,name,max=1000,required=true)=>{
@@ -27,8 +28,8 @@ async function hash(value){
 function normalize(payload,grant,now){
  const p=obj(payload);const type=p.type;
  const common=["type","reportId","projectId","observedAt","summary","evidenceUrl"];
- const extra=type==="progress"?["workstreamId","workstreamKey","title","status","nextStep"]:type==="review.request"?["title","description","options"]:[];
- if(!["progress","event","review.request"].includes(type))throw new APIError("Unsupported report type");
+ const extra=type==="progress"?["workstreamId","workstreamKey","title","status","nextStep"]:type==="review.request"?["title","description","options"]:type==="worker.lifecycle"?["workstreamId","workstreamKey","op","taskId","runId","generation","seq","checkpointId","controlId","holdReason","resumeCondition"]:[];
+ if(!["progress","event","review.request","worker.lifecycle"].includes(type))throw new APIError("Unsupported report type");
  keys(p,[...common,...extra]);
  const projectId=id(p.projectId,"projectId");
  if(!grant.projects.includes(projectId)||!grant.types.includes(type))throw new APIError("Report outside scope",403);
@@ -40,6 +41,17 @@ function normalize(payload,grant,now){
   if(!statuses.has(p.status))throw new APIError("Invalid status");
   x.status=p.status;x.nextStep=plain(p.nextStep,"nextStep",1000,false);
   if(x.status==="verified"&&!x.evidenceUrl)throw new APIError("Verified reports require evidence");
+ }
+ if(type==="worker.lifecycle"){
+  if(Boolean(p.workstreamId)===Boolean(p.workstreamKey))throw new APIError("Provide exactly one assigned workstreamId or key");
+  if(p.workstreamId){x.workstreamId=id(p.workstreamId,"workstreamId");if(!grant.workstreams.includes(x.workstreamId))throw new APIError("Report outside scope",403);}
+  else x.workstreamKey=id(p.workstreamKey,"workstreamKey");
+  if(!["start","heartbeat","checkpoint","hold","hold_resume","pause_ack","resume_ack","recover_ack","cancel_ack","success","failure","observe"].includes(p.op))throw new APIError("Invalid worker operation");
+  if(!Number.isSafeInteger(p.generation)||p.generation<1||!Number.isSafeInteger(p.seq)||p.seq<0)throw new APIError("Invalid worker generation or sequence");
+  x.op=p.op;x.taskId=id(p.taskId,"taskId");x.runId=id(p.runId,"runId");x.generation=p.generation;x.seq=p.seq;
+  if(p.checkpointId!==undefined)x.checkpointId=id(p.checkpointId,"checkpointId");
+  if(p.controlId!==undefined)x.controlId=id(p.controlId,"controlId");
+  if(p.op==="hold"){x.holdReason=plain(p.holdReason,"holdReason",300);x.resumeCondition=plain(p.resumeCondition,"resumeCondition",300);}
  }
  if(type==="review.request"){
   x.title=plain(p.title,"title",160);x.description=plain(p.description,"description",2000,false);
@@ -62,10 +74,13 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
  const p=normalize(payload,grant,now);
  const digest=await hash(p);
  const existing=(current.reportReceipts||[]).find(x=>x.reporterId===reporterId&&x.reportId===p.reportId);
- if(existing){if(existing.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId:p.reportId}};}
+ if(existing){
+  if(existing.digest!==digest)throw new APIError("Report ID reused with different content",409);
+  return {state:current,receipt:{accepted:true,duplicate:true,reportId:p.reportId,...existing.worker?{worker:existing.worker}:{}}};
+ }
  if(!current.projects.some(x=>x.id===p.projectId))throw new APIError("Report outside scope",403);
  const state=structuredClone(current);
- const eventId=uuid();let context={};
+ const eventId=uuid();let context={},worker;
  if(p.type==="progress"){
   const streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
   let stream=state.workstreams.find(x=>x.id===streamId);
@@ -75,6 +90,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
    state.workstreams.push(stream);
   }else{
    if(stream.projectId!==p.projectId||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+   if(stream.workerRun?.retained)throw new APIError("Use exact worker lifecycle reports while ownership is retained",409);
    if(stream.status==="paused"&&p.status!=="paused")throw new APIError("Paused work requires owner resumption",409);
    if(Date.parse(stream.updatedAt)>Date.parse(p.observedAt))throw new APIError("Report is older than current workstream",409);
   }
@@ -83,11 +99,19 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   stream.reporterId=reporterId;stream.reporterLabel=reporterLabel;stream.reportSource="agent-report";
   context={entityId:stream.id,title:stream.title,status:stream.status,nextStep:stream.nextStep};
  }
+ if(p.type==="worker.lifecycle"){
+  const project=state.projects.find(x=>x.id===p.projectId),streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
+  const stream=state.workstreams.find(x=>x.id===streamId);
+  if(!stream||stream.projectId!==project.id||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+  const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel},now);worker=applied.worker;
+  if(applied.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId:p.reportId,worker}};
+  context=applied.context;
+ }
  if(p.type==="review.request"){
   context={entityId:"review:"+eventId,title:p.title,status:"pending",nextStep:"Review options"};
   state.reviews.push({id:"review:"+eventId,projectId:p.projectId,title:p.title,description:p.description,status:"pending",options:p.options,decision:null,reporterId,reporterLabel});
  }
  state.events.push({id:eventId,projectId:p.projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+p.summary,createdAt:now,evidenceUrl:p.evidenceUrl,observedAt:p.observedAt,reporterId,reporterLabel,...context});
- state.reportReceipts=[...(state.reportReceipts||[]),{reportId:p.reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
- return {state,receipt:{accepted:true,duplicate:false,reportId:p.reportId}};
+ state.reportReceipts=[...(state.reportReceipts||[]),{reportId:p.reportId,reporterId,digest,eventId,createdAt:now,...worker?{worker}:{}}];state.revision++;
+ return {state,receipt:{accepted:true,duplicate:false,reportId:p.reportId,...worker?{worker}:{}}};
 }

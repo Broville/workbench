@@ -1,10 +1,13 @@
+import {projectObservation} from "./lifecycle.mjs";
 // One server decision, shared by web and native clients. A report is not a live lease.
 export const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
 export function observation(workstream, now = new Date().toISOString()) {
   const t = Date.parse(workstream.updatedAt), n = Date.parse(now);
   const valid = Number.isFinite(t) && Number.isFinite(n) && t <= n + 120000;
-  const expiresAt = valid && workstream.status === "running" ? new Date(t + REPORT_TTL_MS).toISOString() : null;
-  const effectiveStatus = workstream.status === "running" && (!valid || n >= t + REPORT_TTL_MS) ? "stale" : workstream.status;
+  const retainedLease=workstream.workerRun?.retained===true;
+  const expiry=retainedLease?Date.parse(workstream.workerRun.leaseExpiresAt):t+REPORT_TTL_MS;
+  const expiresAt = valid && workstream.status === "running" && Number.isFinite(expiry) ? new Date(expiry).toISOString() : null;
+  const effectiveStatus = workstream.status === "running" && (!valid || !Number.isFinite(expiry) || n >= expiry) ? "stale" : workstream.status;
   const agent = workstream.reportSource!=="owner-report" && Boolean(workstream.reporterId);
   return {
     effectiveStatus, observedAt: valid ? new Date(t).toISOString() : null, expiresAt,
@@ -13,9 +16,10 @@ export function observation(workstream, now = new Date().toISOString()) {
     independentVerification: false
   };
 }
-export function presentRecord(kind, value, now) {
+export function presentRecord(kind, value, now, hasPendingReview=false) {
+  if(kind === "projects")return {...value,lifecycle:projectObservation(value,hasPendingReview,now)};
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {
-  return {...state, observedAt: now, workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
+  return {...state, observedAt: now, projects: state.projects.map(p=>presentRecord("projects",p,now,state.reviews.some(r=>r.projectId===p.id&&r.status==="pending"))),workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
 }
