@@ -69,6 +69,11 @@ function when(value){const t=new Date(value);if(!Number.isFinite(t.getTime()))re
 function project(id){return data?.projects.find(x=>x.id===id);}
 function projectName(id){return id?project(id)?.name||'Unknown project':'Unassigned';}
 function wsStatus(w){if(w.status!=='running')return w.status;const o=w.observation;return o?.effectiveStatus==='running' && Number.isFinite(Date.parse(o.expiresAt)) && Date.now()<Date.parse(o.expiresAt)?'running':'stale';}
+const lanes={needs_me:"Needs Me",actively_working:"Actively Working",on_hold:"On Hold",waiting:"Waiting",verification_pending:"Verification Pending",completed:"Completed",shelved:"Shelved"};
+function activeWorker(p){return online&&!!p.lifecycle?.activeWorker&&Number.isFinite(Date.parse(p.worker?.leaseExpiresAt))&&Date.now()<Date.parse(p.worker.leaseExpiresAt);}
+function projectLane(p){const lane=p.lifecycle?.lane;if(lane==="actively_working"&&!activeWorker(p))return "verification_pending";return lanes[lane]?lane:p.status==="shelved"?"shelved":"waiting";}
+function projectBadge(p){const lane=projectLane(p),cls={needs_me:"pending",actively_working:"running",on_hold:"paused",waiting:"waiting",verification_pending:"stale",completed:"complete",shelved:"shelved"}[lane];return el("span",{class:"status "+cls,text:lanes[lane]});}
+function projectReason(p){if(projectLane(p)==="verification_pending"&&p.lifecycle?.lane==="actively_working")return online?"Worker lease expired; retained ownership needs reconciliation":"Cannot verify current worker lease while disconnected";return p.lifecycle?.reason||"No verified worker lease";}
 function status(s){const known=['active','waiting','complete','shelved','queued','running','blocked','verified','paused','stale','pending','decided'];const value=known.includes(s)?s:'unknown';return el('span',{class:'status '+value,text:value==='stale'?'Stale · last reported running':value==='verified'?'Verified (reported)':value==='running'?'Running (reported)':value[0].toUpperCase()+value.slice(1)});}
 function sorted(list,field='createdAt'){return [...list].reverse().sort((a,b)=>(Date.parse(b[field])||0)-(Date.parse(a[field])||0));}
 function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiting:3,queued:4};return sorted(list,'updatedAt').sort((a,b)=>(priority[wsStatus(a)]??5)-(priority[wsStatus(b)]??5));}
@@ -95,7 +100,8 @@ async function load({quiet=false}={}){
     if(!r.ok)throw Error('Workspace service unavailable ('+r.status+').');
     const result=validateState(await r.json());
     if(serial!==requestSerial)return false;
-    data=result;online=true;problem='';connection();render();
+    const changed=!data||data.revision!==result.revision||JSON.stringify(data.projects.map(p=>[p.lifecycle?.lane,p.lifecycle?.activeWorker,p.lifecycle?.leaseExpired]))!==JSON.stringify(result.projects.map(p=>[p.lifecycle?.lane,p.lifecycle?.activeWorker,p.lifecycle?.leaseExpired]))||!online;
+    data=result;online=true;problem='';connection();if(!quiet||changed)render();
     if(!quiet)toast('Workspace refreshed.');
     return true;
   }catch(e){
@@ -120,7 +126,7 @@ function previewImage(option){
 }
 function smallReview(r){return el('article',{class:'review-teaser'},el('div',{class:'row-meta',text:projectName(r.projectId)+(r.reporterLabel?" · "+r.reporterLabel+" reported":"")}),el('h3',{text:r.title}),r.description?el('p',{text:r.description}):null,el('div',{class:'review-previews'},(r.options||[]).slice(0,2).map(o=>el('figure',{},previewImage(o),el('figcaption',{text:o.label})))),el('a',{class:'button-link',href:routeHref('reviews',r.id)},'Review options',icon('arrow')));}
 function workRow(w,{projectVisible=true}={}){
-  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.observation?.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.observation.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
+  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.observation?.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.observation.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online||!!w.workerRun?.retained}));
 }
 const activityPrefs={projectColor:true,statusColor:true,raw:false};
 try{const saved=JSON.parse(localStorage.getItem("workbench.activity.preferences")||"{}");for(const k of Object.keys(activityPrefs))if(typeof saved[k]==="boolean")activityPrefs[k]=saved[k];}catch{}
@@ -138,23 +144,44 @@ function eventList(groups,short=false){
  }));
 }
 function today(){
-  const active=data.projects.filter(p=>p.status==='active').length;
+  const active=data.projects.filter(activeWorker).length, staleProjects=data.projects.filter(p=>projectLane(p)==='verification_pending');
   const pending=data.reviews.filter(r=>r.status==='pending');
   const actual=data.workstreams.filter(w=>['queued','running','waiting','blocked','stale'].includes(wsStatus(w)));
   const stat=(count,label,emphasis=false)=>el('div',{class:'summary-stat'+(emphasis?' emphasis':'')},el('strong',{text:count}),el('span',{text:label}));
-  const left=el('div',{},section('Needs your decision',pending.length?pending.slice(0,3).map(smallReview):empty('You’re caught up','New reviews will appear here.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews'),section('Work in progress',actual.length?el('div',{class:'row-list'},prioritizedWork(actual).slice(0,5).map(w=>workRow(w))):empty('No open workstreams','Create a project and add the next piece of work.',button('Open projects',()=>page('projects'))),'projects'));
+  const left=el('div',{},section('Needs your decision',pending.length?pending.slice(0,3).map(smallReview):empty('You’re caught up','New reviews will appear here.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews'),section('Worker status',data.projects.filter(p=>activeWorker(p)||projectLane(p)==="verification_pending").length?el("div",{class:"row-list"},data.projects.filter(p=>activeWorker(p)||projectLane(p)==="verification_pending").map(p=>el("article",{class:"row"},el("div",{class:"row-main"},el("h3",{text:p.name}),projectBadge(p),el("p",{text:projectReason(p)})),button("Open Projects",()=>page("projects"),{kind:"row-action"})))):empty("No Current Worker Leases","Reported workstreams below are not active worker receipts."),"projects"),section('Work in progress',actual.length?el('div',{class:'row-list'},prioritizedWork(actual).slice(0,5).map(w=>workRow(w))):empty('No open workstreams','Create a project and add the next piece of work.',button('Open projects',()=>page('projects'))),'projects'));
   const right=el('div',{},section('Recent activity',eventList(activityGroups(data).slice(0,5),true),'activity'),section('Notes to revisit',data.captures.length?el('div',{class:'row-list'},sorted(data.captures).slice(0,3).map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Capture an idea before it slips away.'),'capture','Open capture'));
-  return [head('Today','Review decisions, track the next step, and keep ideas close.',button('Capture',()=>page('capture'),{kind:'primary',symbol:'capture'}),new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})),el('div',{class:'summary-strip'},stat(pending.length,pending.length===1?'decision pending':'decisions pending',true),stat(active,active===1?'active project':'active projects'),stat(actual.length,actual.length===1?'open workstream':'open workstreams')),el('div',{class:'overview'},left,right)];
+  return [head('Today','Review decisions, track the next step, and keep ideas close.',button('Capture',()=>page('capture'),{kind:'primary',symbol:'capture'}),new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})),el('div',{class:'summary-strip'},stat(pending.length,pending.length===1?'decision pending':'decisions pending',true),stat(active,'Actively Working'),stat(staleProjects.length,'Verification Pending')),el('div',{class:'overview'},left,right)];
 }
 function projects(){
-  const wanted=data.projects.filter(p=>(projectFilter==='all'||p.status===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));
+  const wanted=data.projects.filter(p=>(projectFilter==='all'||projectLane(p)===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));
   const search=el('input',{type:'search',placeholder:'Search projects',value:query,'aria-label':'Search projects',onInput:e=>{query=e.target.value;renderProjectResults();}});
-  const filter=el('select',{'aria-label':'Filter project status',onChange:e=>{projectFilter=e.target.value;renderProjectResults();}},['all','active','waiting','complete','shelved'].map(v=>el('option',{value:v,selected:v===projectFilter,text:v==='all'?'All statuses':v[0].toUpperCase()+v.slice(1)})));
+  const filter=el('select',{'aria-label':'Filter project status',onChange:e=>{projectFilter=e.target.value;renderProjectResults();}},['all',...Object.keys(lanes)].map(v=>el('option',{value:v,selected:v===projectFilter,text:v==='all'?'All Statuses':lanes[v]})));
   return [head('Projects','Objectives, reported workstreams and decisions.',button('New project',()=>projectDialog(),{kind:'primary',symbol:'capture',disabled:!online})),el('div',{class:'controls-bar'},search,filter),el('div',{id:'project-results'},projectResults(wanted))];
 }
-function projectResults(wanted){return wanted.length?wanted.map(projectCard):[empty(data.projects.length?'No matching projects':'Create your first project',data.projects.length?'Change the search or status filter.':'Give your work a name and an objective.',data.projects.length?null:button('New project',()=>projectDialog(),{kind:'primary',disabled:!online}))];}
-function renderProjectResults(){const wanted=data.projects.filter(p=>(projectFilter==='all'||p.status===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));$('project-results')?.replaceChildren(...projectResults(wanted));}
-function projectCard(p){const ws=data.workstreams.filter(w=>w.projectId===p.id),rs=data.reviews.filter(r=>r.projectId===p.id);return el('article',{class:'project-card'},el('header',{},el('div',{},el('h2',{text:p.name}),p.description?el('p',{text:p.description}):null),status(p.status)),p.objective?el('div',{class:'objective'},el('strong',{text:'Objective'}),p.objective):null,el('div',{class:'project-actions'},link('Source ↗',p.sourceUrl),button('Add workstream',()=>workstreamDialog(null,p.id),{kind:'text-button',symbol:'capture',disabled:!online}),button('Add review',()=>reviewDialog(p.id),{kind:'text-button',symbol:'capture',disabled:!online})),el('details',{open:true},el('summary',{text:'Workstreams ('+ws.length+')'}),ws.length?el('div',{class:'row-list'},sorted(ws,'updatedAt').map(w=>workRow(w,{projectVisible:false}))):el('p',{class:'row-meta',text:'No workstreams yet.'})),rs.length?el('details',{},el('summary',{text:'Reviews ('+rs.length+')'}),rs.map(r=>el('div',{class:'row'},el('a',{class:'row-main',href:routeHref('reviews',r.id),text:r.title}),status(r.status)))):null);}
+function projectResults(wanted){return wanted.length?Object.keys(lanes).filter(l=>wanted.some(p=>projectLane(p)===l)).map(l=>el("section",{class:"project-lane"},el("h2",{class:"lane-heading",text:lanes[l]}),...wanted.filter(p=>projectLane(p)===l).map(projectCard))):[empty(data.projects.length?'No matching projects':'Create your first project',data.projects.length?'Change the search or status filter.':'Give your work a name and an objective.',data.projects.length?null:button('New project',()=>projectDialog(),{kind:'primary',disabled:!online}))];}
+function renderProjectResults(){const wanted=data.projects.filter(p=>(projectFilter==='all'||projectLane(p)===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));$('project-results')?.replaceChildren(...projectResults(wanted));}
+function workerPanel(p){
+ const w=p.worker;if(!w)return null;
+ const terminal=["succeeded","failed","cancelled"].includes(w.phase),controls=[];
+ if(!terminal){
+  if(["running","resume_requested","recovery_requested"].includes(w.phase))controls.push(["pause","Request Pause"]);
+  if(w.phase==="paused"&&w.checkpoint&&p.status!=="shelved"&&!p.shelfRequested)controls.push(["resume","Request Resume"]);
+  if(w.phase==="running"&&!activeWorker(p)&&w.checkpoint&&p.status!=="shelved"&&!p.shelfRequested)controls.push(["recover","Request Recovery"]);
+  if(w.phase!=="cancel_requested")controls.push(["cancel","Request Cancellation"]);
+ }
+ return el("div",{class:"worker-panel"},el("h3",{text:"Worker Lifecycle"}),el("p",{text:w.lastSummary||"Awaiting worker observation"}),w.hold&&["paused","hold_ready","resume_requested"].includes(w.phase)?el("div",{class:"hold-detail"},el("p",{},el("strong",{text:"Hold Reason: "}),w.hold.reason),el("p",{},el("strong",{text:"Resume Condition: "}),w.hold.resumeCondition),w.hold.requiresOwnerResume?el("p",{class:"row-meta",text:"Owner Resume Required"}):null):null,el("div",{class:"meta-line"},el("span",{class:"row-meta",text:w.reporterLabel||"Attributed worker"}),el("span",{class:"row-meta",text:!activeWorker(p)&&["running","pause_requested"].includes(w.phase)?(w.phase==="running"?"Last Reported Running · Lease Unverified":"Pause Requested · Lease Unverified"):w.phase.replaceAll("_"," ")}),activeWorker(p)?el("span",{class:"row-meta",text:"Lease expires "+dateTime(w.leaseExpiresAt)}):null),el("details",{},el("summary",{text:"Task And Evidence"}),el("dl",{class:"worker-facts"},el("dt",{text:"Task"}),el("dd",{text:w.taskId}),el("dt",{text:"Run"}),el("dd",{text:w.runId+" · Generation "+w.generation}),el("dt",{text:"Last Worker Observation"}),el("dd",{text:dateTime(w.lastObservedAt)}),w.checkpoint?el("dt",{text:"Checkpoint"}):null,w.checkpoint?el("dd",{},w.checkpoint.id," ",link("Evidence",w.checkpoint.evidenceUrl)):null,w.terminal?el("dt",{text:"Terminal Receipt"}):null,w.terminal?el("dd",{},w.terminal.outcome+" · ",link("Evidence",w.terminal.evidenceUrl)):null,el("dt",{text:"Latest Evidence"}),el("dd",{},link("Open",w.evidenceUrl)||"Not supplied")),el("p",{class:"fineprint",text:"Authenticated worker reports and lease receipts; not independent execution verification."})),controls.length?el("div",{class:"project-actions"},controls.map(([code,label])=>button(label,()=>projectControl(p,code,label),{disabled:!online}))):null);
+}
+function projectCard(p){
+ const ws=data.workstreams.filter(w=>w.projectId===p.id),rs=data.reviews.filter(r=>r.projectId===p.id);
+ return el('article',{class:'project-card','data-project-id':p.id},el('header',{},el('div',{},el('h2',{text:p.name}),p.description?el('p',{text:p.description}):null),projectBadge(p)),
+ el("p",{class:"row-meta",text:projectReason(p)}),p.lifecycle?.needsOwner&&activeWorker(p)?el("span",{class:"status running",text:"Worker Lease Active"}):null,
+ p.shelfRequested?el("p",{class:"row-meta",text:"Shelf requested; waiting for worker acknowledgement."}):null,
+ p.objective?el('div',{class:'objective'},el('strong',{text:'Objective'}),p.objective):null,
+ el("div",{class:"row-meta",text:p.identity?p.identity.provider+" · "+p.identity.externalId:"Provider identity not registered"}),
+ p.sourceReceipt?el("p",{class:"row-meta"},"Owner-Attested Source · ",link("Evidence",p.sourceReceipt.evidenceUrl)):p.sourceUrl?el("p",{class:"row-meta",text:"Source link supplied; identity not independently verified."}):null,
+ el('div',{class:'project-actions'},link('Source ↗',p.sourceUrl),button('Edit Project',()=>projectDialog(p),{kind:'text-button',disabled:!online}),button(p.shelfRequested?"Withdraw Shelf Request":p.status==="shelved"?"Unshelve Project":"Shelve Project",()=>projectControl(p,p.status==="shelved"||p.shelfRequested?"unshelf":"shelf",p.status==="shelved"?"Unshelve Project":p.shelfRequested?"Withdraw Shelf Request":"Shelve Project"),{kind:'text-button',disabled:!online}),button('Add workstream',()=>workstreamDialog(null,p.id),{kind:'text-button',symbol:'capture',disabled:!online}),button('Add review',()=>reviewDialog(p.id),{kind:'text-button',symbol:'capture',disabled:!online})),
+ workerPanel(p),el('details',{open:true},el('summary',{text:'Workstreams ('+ws.length+')'}),ws.length?el('div',{class:'row-list'},sorted(ws,'updatedAt').map(w=>workRow(w,{projectVisible:false}))):el('p',{class:'row-meta',text:'No workstreams yet.'})),rs.length?el('details',{},el('summary',{text:'Reviews ('+rs.length+')'}),rs.map(r=>el('div',{class:'row'},el('a',{class:'row-main',href:routeHref('reviews',r.id),text:r.title}),status(r.status)))):null);
+}
 function reviewDetail(r){
   const key='decision:'+r.id, d=dget(key), resolved=r.status==='decided';
   const fields=el('fieldset',{class:'review-fields'},el('legend',{class:'visually-hidden',text:'Choose one option'}),el('div',{class:'options'},(r.options||[]).map((o,i)=>el('label',{class:'review-option'+(resolved?' decided':'')+(r.decision?.optionId===o.id?' chosen':'')},previewImage(o),el('span',{class:'option-copy'},el('span',{class:'option-heading'},el('strong',{text:o.label||'Option '+(i+1)}),!resolved?el('input',{type:'radio',name:'option',value:o.id,'aria-label':o.label||'Option '+(i+1),required:true,checked:d.optionId===o.id,onChange:()=>dset(key,{optionId:o.id})}):null),o.description?el('span',{text:o.description}):null)))));
@@ -201,11 +228,11 @@ async function mutate(type,payload,form,{key='',close=false}={}){
   try{
     const r=await fetch('/api/actions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({revision:data.revision,type,payload}),signal:AbortSignal.timeout(12000)});
     if(r.status===409){
-      setFormFeedback(form,'Another client updated this workspace. Nothing was saved. Refresh, check the changes and retry.');
+      let conflict='Another client updated this workspace. Nothing was saved.';try{const j=await r.json();if(typeof j.error==='string')conflict=j.error.slice(0,220);}catch{};setFormFeedback(form,conflict);
       busy=false;await load({quiet:true});
       // Keep modal draft intact; on ordinary pages the fields are rebuilt from stored drafts.
-      if(form.isConnected)setFormFeedback(form,'Workspace refreshed. Check the latest data, then retry.');
-      toast('Conflict: workspace refreshed. Review the current state before retrying.',true);
+      if(form.isConnected)setFormFeedback(form,conflict+' — Workspace refreshed.');
+      toast(conflict+' — Workspace refreshed.',true);
       return;
     }
     if(!r.ok){
@@ -223,16 +250,30 @@ async function mutate(type,payload,form,{key='',close=false}={}){
     busy=false;$('refresh').disabled=false;buttons.forEach(b=>b.disabled=!online);
   }
 }
-function dialog(title,fields,type,makePayload){
+function dialog(title,fields,type,makePayload,submitLabel="Save"){
   const d=$('dialog'),form=el('form',{});
   $('dialog-title').textContent=title;
-  form.append(...fields.filter(Boolean),feedback(),el('div',{class:'submit-row'},button('Cancel',()=>d.close()),el('button',{type:'submit',class:'primary',disabled:!online},'Save')));
+  form.append(...fields.filter(Boolean),feedback(),el('div',{class:'submit-row'},button('Cancel',()=>d.close()),el('button',{type:'submit',class:'primary',disabled:!online},submitLabel)));
   form.addEventListener('submit',e=>{e.preventDefault();mutate(type,makePayload(new FormData(form)),form,{close:true});});
   $('dialog-content').replaceChildren(form);d.showModal();
 }
 function input(name,value='',required=false,placeholder='',type='text',max=180){return el('input',{name,type,value,required,placeholder,maxlength:max,autocomplete:'off'});}
 function area(name,value='',required=false,placeholder='',max=2000){return el('textarea',{name,required,placeholder,maxlength:max,rows:3},value);}
-function projectDialog(){dialog('New project',[field('Name',input('name','',true,'Project name','text',120)),field('Description',area('description')),field('Objective',area('objective','',false,'What does success look like?',1000)),field('Source URL (optional)',input('sourceUrl','',false,'https://…','url',2048))],'project.create',f=>Object.fromEntries(f));}
+function projectDialog(p=null){
+ const provider=input("provider",p?.identity?.provider||"local",!p,"github / local / hosted","text",32),external=input("externalId",p?.identity?.externalId||"",!p,"Stable project ID; GitHub numeric repository ID","text",160);
+ if(p?.identity){provider.disabled=true;external.disabled=true;}
+ dialog(p?"Edit Project":"Register Project",[field("Name",input("name",p?.name||"",true,"Project Name","text",120)),field("Description",area("description",p?.description||"")),field("Objective",area("objective",p?.objective||"",false,"What does success look like?",1000)),field("Provider",provider),field("Provider-Native ID",external,"Stable identity; not derived from a URL."),field("Source URL",input("sourceUrl",p?.sourceUrl||"",false,"https://…","url",2048)),field("Source Evidence URL (Optional)",input("sourceEvidenceUrl",p?.sourceReceipt?.evidenceUrl||"",false,"https://…","url",2048),"Owner-attested evidence, not an automatic provider verification.")],p?"project.update":"project.create",f=>{
+  const payload={name:f.get("name"),description:f.get("description"),objective:f.get("objective"),sourceUrl:f.get("sourceUrl"),sourceEvidenceUrl:f.get("sourceEvidenceUrl")};
+  if(p)payload.id=p.id;
+  if(p?.identity)payload.identity=p.identity;else if(f.get("externalId"))payload.identity={provider:f.get("provider"),externalId:f.get("externalId")};
+  return payload;
+ });
+}
+function projectControl(p,action,label){
+ const shelf=action==="shelf"||action==="unshelf",w=p.worker;
+ const desc=shelf?(action==="shelf"?"Preserve history and request a safe worker pause if needed. Shelving is acknowledged only after the worker stops or checkpoints.":"Restore access without automatically resuming a worker."):("Record an exact "+action+" request for "+w.taskId+" / "+w.runId+". This does not execute or stop anything by itself.");
+ dialog(label,[el("h3",{text:p.name}),el("p",{text:desc}),action==="recover"?field("Reconciliation Evidence URL",input("evidenceUrl","",true,"https://…","url",2048)):null,action==="pause"?field("Hold Reason",input("reason","Owner requested a pause",true,"","text",300)):null,action==="pause"?field("Resume Condition",input("resumeCondition","Explicit resume from acknowledged checkpoint",true,"","text",300)):null],shelf?"project."+action:"worker.control",f=>shelf?{id:p.id}:{projectId:p.id,taskId:w.taskId,runId:w.runId,generation:w.generation,action,evidenceUrl:f.get("evidenceUrl")||"",reason:f.get("reason")||"",resumeCondition:f.get("resumeCondition")||""},"Confirm");
+}
 function workstreamDialog(w,pid=''){
   const options=w?field('Status',el('select',{name:'status'},states.map(s=>el('option',{value:s,text:s[0].toUpperCase()+s.slice(1),selected:s===w.status})))):field('Project',projectSelect('projectId',pid));
   dialog(w?'Update workstream':'New workstream',[options,!w?field('Title',input('title','',true,'','text',160)):null,field('Next step',area('nextStep',w?.nextStep||'',false,'',1000)),w?field('Evidence URL (optional)',input('evidenceUrl',w.evidenceUrl||'',false,'https://…','url',2048)):null],w?'workstream.update':'workstream.create',f=>w?{id:w.id,...Object.fromEntries(f)}:Object.fromEntries(f));
@@ -256,3 +297,4 @@ $('close-dialog').append(icon('close'));$('close-dialog').addEventListener('clic
 window.addEventListener('hashchange',()=>{parseRoute();render();window.scrollTo(0,0);$('main').focus({preventScroll:true});});
 window.addEventListener('offline',()=>{setProblem('Network offline.');if(data&&!$('main').querySelector('.offline-banner'))$('main').prepend(offlineBanner());toast('Offline. Refresh when connected.',true);});
 parseRoute();nav();load({quiet:true});
+setInterval(()=>{if(!document.hidden&&!busy&&!$('dialog').open&&!document.activeElement?.matches('input,textarea,select,[contenteditable]'))load({quiet:true});},30000);

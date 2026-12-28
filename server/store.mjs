@@ -1,6 +1,7 @@
 import {APIError, emptyState} from "../core/state.mjs";
 import {artifactMetadata} from "../core/artifacts.mjs";
 import {decisionInbox,decisionQuery} from "../core/decisions.mjs";
+import {providerIdentity} from "../core/projects.mjs";
 import {presentRecord} from "../core/status.mjs";
 
 export const REQUIRED = ["projects","workstreams","reviews","captures","events"];
@@ -96,13 +97,18 @@ export class SqlStore {
  // Read only the entities a reducer can touch; receipt and event insertion remain atomic.
  async readMutation(selectors){
    await this.migrate();
-   const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind=? AND id=?",kind,id))]);
-   return restore(checkMeta(results(m)[0]),rs.flatMap(results));
+   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="identity"?
+     stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND json_extract(record,'$.identity.provider')=? AND json_extract(record,'$.identity.externalId')=?",...JSON.parse(id)):
+     stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind=? AND id=?",kind,id));
+   const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...queries]);
+   const unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
+   return restore(checkMeta(results(m)[0]),[...unique.values()]);
  }
  async rollbackSnapshot(){
    // Export a new v1-compatible snapshot only when there is no v2-only artifact data.
    const snapshot=await this.readSnapshot();
    if(snapshot.artifacts?.length)throw new APIError("Cannot downgrade private artifact metadata",409);
+   if(snapshot.projects.some(p=>p.identity||p.worker||p.shelfRequested||p.beforeShelfStatus))throw new APIError("Cannot downgrade registered project or worker lifecycle state",409);
    return validateLegacy(snapshot);
  }
  async currentRevision(){return checkMeta(await stmt(this.db,metaSQL).first()).revision;}
@@ -136,16 +142,18 @@ export class SqlStore {
        !/^(?:-1|0|[1-9][0-9]*)$/.test(after)||!Number.isSafeInteger(Number(after))||
        !/^[1-9][0-9]{0,2}$/.test(limit)||Number(limit)>100 ||
        (revision!==null&&(!/^\d+$/.test(revision)||!Number.isSafeInteger(Number(revision)))) || (Number(after)>=0&&revision===null))throw new APIError("Invalid page cursor");
-   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT ordinal,record FROM workbench_records WHERE kind=? AND ordinal>? ORDER BY ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
+   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_records q WHERE q.kind='reviews' AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_records r WHERE r.kind=? AND r.ordinal>? ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
    const meta=checkMeta(results(m)[0]);if(revision!==null&&Number(revision)!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:meta.revision});
    const all=results(r),page=all.slice(0,Number(limit)),now=new Date().toISOString();
-   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:page.map(row=>presentRecord(kind,JSON.parse(row.record),now)),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
+   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:page.map(row=>presentRecord(kind,JSON.parse(row.record),now,Boolean(row.pending))),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
  }
 }
 export function actionSelectors(action){
  const p=action?.payload??{};
- const targets={"workstream.update":"workstreams","review.decide":"reviews"};
- return targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
+ const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
+ const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
+ if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
+ return selected;
 }
 export function reportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;

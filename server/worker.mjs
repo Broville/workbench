@@ -28,7 +28,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
       const report=await readAction(request);
       for(let attempt=0;attempt<3;attempt++){
         const store=storeFactory(env.DB),current=await store.readMutation(reportSelectors(report,grant)),applied=await applyReport(current,report,grant);
-        if(applied.receipt.duplicate)return json(applied.receipt);
+        if(applied.readOnly||applied.receipt.duplicate)return json(applied.receipt);
         if(await store.commit(current,applied.state))return json(applied.receipt,201);
       }
       return json({error:"Concurrent update; retry same report ID"},409);

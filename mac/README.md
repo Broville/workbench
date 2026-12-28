@@ -49,3 +49,5 @@ build/Workbench.app/Contents/MacOS/Workbench --live-test http://127.0.0.1:8766
 Cloudflare CLI reference: `cloudflared access login --help` documents the browser flow, JWT-only output with `--no-verbose`, and CLI local token cache. Upstream cache behavior: https://github.com/cloudflare/cloudflared/blob/master/token/token.go . Real sign-in was not invoked during tests.
 
 See [structured foundation](../docs/foundation.md) for v0.5 server compatibility and status observation semantics. The native client continues using the existing bounded owner API; v2 paging is not yet wired into UI navigation.
+
+v0.6 adds stable project registration/editing, server-derived project lanes and scoped worker control requests. Native CI uses a disposable synthetic lifecycle fixture; no actual worker execution or production migration is implied. See [lifecycle contract](../docs/lifecycle.md).

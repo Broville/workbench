@@ -46,3 +46,5 @@ Same-origin media may render inline. Browser external HTTPS previews now require
 - Existing macOS CI builds the real SwiftUI client, runs its original core/auth tests plus shared expiry/provenance tests, and exercises native hidden smoke and API integration against a disposable demo service. Synthetic proof views are not physical-device or live-user acceptance.
 
 The hosted transaction contract follows [Cloudflare D1 batch documentation](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch); backup and export operators should use [D1's official recovery guidance](https://developers.cloudflare.com/d1/reference/time-travel/). These references describe the provider, not evidence of a live deployment.
+
+For v0.6, apply the additive provider identity index and retain the same v2 backup. Downgrade of registered or retained-worker lifecycle state is refused because a prior writer cannot enforce those semantics. See [the Project Registry and Worker Lifecycle contract](lifecycle.md).

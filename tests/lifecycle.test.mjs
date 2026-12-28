@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {applyAction,demoState} from "../core/state.mjs";
+import {applyReport} from "../core/report.mjs";
+import {presentState} from "../core/status.mjs";
+import {LEASE_MS,projectObservation} from "../core/lifecycle.mjs";
+import {LocalDatabase} from "../server/local-store.mjs";
+import {SqlStore,actionSelectors,reportSelectors} from "../server/store.mjs";
+import {createWorker} from "../server/worker.mjs";
+const begin=Date.parse("2026-12-28T18:00:00.000Z"),at=(offset=0)=>new Date(begin+offset).toISOString();
+const grant={id:"fixture-worker",label:"Fixture Worker",enabled:true,projects:["atlas","forge"],workstreams:["map","export"],types:["worker.lifecycle","progress"]};
+const owner=(s,type,payload,offset=0)=>applyAction(s,{revision:s.revision,type,payload},{now:at(offset)});
+const params={taskId:"issue-1",runId:"run-one",generation:1,projectId:"atlas",workstreamId:"map"};
+const event=(op,seq,offset=0,extra={})=>({type:"worker.lifecycle",reportId:"fixture-"+op+"-"+seq, ...params,op,seq,observedAt:at(offset),summary:"Fictional "+op,...extra});
+const update=async (state,op,seq,offset=0,extra={},g=grant)=>applyReport(state,event(op,seq,offset,{...(["pause_ack","resume_ack","recover_ack","cancel_ack"].includes(op)&&state.projects[0].worker?.control?.id?{controlId:state.projects[0].worker.control.id}:{}),...extra}),g,{now:at(offset)});
+function fixture(){const s=demoState();s.reviews=[];s.workstreams.forEach(w=>{w.updatedAt=at(-1000);w.status="queued";});return s;}
+const ctrl=(s,action,offset=0,extra={})=>owner(s,"worker.control",{...params,action,reason:"Fictional owner pause",resumeCondition:"Explicit checkpoint resume",...extra},offset);
+const lane=(s,offset=0,id="atlas")=>presentState(s,at(offset)).projects.find(p=>p.id===id).lifecycle.lane;
+const receipt=(s,offset=0)=>s.projects[0].worker;
+test("registry retains old projects, validates provider identity, rejects duplicates, supports URL/name changes without identity churn",()=>{
+ let s=fixture();
+ const p={name:"Fixture GitHub",description:"Fictional",objective:"Verify",identity:{provider:"github",externalId:"1234567"},sourceUrl:"https://github.com/example/fixture",sourceEvidenceUrl:"https://api.github.com/repositories/1234567"};
+ s=owner(s,"project.create",p);const registered=s.projects.at(-1);
+ assert.equal(registered.identity.externalId,"1234567");assert.equal(registered.sourceReceipt.provenance,"owner-attested");assert.equal(s.projects[0].id,"atlas");
+ assert.throws(()=>owner(s,"project.create",{...p,name:"Duplicate"}),e=>e.status===409);
+ assert.throws(()=>owner(s,"project.create",{...p,identity:{provider:"github",externalId:"owner/repo"}}));
+ assert.throws(()=>owner(s,"project.create",{...p,identity:{provider:"github",externalId:"999"},sourceUrl:"https://example.com/owner/repo"}));
+ assert.throws(()=>owner(s,"project.update",{...p,id:registered.id,identity:{provider:"github",externalId:"999"}}),e=>e.status===409);
+ s=owner(s,"project.update",{...p,id:registered.id,name:"Renamed Fixture",sourceUrl:"https://github.com/example/renamed",sourceEvidenceUrl:""});
+ assert.equal(s.projects.at(-1).id,registered.id);assert.equal(s.projects.at(-1).identity.externalId,"1234567");assert.equal(s.projects.at(-1).sourceReceipt,undefined);
+ s=owner(s,"project.create",{name:"Local Fixture",identity:{provider:"local",externalId:"local-fixture"}});
+ s=owner(s,"project.create",{name:"Hosted Fixture",identity:{provider:"custom-host",externalId:"hosted-fixture"},sourceUrl:"https://example.com/project"});
+ assert.equal(s.projects.length,5);assert.equal(lane(s,0,registered.id),"waiting");
+});
+test("authenticated worker lease is distinct from legacy running report; concurrent different projects, exact dedup and fencing",async()=>{
+ let s=fixture();
+ const legacy={type:"progress",reportId:"legacy",projectId:"atlas",workstreamId:"map",status:"running",observedAt:at(),summary:"Legacy running"};
+ s=(await applyReport(s,legacy,grant,{now:at()})).state;assert.equal(lane(s),"waiting");
+ let started=await update(s,"start",0,1);s=started.state;assert.equal(lane(s,1),"actively_working");assert.equal(started.receipt.worker.phase,"running");
+ const repeat=await update(s,"start",0,1);assert.equal(repeat.receipt.duplicate,true);assert.equal(repeat.state.revision,s.revision);
+ await assert.rejects(update(s,"start",0,2,{reportId:"duplicate-run",runId:"other",generation:2}),e=>e.status===409);
+ await assert.rejects(update(s,"heartbeat",1,2,{runId:"wrong"}),e=>e.status===403);
+ await assert.rejects(update(s,"heartbeat",1,2,{}, {...grant,id:"another"}),e=>e.status===403);
+ await assert.rejects(update(s,"heartbeat",1,2,{}, {...grant,types:["progress"]}),e=>e.status===403);
+ await assert.rejects(applyReport(s,{...legacy,reportId:"legacy-interfere",observedAt:at(2)},grant,{now:at(2)}),e=>e.status===409);
+ assert.throws(()=>owner(s,"workstream.update",{id:"map",status:"paused"},2),e=>e.status===409);
+ s=(await update(s,"start",0,2,{reportId:"other-project",taskId:"other-task",runId:"run-forge",projectId:"forge",workstreamId:"export"})).state;
+ assert.equal(lane(s,2,"forge"),"actively_working");assert.equal(lane(s,2),"actively_working");
+ const beat=await update(s,"heartbeat",1,1000);s=beat.state;assert.equal(Date.parse(receipt(s).leaseExpiresAt),begin+1000+LEASE_MS);
+ await assert.rejects(update(s,"heartbeat",1,2000,{reportId:"old-seq"}),e=>e.status===409);
+ await assert.rejects(update(s,"checkpoint",2,3000,{observedAt:at(999),checkpointId:"old",evidenceUrl:"https://example.com/checkpoint"}),e=>e.status===409);
+ await assert.rejects(update(s,"heartbeat",2,70000,{observedAt:at(2000)}),e=>e.status===409);
+});
+test("shelving requests pause, checkpoint ack changes shelf state; unshelve does not start; exact resume, cancellation and terminal receipt",async()=>{
+ let s=(await update(fixture(),"start",0)).state;
+ s=owner(s,"project.shelf",{id:"atlas"},1000);assert.equal(s.projects[0].shelfRequested,true);assert.notEqual(s.projects[0].status,"shelved");assert.equal(receipt(s).phase,"pause_requested");assert.equal(lane(s,1000),"actively_working");
+ const read=await update(s,"observe",0,1100);assert.equal(read.readOnly,true);assert.equal(read.receipt.worker.requestedAction,"pause");assert.equal(read.state.revision,s.revision);
+ await assert.rejects(update(s,"pause_ack",1,2000),/checkpoint/i);
+ await assert.rejects(update(s,"pause_ack",1,2000,{controlId:"wrong-control",checkpointId:"x",evidenceUrl:"https://example.com/x"}),/exact control/);
+ s=(await update(s,"pause_ack",1,2000,{checkpointId:"cp-1",evidenceUrl:"https://example.com/checkpoint"})).state;
+ assert.equal(lane(s,2000),"shelved");assert.equal(receipt(s).phase,"paused");
+ assert.throws(()=>ctrl(s,"resume",2100),/Unshelve/);
+ s=owner(s,"project.unshelf",{id:"atlas"},3000);assert.equal(lane(s,3000),"on_hold");assert.equal(receipt(s).phase,"paused");
+ s=ctrl(s,"resume",4000);assert.equal(lane(s,4000),"on_hold");assert.equal(receipt(s).phase,"resume_requested");
+ await assert.rejects(update(s,"resume_ack",2,5000,{checkpointId:"wrong"}),e=>e.status===409);
+ s=(await update(s,"resume_ack",2,5000,{checkpointId:"cp-1"})).state;assert.equal(lane(s,5000),"actively_working");
+ s=ctrl(s,"cancel",6000);assert.equal(receipt(s).phase,"cancel_requested");assert.equal(lane(s,6000),"actively_working");
+ await assert.rejects(update(s,"cancel_ack",3,7000),/evidence/i);
+ s=(await update(s,"cancel_ack",3,7000,{evidenceUrl:"https://example.com/stopped"})).state;
+ assert.equal(receipt(s).terminal.outcome,"cancelled");assert.equal(s.workstreams[0].workerRun.retained,false);assert.equal(lane(s,7000),"waiting");
+ await assert.rejects(update(s,"heartbeat",4,8000),/terminal/);
+ assert.equal(s.events.filter(e=>e.worker?.runId==="run-one").length>=5,true);
+});
+test("expired ownership is retained, no stale heartbeat resurrection, checkpoint recovery is explicitly requested and terminal success/failure evidence",async()=>{
+ let s=(await update(fixture(),"start",0)).state;
+ s=(await update(s,"checkpoint",1,1000,{checkpointId:"recoverable",evidenceUrl:"https://example.com/saved"})).state;
+ const expiry=1000+LEASE_MS;
+ assert.equal(lane(s,expiry-1),"actively_working");assert.equal(lane(s,expiry),"verification_pending");
+ await assert.rejects(update(s,"heartbeat",2,expiry),/expired/);
+ await assert.rejects(update(s,"start",0,expiry,{reportId:"duplicate",generation:2,runId:"new"}),e=>e.status===409);
+ assert.throws(()=>ctrl(s,"recover",expiry),/evidence/i);
+ s=ctrl(s,"recover",expiry,{evidenceUrl:"https://example.com/reconciliation"});assert.equal(lane(s,expiry),"verification_pending");
+ await assert.rejects(update(s,"recover_ack",2,expiry+1,{checkpointId:"wrong"}),e=>e.status===409);
+ s=(await update(s,"recover_ack",2,expiry+1,{checkpointId:"recoverable"})).state;assert.equal(lane(s,expiry+1),"actively_working");
+ await assert.rejects(update(s,"success",3,expiry+2),/evidence/i);
+ s=(await update(s,"success",3,expiry+2,{evidenceUrl:"https://example.com/complete"})).state;
+ assert.equal(lane(s,expiry+2),"completed");assert.equal(receipt(s).terminal.outcome,"succeeded");
+ s=(await update(s,"start",0,expiry+3,{reportId:"new-generation",generation:2,runId:"next-run",taskId:"next-task"})).state;
+ await assert.rejects(update(s,"heartbeat",4,expiry+4),e=>e.status===403);
+ s=(await update(s,"failure",1,expiry+4,{reportId:"failed-generation",generation:2,runId:"next-run",taskId:"next-task",evidenceUrl:"https://example.com/failure"})).state;
+ assert.equal(lane(s,expiry+4),"waiting");assert.equal(receipt(s).terminal.outcome,"failed");
+});
+test("pending review and valid lease are independent, one canonical project lane and exact expiry across snapshot and paged projection",async()=>{
+ let s=demoState();s.workstreams[0].status="queued";s=(await update(s,"start",0,0)).state;
+ const current=presentState(s,at()),p=current.projects[0];assert.equal(p.lifecycle.lane,"needs_me");assert.equal(p.lifecycle.activeWorker,true);
+ assert.equal(projectObservation(p,true,at(LEASE_MS)).activeWorker,false);
+ s=owner(s,"review.decide",{id:"style",optionId:"a"},1000);assert.equal(lane(s,1000),"actively_working");
+});
+test("actual structured worker adapter supports narrow CAS, duplicate identity and scoped controls without broader credentials",async()=>{
+ const db=new LocalDatabase(":memory:"),store=new SqlStore(db);db.seedLegacy(fixture());
+ const w=createWorker({verify:async req=>req.headers.get("x-fixture-role")==="owner",reporter:async req=>req.headers.get("x-fixture-role")==="reporter"?grant:null});
+ const req=(path,role,body)=>new Request("https://example.com"+path,{method:body?"POST":"GET",headers:{"x-fixture-role":role,...body?{"content-type":"application/json"}:{}},body:body?JSON.stringify(body):undefined});
+ const send=(path,role,payload)=>w.fetch(req(path,role,payload),{DB:db});
+ const p={name:"Scoped Fixture",identity:{provider:"github",externalId:"9876"},sourceUrl:"https://github.com/example/fixture"};
+ let r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:0});assert.equal(r.status,200);
+ r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:1});assert.equal(r.status,409);
+ const realNow=new Date().toISOString(),start=event("start",0,0,{observedAt:realNow});
+ r=await send("/api/report","reporter",start);assert.equal(r.status,201);assert.equal((await r.json()).worker.phase,"running");
+ r=await send("/api/v2/records?kind=projects","owner");const pg=await r.json();assert.equal(pg.records.find(x=>x.id==="atlas").lifecycle.lane,"actively_working");
+ const action={revision:pg.revision,type:"worker.control",payload:{...params,action:"pause",reason:"Resource pause",resumeCondition:"Resource available"}};
+ assert.equal((await send("/api/v2/actions","reporter",action)).status,403);
+ assert.equal((await send("/api/v2/actions","owner",action)).status,200);
+ r=await send("/api/report","reporter",{...event("observe",0),observedAt:new Date().toISOString()});assert.equal(r.status,200);assert.equal((await r.json()).worker.requestedAction,"pause");
+ assert.equal((await store.readSnapshot()).revision,pg.revision+1); // Observe is read-only.
+ assert.equal((await send("/api/state","reporter")).status,403);
+ db.close();
+});
+
+test("intentional worker resource hold is checkpoint-backed On Hold, independent from stale verification pending or owner decision",async()=>{
+ let s=(await update(fixture(),"start",0)).state;
+ await assert.rejects(update(s,"hold",1,10,{checkpointId:"cp",evidenceUrl:"https://example.com/cp",holdReason:"Resource unavailable"}),/resumeCondition/);
+ s=(await update(s,"hold",1,10,{checkpointId:"cp",evidenceUrl:"https://example.com/cp",holdReason:"Resource unavailable",resumeCondition:"Resource available and exact checkpoint resume"})).state;
+ assert.equal(lane(s,10),"on_hold");assert.equal(receipt(s).hold.reason,"Resource unavailable");
+ assert.equal(receipt(s).hold.resumeCondition,"Resource available and exact checkpoint resume");
+ assert.equal(lane(s,LEASE_MS+1),"on_hold");assert.equal(presentState(s,at(LEASE_MS+1)).projects[0].lifecycle.activeWorker,false);
+ await assert.rejects(update(s,"heartbeat",2,20),/not running/);
+ await assert.rejects(update(s,"hold_resume",2,30,{checkpointId:"cp"}),/condition evidence/);
+ const resumed=(await update(s,"hold_resume",2,31,{checkpointId:"cp",evidenceUrl:"https://example.com/resource-available"})).state;
+ assert.equal(lane(resumed,31),"actively_working");assert.equal(receipt(resumed).hold,undefined);
+ // Owner shelf of a spontaneous resource hold prevents automatic resume after unshelving.
+ let shelved=owner(s,"project.shelf",{id:"atlas"},30);assert.equal(lane(shelved,30),"shelved");
+ shelved=owner(shelved,"project.unshelf",{id:"atlas"},31);
+ await assert.rejects(update(shelved,"hold_resume",2,32,{checkpointId:"cp",evidenceUrl:"https://example.com/resource-available"}),/owner pause or shelf/);
+ s=ctrl(shelved,"resume",33);assert.equal(lane(s,33),"on_hold");
+ s=(await update(s,"resume_ack",2,34,{checkpointId:"cp"})).state;assert.equal(lane(s,34),"actively_working");assert.equal(receipt(s).hold,undefined);
+ const legacy=fixture();legacy.projects[0].status="complete";assert.equal(lane(legacy),"verification_pending");
+});
+
+
+test("qualification holds a resource, release alone waits, exact continuation starts and old reports cannot revert status",async()=>{
+ let s=(await update(fixture(),"start",0)).state;
+ const hold={checkpointId:"qualification",evidenceUrl:"https://example.com/qualification",holdReason:"Build finished; qualification retains slot",resumeCondition:"Qualification releases heavy slot"};
+ s=(await update(s,"hold",1,10,hold)).state;
+ assert.equal(lane(s,10),"on_hold");
+ await assert.rejects(update(s,"hold_ready",2,20,{checkpointId:"qualification"}),/condition evidence/);
+ s=(await update(s,"hold_ready",2,21,{checkpointId:"qualification",evidenceUrl:"https://example.com/slot-released"})).state;
+ assert.equal(lane(s,21),"waiting");assert.match(presentState(s,at(21)).projects[0].lifecycle.reason,/awaiting actual worker continuation/);
+ assert.equal(receipt(s).leaseExpiresAt,null);
+ await assert.rejects(update(s,"heartbeat",3,22),/not running/);
+ await assert.rejects(update(s,"start",0,22,{reportId:"duplicate-continuation",generation:2,runId:"duplicate"}),/retained worker/);
+ s=(await update(s,"hold_resume",3,23,{checkpointId:"qualification",evidenceUrl:"https://example.com/resumed"})).state;
+ s=(await update(s,"heartbeat",4,24)).state;assert.equal(lane(s,24),"actively_working");
+ let replay=await update(s,"hold",1,10,hold);assert.equal(replay.receipt.duplicate,true);assert.equal(lane(replay.state,24),"actively_working");
+ await assert.rejects(update(s,"hold_ready",2,25,{reportId:"late-hold-ready",checkpointId:"qualification",evidenceUrl:"https://example.com/slot-released"}),/Stale/);
+ await assert.rejects(update(s,"heartbeat",4,25,{reportId:"late-heartbeat"}),/Stale/);
+});

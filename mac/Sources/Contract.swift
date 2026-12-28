@@ -2,9 +2,33 @@ import Foundation
 import AppKit
 import ImageIO
 
-struct Project:Codable,Identifiable,Equatable {let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String}
+struct ProjectIdentity:Codable,Equatable {let provider:String;let externalId:String}
+struct SourceReceipt:Codable,Equatable {let sourceUrl:String;let identity:ProjectIdentity;let evidenceUrl:String;let observedAt:String;let provenance:String}
+struct ProjectLifecycle:Codable,Equatable {let lane:String;let reason:String;let needsOwner:Bool;let activeWorker:Bool;let leaseExpired:Bool;let shelfPending:Bool;let observedAt:String}
+struct WorkerCheckpoint:Codable,Equatable {let id:String;let evidenceUrl:String;let observedAt:String;let recordedAt:String}
+struct WorkerTerminal:Codable,Equatable {let outcome:String;let evidenceUrl:String;let summary:String;let observedAt:String;let recordedAt:String;let seq:Int}
+struct WorkerHold:Codable,Equatable {let reason:String;let resumeCondition:String;let checkpointId:String;let observedAt:String;let recordedAt:String;let source:String;let requiresOwnerResume:Bool?}
+struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let reporterId:String;let reporterLabel:String;let phase:String;let startedAt:String;let lastSeq:Int;let lastObservedAt:String;let lastSummary:String;let leaseExpiresAt:String?;let lastHeartbeatAt:String?;let checkpoint:WorkerCheckpoint?;let terminal:WorkerTerminal?;let evidenceUrl:String?;let hold:WorkerHold?}
+struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
+enum ProjectLanes {
+    static let order=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"]
+    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Me";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+}
+struct Project:Codable,Identifiable,Equatable {
+    let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil
+    func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
+        guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
+    }
+    func lane(at now:Date=Date(),connected:Bool=true)->String {
+        guard let observed=lifecycle?.lane,ProjectLanes.order.contains(observed) else{return status=="shelved" ? "shelved":"waiting"}
+        return observed=="actively_working" && !activeWorker(at:now,connected:connected) ? "verification_pending":observed
+    }
+    var laneLabel:String{ProjectLanes.label(lane())}
+    var laneReason:String{if lane()=="verification_pending" && lifecycle?.lane=="actively_working"{return "Worker lease expired; retained ownership needs reconciliation"};return lifecycle?.reason ?? "No verified worker lease"}
+}
 struct WorkObservation:Codable,Equatable {let effectiveStatus:String;let observedAt:String?;let expiresAt:String?;let source:String;let reporterId:String?;let reporterLabel:String?;let independentVerification:Bool}
-struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil
+struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil;var workerRun:WorkerStreamBinding?=nil
     func effectiveStatus(at now:Date)->String {
         guard status=="running" else{return status}
         guard observation?.effectiveStatus=="running", let expiry=(observation?.expiresAt).flatMap(Stamp.parse), now<expiry else{return "stale"}
@@ -30,11 +54,11 @@ enum Stamp {
     static func display(_ s:String)->String {guard let d=parse(s) else{return s};return d.formatted(date:.abbreviated,time:.shortened)}
 }
 enum APIError:LocalizedError {
-    case invalidURL,invalidResponse,conflict(Int?),http(Int,String),unsupported,tooLarge
+    case invalidURL,invalidResponse,conflict(Int?,String?),http(Int,String),unsupported,tooLarge
     var errorDescription:String? {switch self {
         case .invalidURL:return "Use an HTTPS base URL or an HTTP loopback address. No credentials, query, or fragment in the URL."
         case .invalidResponse:return "The Workbench service returned an invalid response."
-        case .conflict(let r):return "Revision conflict" + (r.map{" (server revision \($0))"} ?? "") + ". Refresh and review changes before retrying."
+        case .conflict(let r,let detail):return (detail ?? "Revision conflict") + (r.map{" (server revision \($0))"} ?? "") + ". Refresh and review changes before retrying."
         case .http(let code,let message):return "HTTP \(code): \(message)"
         case .unsupported:return "This server schema is not supported by this app."
         case .tooLarge:return "Response exceeds the local safety limit."
@@ -87,7 +111,7 @@ struct APIClient {
         let (data,res)=try await session.data(for:r)
         guard let h=res as? HTTPURLResponse else{throw APIError.invalidResponse}
         guard data.count<=8*1024*1024 else{throw APIError.tooLarge}
-        if h.statusCode==409{let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any];throw APIError.conflict(obj?["revision"] as? Int)}
+        if h.statusCode==409{let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any];throw APIError.conflict(obj?["revision"] as? Int,obj?["error"] as? String)}
         guard (200...299).contains(h.statusCode) else{
             let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             throw APIError.http(h.statusCode,String((obj?["error"] as? String ?? "Service unavailable or request rejected").prefix(160)))

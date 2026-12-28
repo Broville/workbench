@@ -120,6 +120,24 @@ import SwiftUI
     verify(update && m.state.workstreams.first{$0.id==w.id}?.status=="verified","workstream update POST")
     let createReview=await m.write("review.create",["projectId":p.id,"title":"Native review fixture","description":"Test","options":[["id":"a","label":"A","description":"First","mediaUrl":""],["id":"b","label":"B","description":"Second","mediaUrl":""]]])
     verify(createReview && m.state.reviews.contains{$0.title=="Native review fixture" && $0.options.count==2},"review create POST")
+    if let held=m.state.projects.first(where:{$0.id=="held-fixture"}){
+        verify(held.lane()=="on_hold" && !held.activeWorker() && held.worker?.hold?.reason=="Required fixture resource unavailable" && held.worker?.hold?.resumeCondition != nil,"native checkpointed On Hold reason and resume condition")
+        verify(m.state.projects.first{$0.id=="old-fixture"}?.lane()=="verification_pending","native stale lease distinct from known hold")
+    }
+    if let fixtureWorker=m.state.projects.first(where:{$0.id=="forge" && $0.worker != nil}),let expiry=(fixtureWorker.worker?.leaseExpiresAt).flatMap(Stamp.parse){
+        verify(fixtureWorker.activeWorker(at:expiry.addingTimeInterval(-1)) && !fixtureWorker.activeWorker(at:expiry),"shared native server lease boundary")
+        let shelfRequested=await m.write("project.shelf",["id":fixtureWorker.id])
+        verify(shelfRequested && m.state.projects.first{$0.id==fixtureWorker.id}?.shelfRequested==true && m.state.projects.first{$0.id==fixtureWorker.id}?.status != "shelved","native shelf retains active worker pending acknowledgement")
+    }
+    let registry=await m.write("project.create",["name":"Native Registry Fixture","description":"Fictional","objective":"Verify","sourceUrl":"","identity":["provider":"local","externalId":"native-fixture"]])
+    verify(registry && m.state.projects.first{$0.name=="Native Registry Fixture"}?.identity?.externalId=="native-fixture","native registry identity create")
+    guard let reg=m.state.projects.first(where:{$0.name=="Native Registry Fixture"}) else{fatalError("registered fixture missing")}
+    let renamed=await m.write("project.update",["id":reg.id,"name":"Renamed Native Fixture","description":"Fictional","objective":"Verify","sourceUrl":"","identity":["provider":"local","externalId":"native-fixture"]])
+    verify(renamed && m.state.projects.first{$0.id==reg.id}?.name=="Renamed Native Fixture","native edit retains canonical identity")
+    let shelved=await m.write("project.shelf",["id":reg.id])
+    verify(shelved && m.state.projects.first{$0.id==reg.id}?.lane()=="shelved","native registry shelf acknowledged with no worker")
+    let restored=await m.write("project.unshelf",["id":reg.id])
+    verify(restored && m.state.projects.first{$0.id==reg.id}?.lane()=="waiting","native unshelf does not invent running work")
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{
@@ -134,6 +152,10 @@ import SwiftUI
         do{let data=try await m.client().image(o.mediaUrl)
             verify(NSImage(data:data) != nil,"native API candidate image fetched and decoded")
         }catch{fatalError("media preview check: "+error.localizedDescription)}
+    }
+    if let fixtureWorker=m.state.projects.first(where:{$0.id=="forge" && $0.worker != nil}){
+        m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
+        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id,"actual native hidden worker project layout and identity")
     }
     window.contentView=nil;window.close()
 }

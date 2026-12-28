@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 
 struct RootView:View {
@@ -17,7 +18,8 @@ struct RootView:View {
             footer
         }.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
         .sheet(isPresented:$m.settingsOpen){ConnectionSheet(m:m)}
-        .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text("Another client changed the revision. The server state was refreshed. Review the change and decide whether to submit again.")}
+        .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
+        .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
     }
     var header:some View{
         HStack(spacing:14){
@@ -76,11 +78,11 @@ struct MiddlePane:View{
                     switch m.section{
                     case .today:
                         metric("Pending reviews",m.pending.count,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
-                        metric("Reported running",m.running.count,"play.circle",P.green){m.changeSection(.projects)}
-                        metric("Needs check",m.stale.count+m.blockers.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
+                        metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
+                        metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
                     case .projects:
-                        ForEach(m.state.projects){p in row(p.name,p.objective,p.status,p.id)}
+                        ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
                     case .reviews:
                         ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .activity:
@@ -112,6 +114,9 @@ struct TodayDetail:View {
             heading("Waiting for your decision","Pending reviews · not approvals to deploy")
             if m.pending.isEmpty{Text("No pending reviews in the currently loaded state.").small()}
             ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
+            heading("Worker Status","Attributed lease and recovery evidence")
+            if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
+            ForEach(m.activelyWorkingProjects+m.verificationPendingProjects){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(m.projectReason(p)).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)));ButtonP(title:"Open"){m.selectProject(p.id)}}}}
             heading("Needs attention","Blocked, waiting or stale reported work")
             if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
             ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption()};Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status));ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
@@ -199,21 +204,89 @@ struct ReviewDetail:View{
     }
 }
 
+func laneTint(_ lane:String)->Color{switch lane{case "actively_working","completed":return P.green;case "needs_me","on_hold","waiting","verification_pending":return P.amber;default:return P.muted}}
+struct ProjectOperation:Identifiable {let id:String;let title:String}
 struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
     @State var newWork=false
+    @State var editProject=false
+    @State var operation:ProjectOperation?
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:17){
-            HStack{VStack(alignment:.leading,spacing:6){LabelCaps(value:"Project / \(p.id)");Text(p.name).font(.system(size:29,weight:.semibold));Text(p.description).small()};Spacer();Badge(value:p.status)}
-            Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold));if !p.sourceUrl.isEmpty{ButtonP(title:"Open source",icon:"arrow.up.right.square"){m.openURL(p.sourceUrl)}}}.frame(maxWidth:.infinity,alignment:.leading)}
+            HStack{VStack(alignment:.leading,spacing:6){Text(p.name).font(.system(size:29,weight:.semibold));Text(p.description).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)))}
+            Text(m.projectReason(p)).small()
+            if p.lifecycle?.needsOwner==true && m.projectActive(p){Badge(value:"Worker Lease Active",tint:P.green)}
+            if p.shelfRequested==true{Text("Shelf Requested · awaiting worker acknowledgement").caption()}
+            sourceCard
+            HStack{
+                ButtonP(title:"Edit Project",disabled:!m.writable){editProject=true}
+                ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
+            }
+            if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
             ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}
             Text("Reviews").font(.system(size:18,weight:.semibold))
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
-            Text("Workstream statuses are reported by the service. A stale running report needs checking; links are evidence pointers, not verification.").caption()
+            Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}}
+    }.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
+        LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
+        if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
+        if !p.sourceUrl.isEmpty{ButtonP(title:"Open Source",icon:"arrow.up.right.square"){m.openURL(p.sourceUrl)}}
+        if let receipt=p.sourceReceipt{Text("Owner-Attested Source").caption();ButtonP(title:"Source Evidence"){m.openURL(receipt.evidenceUrl)}}else if !p.sourceUrl.isEmpty{Text("Source link supplied; not independently verified.").caption()}
+    }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
+struct WorkerPanel:View{
+    @ObservedObject var m:WorkbenchStore
+    let p:Project;let w:WorkerRecord
+    @Binding var operation:ProjectOperation?
+    var terminal:Bool{["succeeded","failed","cancelled"].contains(w.phase)}
+    var body:some View{Card{VStack(alignment:.leading,spacing:9){
+        Text("Worker Lifecycle").font(.system(size:18,weight:.semibold))
+        Text(w.lastSummary).small()
+        if let hold=w.hold,["paused","hold_ready","resume_requested"].contains(w.phase){Text("Hold Reason: "+hold.reason).small();Text("Resume Condition: "+hold.resumeCondition).small();if hold.requiresOwnerResume==true{Text("Owner Resume Required").caption()}}
+        Text(w.reporterLabel+" · "+(!m.projectActive(p) && w.phase=="running" ? "Last Reported Running · Lease Unverified":w.phase.replacingOccurrences(of:"_",with:" "))).caption()
+        if m.projectActive(p),let expiry=w.leaseExpiresAt{Text("Lease expires "+Stamp.display(expiry)).caption()}
+        DisclosureGroup("Task And Evidence"){
+            VStack(alignment:.leading,spacing:6){
+                Text("Task: "+w.taskId).small();Text("Run: "+w.runId+" · Generation "+String(w.generation)).small()
+                Text("Last Worker Observation: "+Stamp.display(w.lastObservedAt)).caption()
+                if let c=w.checkpoint{Text("Checkpoint: "+c.id).small();ButtonP(title:"Checkpoint Evidence"){m.openURL(c.evidenceUrl)}}
+                if let t=w.terminal{Text("Terminal Receipt: "+t.outcome).small();ButtonP(title:"Terminal Evidence"){m.openURL(t.evidenceUrl)}}
+                if let e=w.evidenceUrl{ButtonP(title:"Latest Evidence"){m.openURL(e)}}
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        if !terminal{HStack{
+            if ["running","resume_requested","recovery_requested"].contains(w.phase){control("pause","Request Pause")}
+            if w.phase=="paused" && w.checkpoint != nil && p.status != "shelved" && p.shelfRequested != true{control("resume","Request Resume")}
+            if w.phase=="running" && !m.projectActive(p) && w.checkpoint != nil && p.status != "shelved" && p.shelfRequested != true{control("recover","Request Recovery")}
+            if w.phase != "cancel_requested"{control("cancel","Request Cancellation")}
+        }}
+    }.frame(maxWidth:.infinity,alignment:.leading)}}
+    func control(_ code:String,_ label:String)->some View{ButtonP(title:label,disabled:!m.writable){operation=ProjectOperation(id:code,title:label)}}
+}
+struct ProjectControlSheet:View{
+    @ObservedObject var m:WorkbenchStore
+    let p:Project;let op:ProjectOperation
+    @Environment(\.dismiss) var dismiss
+    @State var evidence=""
+    @State var reason="Owner requested a pause"
+    @State var resumeCondition="Explicit resume from acknowledged checkpoint"
+    var shelf:Bool{op.id=="shelf"||op.id=="unshelf"}
+    var body:some View{SheetShell(title:op.title,help:shelf ? "Preserve history. Shelving waits for worker acknowledgement; unshelving does not automatically resume.":"Record the request for the exact retained worker. No tool execution is initiated."){
+        Text(p.name).font(.headline)
+        if !shelf,let w=p.worker{Text(w.taskId+" · "+w.runId).small()}
+        if op.id=="recover"{TextField("Reconciliation Evidence URL",text:$evidence).textFieldStyle(.roundedBorder)}
+        if op.id=="pause"{TextField("Hold Reason",text:$reason).textFieldStyle(.roundedBorder);TextField("Resume Condition",text:$resumeCondition).textFieldStyle(.roundedBorder)}
+        Text(m.message).caption()
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Confirm",prominent:true,disabled:!m.writable || (op.id=="recover" && evidence.isEmpty)){Task{
+            var payload:[String:Any]=["id":p.id]
+            if !shelf,let w=p.worker{payload=["projectId":p.id,"taskId":w.taskId,"runId":w.runId,"generation":w.generation,"action":op.id,"evidenceUrl":evidence,"reason":reason,"resumeCondition":resumeCondition]}
+            if await m.write(shelf ? "project."+op.id:"worker.control",payload){dismiss()}
+        }}}
+    }}
 }
 struct WorkstreamCard:View{
     @ObservedObject var m:WorkbenchStore
@@ -223,7 +296,7 @@ struct WorkstreamCard:View{
         VStack(alignment:.leading,spacing:9){
             HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status))}
             Text(w.nextStep).small()
-            HStack{Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable){editing=true}}
+            HStack{Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable || w.workerRun?.retained==true){editing=true}}
         }.frame(maxWidth:.infinity,alignment:.leading)
     }.sheet(isPresented:$editing){WorkEdit(m:m,w:w)}}
 }
@@ -394,11 +467,28 @@ struct ConnectionSheet:View{
 }
 struct ProjectCreate:View{
     @ObservedObject var m:WorkbenchStore
+    let project:Project?
     @Environment(\.dismiss) var dismiss
-    @State var name="";@State var desc="";@State var objective="";@State var source=""
-    var body:some View{SheetShell(title:"New project",help:"Record a project and its objective in the shared service."){
-        TextField("Project name",text:$name);TextField("Description",text:$desc);TextField("Objective",text:$objective);TextField("Source URL (optional)",text:$source)
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create project",prominent:true,disabled:!m.writable || name.isEmpty){Task{if await m.write("project.create",["name":name,"description":desc,"objective":objective,"sourceUrl":source]){dismiss()}}}}
+    @State var name:String;@State var desc:String;@State var objective:String;@State var source:String
+    @State var provider:String;@State var providerId:String;@State var evidence:String
+    init(m:WorkbenchStore,project:Project?=nil){
+        self.m=m;self.project=project
+        _name=State(initialValue:project?.name ?? "");_desc=State(initialValue:project?.description ?? "");_objective=State(initialValue:project?.objective ?? "");_source=State(initialValue:project?.sourceUrl ?? "")
+        _provider=State(initialValue:project?.identity?.provider ?? "local");_providerId=State(initialValue:project?.identity?.externalId ?? "");_evidence=State(initialValue:project?.sourceReceipt?.evidenceUrl ?? "")
+    }
+    var body:some View{SheetShell(title:project==nil ? "Register Project":"Edit Project",help:"Use a stable provider-native ID. For GitHub use the numeric repository ID, not its URL or name."){
+        TextField("Project Name",text:$name);TextField("Description",text:$desc);TextField("Objective",text:$objective)
+        TextField("Provider (github / local / hosted)",text:$provider).disabled(project?.identity != nil)
+        TextField("Provider-Native ID",text:$providerId).disabled(project?.identity != nil)
+        TextField("Source URL",text:$source);TextField("Source Evidence URL (Optional)",text:$evidence)
+        Text("Owner-attested source evidence does not automatically verify a provider.").caption()
+        Text(m.message).caption()
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save",prominent:true,disabled:!m.writable || name.isEmpty || (project==nil && providerId.isEmpty)){Task{
+            var payload:[String:Any]=["name":name,"description":desc,"objective":objective,"sourceUrl":source,"sourceEvidenceUrl":evidence]
+            if let p=project{payload["id"]=p.id}
+            if !providerId.isEmpty{payload["identity"]=["provider":provider,"externalId":providerId]}
+            if await m.write(project==nil ? "project.create":"project.update",payload){dismiss()}
+        }}}
     }.textFieldStyle(.roundedBorder)}
 }
 struct WorkCreate:View{

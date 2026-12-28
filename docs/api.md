@@ -36,3 +36,7 @@ Events retain the existing id, projectId, type, summary, createdAt and evidenceU
 
 ### Compatible structured persistence
 Existing owner state/action responses remain schema 1 within the bounded compatibility snapshot. Workstreams also include server-derived observation/expiry and reported provenance. See [v2 records/actions and migration](foundation.md) for bounded history and revision-locked pages.
+
+### Registry and lifecycle (v0.6)
+
+The owner may register/edit project identity, request shelf/unshelf and record exact worker control requests through the same revisioned endpoint. Both clients consume additive server project lifecycle projection. Existing status/decision/capture contracts remain. See [the scoped lifecycle contract](lifecycle.md).
