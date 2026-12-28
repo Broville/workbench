@@ -1,4 +1,5 @@
 import {APIError} from "./state.mjs";
+import {boundArtifacts} from "./workshop.mjs";
 import {ownsRun} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const need=(v,n,max=2000)=>{if(typeof v!=="string"||!v.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||new TextEncoder().encode(v).length>max)fail("Invalid "+n);return v};
@@ -64,7 +65,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   const channel=x.channel;if(!["chat","voice","workbench","capture"].includes(channel))fail("Invalid owner source channel");
   const id=channel+":"+key(x.sourceId,"source receipt ID"),raw=need(x.text,"request text",11000);
   if(channel==="capture"){const c=s.captures.find(c=>c.id===x.sourceId);if(!c||c.text!==raw||(c.projectId&&c.projectId!==p.id))fail("Capture source receipt does not match retained note",409)}
-  const refs=x.artifactIds??[];if(!Array.isArray(refs)||refs.length>5||new Set(refs).size!==refs.length||refs.some(id=>typeof id!=="string"||!(s.artifacts||[]).some(a=>a.id===id&&a.ownerNamespace==="instance-owner")))fail("Unknown private artifact reference");
+  const refs=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"request",sourceId:id},{legacy:true});
   const proposals=proposalList(raw,x.scopes);if(new TextEncoder().encode(JSON.stringify(proposals)).length>16000)fail("Draft scope set too large");
   const legacyMarker=x.legacyMarker??null;
   if(legacyMarker!==null&&(typeof legacyMarker!=="string"||!/^<!-- workbench-request:[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99} -->$/.test(legacyMarker)||proposals.length!==1||["local","site"].includes(p.identity.provider)))fail("Legacy reconciliation requires one exact provider marker and scope");
@@ -104,12 +105,12 @@ export function pipelineAction(s,type,payload,now,uuid){
   return record(p,i,"Draft split into "+proposals.length+" separately reviewable scopes");
  }
  if(type==="issue.revise"||type==="issue.feedback"||type==="issue.approve"){
-  allowed(x,type==="issue.feedback"?["projectId","issueId","draftRevision","feedback"]:["projectId","issueId","draftRevision","title","body"]);
+  allowed(x,type==="issue.feedback"?["projectId","issueId","draftRevision","feedback","artifactIds"]:type==="issue.revise"?["projectId","issueId","draftRevision","title","body","artifactIds"]:["projectId","issueId","draftRevision","title","body"]);
   draftExact(i,x);if(!scopeCurrent(p,i))fail("Project source changed; new request required",409);
   if(!["draft","changes_requested"].includes(i.status))fail("Draft already decided or superseded",409);
-  if(type==="issue.feedback"){i.feedback=need(x.feedback,"actionable feedback",4000);i.status="changes_requested";i.updatedAt=now;return record(p,i,"Draft changes requested",{nextStep:i.feedback})}
+  if(type==="issue.feedback"){const prior={feedback:i.feedback??null,artifactIds:i.feedbackArtifacts??[]};i.feedback=need(x.feedback,"actionable feedback",4000);i.feedbackArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_feedback",sourceId:i.id+":"+i.draftRevision});i.status="changes_requested";i.updatedAt=now;return record(p,i,"Draft changes requested",{nextStep:i.feedback,prior,artifactIds:i.feedbackArtifacts})}
   const d=draft(x.title,x.body);
-  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null};i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;i.updatedAt=now;delete i.feedback;return record(p,i,"Draft revised; fresh approval required",{prior})}
+  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};i.draftArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_draft",sourceId:i.id+":"+i.draftRevision});i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;i.updatedAt=now;delete i.feedback;delete i.feedbackArtifacts;return record(p,i,"Draft revised; fresh approval required",{prior})}
   if(i.status!=="draft"||i.title!==d.title||i.body!==d.body)fail("Approval must match exact presented draft",409);
   i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target};
   i.updatedAt=now;
@@ -168,7 +169,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
  if(payload.type==="issue.draft"){
   allowed(payload,["type","projectId","reportId","observedAt","issueId","draftRevision","title","body"]);fresh(payload.observedAt,now);
   draftExact(i,payload);if(!["draft","changes_requested"].includes(i.status))fail("Cannot revise approved scope",409);
-  const d=draft(payload.title,payload.body),prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null};
+  const d=draft(payload.title,payload.body),prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};
   i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;i.updatedAt=now;delete i.feedback;
   return {event:record(p,i,"Agent draft revision ready for owner approval",{prior}),receipt:{draftRevision:i.draftRevision}};
  }

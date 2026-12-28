@@ -1,4 +1,5 @@
 import {registerSource} from "./projects.mjs";
+import {isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
 import {controlWorker,shelfProject} from "./lifecycle.mjs";
 const statuses = new Set(["queued","running","waiting","blocked","verified","paused"]);
@@ -28,6 +29,9 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision)throw new APIError("Conflict",409,{revision:current.revision});
   const state=structuredClone(current);const p=fields(action.payload);
   let projectId=null,summary="",evidenceUrl="",context={};
+  if(isWorkshopAction(action.type)){
+    const r=applyWorkshop(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
+  }
   if(isPipelineAction(action.type)){
     const result=pipelineAction(state,action.type,p,now,uuid);if(result.duplicate)return current;
     const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project);
@@ -76,7 +80,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       state.reviews.push(x);summary="Review requested: "+x.title;context={entityId:x.id,title:x.title,status:"pending",nextStep:"Review options"};break;
     }
     case "review.decide":{
-      const x=find(state.reviews,p.id,"Review");projectId=x.projectId;
+      const x=find(state.reviews,p.id,"Review");projectId=x.projectId;if(x.mode==="workshop")throw new APIError("Use exact workshop direction and ratings",409);
       if(x.status!=="pending")throw new APIError("Review was already decided",409,{revision:current.revision});
       const option=find(x.options,p.optionId,"Option");const grade=text(p.grade,"grade",3);
       if(!grades.has(grade))throw new APIError("Unsupported grade");

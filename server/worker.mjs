@@ -2,8 +2,9 @@ import {applyAction,APIError} from "../core/state.mjs";
 import {verifyAccess,verifyReporter,verifyDecisionReader} from "./access.mjs";
 import {applyReport} from "../core/report.mjs";
 import {SqlStore,actionSelectors,reportSelectors,assertSnapshotSize} from "./store.mjs";
+import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
 import {presentState} from "../core/status.mjs";
-const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'","Permissions-Policy":"microphone=(),camera=(),geolocation=()"};
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'","Permissions-Policy":"microphone=(),camera=(),geolocation=()"};
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8"}});
 async function readAction(request){
   if(!(request.headers.get("content-type")||"").startsWith("application/json"))throw new APIError("Expected application/json",415);
@@ -36,6 +37,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(!await verify(request,env))return json({error:"Authentication required"},403);
     if(origin&&origin!==url.origin)return json({error:"Forbidden origin"},403);
     if(request.method==="POST"&&request.headers.get("sec-fetch-site")==="cross-site")return json({error:"Forbidden origin"},403);
+    if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(url.pathname==="/api/state"&&request.method==="GET"){
       const view=presentState(await storeFactory(env.DB).readSnapshot());assertSnapshotSize(view);return json(view);
     }

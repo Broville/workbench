@@ -52,6 +52,7 @@ struct IssueLibraryDetail:View{
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
+        PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
         if ["draft","changes_requested"].contains(i.status){DraftText(bodyText:i.body)
             HStack{if i.status=="draft"{ButtonP(title:"Approve Draft",prominent:true,disabled:!m.writable){op(i,"approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op(i,"feedback")};ButtonP(title:"Revise Draft",disabled:!m.writable){op(i,"revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op(i,"split")}}
         }
@@ -72,7 +73,7 @@ struct IssueLibraryDetail:View{
         else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded"{ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
         DisclosureGroup("Source And Exact Draft"){VStack(alignment:.leading,spacing:8){
             Text("Issue Identity: "+i.id).caption().textSelection(.enabled)
-            if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(verbatim:r.input.text).small().fixedSize(horizontal:false,vertical:true);if !r.input.artifactIds.isEmpty{Text("Private Artifact References: "+r.input.artifactIds.joined(separator:", ")).caption()}}
+            if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(verbatim:r.input.text).small().fixedSize(horizontal:false,vertical:true);if !r.input.artifactIds.isEmpty{PrivateAttachmentList(m:m,ids:r.input.artifactIds)}}
             DraftText(bodyText:i.body)
             if let a=i.approval{Text("Approved "+Stamp.display(a.approvedAt)).caption()}
             if let u=i.external?.receipt.evidenceUrl{ButtonP(title:"Verified Receipt"){m.openURL(u)}}
@@ -86,12 +87,14 @@ struct IssueRequestSheet:View{
     @State var projectId:String
     @State var raw:String
     @State var sourceId:String
+    @StateObject var attachments=NativeAttachmentDraft()
     init(m:WorkbenchStore,projectId:String,capture:Capture?=nil){self.m=m;self.capture=capture;_projectId=State(initialValue:projectId);_raw=State(initialValue:capture?.text ?? "");_sourceId=State(initialValue:capture?.id ?? UUID().uuidString)}
-    var body:some View{SheetShell(title:"Request Issue",help:"Immediately prepare a reviewable draft. No provider creation until exact Issue Draft Approval; private uploads belong to a later phase."){
+    var body:some View{SheetShell(title:"Request Issue",help:"Immediately prepare a reviewable draft. No provider creation until exact Issue Draft Approval; attachments stay private."){
         Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil)
         LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil).accessibilityLabel("Issue Request")
+        ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{if await m.write("intake.request",["projectId":projectId,"channel":capture==nil ? "workbench":"capture","sourceId":sourceId,"text":raw,"artifactIds":[String]()]){m.selectIssues(projectId);dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{let channel=capture==nil ? "workbench":"capture";guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};if await m.write("intake.request",["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":files.map(\.id)]){m.selectIssues(projectId);dismiss()}}}}
     }}
 }
 struct QueueSettingsSheet:View{
@@ -115,6 +118,7 @@ struct ManagedIssueSheet:View{
     @Environment(\.dismiss) var dismiss
     @State var title:String
     @State var content:String
+    @StateObject var attachments=NativeAttachmentDraft()
     var i:ManagedIssue{op.issue}
     init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
     var label:String{switch op.mode{case "approve":return "Approve Draft";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
@@ -123,6 +127,8 @@ struct ManagedIssueSheet:View{
         else if op.mode=="revise"{TextField("Title",text:$title);TextEditor(text:$content).frame(height:160)}
         else if ["feedback","split"].contains(op.mode){Text(op.mode=="split" ? "One distinct scope per line (2–8)":"Describe what should change.").small();TextEditor(text:$content).frame(height:120)}
         else{Text(op.mode=="queue.start" ? "Select this root; actual worker start remains separately verified.":"Retain issue history and apply the scoped queue action.").small()}
+        if ["feedback","revise"].contains(op.mode){ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
+        if op.mode=="approve"{PrivateAttachmentList(m:m,ids:(m.state.intakes?.first(where:{$0.id==i.requestId})?.input.artifactIds ?? [])+(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))}
         Text(m.message).caption()
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable){Task{if await save(){dismiss()}}}}
     }}
@@ -135,6 +141,7 @@ struct ManagedIssueSheet:View{
             case "feedback":type="issue.feedback";data["feedback"]=content
             default:type="intake.split";data["scopes"]=content.components(separatedBy:"\n").map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}.map{["title":String($0.prefix(160)),"body":$0]}}
         }else{type=op.mode;data["queueRevision"]=p.queueControl?.revision ?? 0}
+        if ["feedback","revise"].contains(op.mode){guard let files=await m.upload(attachments,scope:UploadScope(projectId:p.id,kind:op.mode=="feedback" ? "issue_feedback":"issue_draft",sourceId:i.id+":"+String(i.draftRevision))) else{return false};data["artifactIds"]=files.map(\.id)}
         return await m.write(type,data)
     }
 }

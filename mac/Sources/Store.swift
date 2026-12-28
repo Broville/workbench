@@ -90,6 +90,12 @@ enum LinkState {case disconnected,connecting,connected,failed}
         }catch APIError.http(let code,let detail) where (400...499).contains(code){if generation==g{message="Not saved · "+detail};return false}
         catch{if generation==g{link = .failed;message="Not saved · "+error.localizedDescription};return false}
     }
+    func upload(_ draft:NativeAttachmentDraft,scope:UploadScope)async->[UploadFileReceipt]?{
+        guard writable else{message="Connect before uploading";return nil}
+        busy=true;let g=generation;defer{if generation==g{busy=false}}
+        do{let c=try client(),result=try await draft.seal(c,scope);guard generation==g else{return nil};if !result.isEmpty{state=try await c.fetch();lastSynced=Date();repairSelection()};return result}
+        catch{if generation==g{message=error.localizedDescription};return nil}
+    }
     func repairSelection(){
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}

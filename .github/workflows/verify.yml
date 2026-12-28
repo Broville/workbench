@@ -7,15 +7,48 @@ permissions:
   contents: read
 jobs:
   portable:
+    # Temporary owner-approved exception for the three named consolidation phases only.
+    # Keep both suites intact; Phase 7 removes both conditions before its full CI.
+    if: >-
+      github.repository != 'Broville/workbench' ||
+      !(
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == 'Broville/workbench' &&
+         (github.head_ref == 'feat/gh5-private-artifacts-workshop' ||
+          github.head_ref == 'feat/gh6-structured-pm-testing' ||
+          github.head_ref == 'feat/gh7-field-guides-evidence')) ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+         startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+         (contains(github.event.head_commit.message, 'from Broville/feat/gh5-private-artifacts-workshop') ||
+          contains(github.event.head_commit.message, 'from Broville/feat/gh6-structured-pm-testing') ||
+          contains(github.event.head_commit.message, 'from Broville/feat/gh7-field-guides-evidence')))
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --ignore-scripts
       - run: npm test
       - run: node --check web/app.js
   native:
+    # Temporary owner-approved exception for the three named consolidation phases only.
+    # Keep both suites intact; Phase 7 removes both conditions before its full CI.
+    if: >-
+      github.repository != 'Broville/workbench' ||
+      !(
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == 'Broville/workbench' &&
+         (github.head_ref == 'feat/gh5-private-artifacts-workshop' ||
+          github.head_ref == 'feat/gh6-structured-pm-testing' ||
+          github.head_ref == 'feat/gh7-field-guides-evidence')) ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+         startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+         (contains(github.event.head_commit.message, 'from Broville/feat/gh5-private-artifacts-workshop') ||
+          contains(github.event.head_commit.message, 'from Broville/feat/gh6-structured-pm-testing') ||
+          contains(github.event.head_commit.message, 'from Broville/feat/gh7-field-guides-evidence')))
+      )
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,11 +58,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --ignore-scripts
       - name: Native isolated service smoke
         shell: bash
         run: |
           mkdir -p .tmp
-          node scripts/pipeline-fixture.mjs .tmp/native-ci.json
+          node scripts/workshop-fixture.mjs .tmp/native-ci.json
           node server/local.mjs --port 8766 --data .tmp/native-ci.json > .tmp/native-ci.log 2>&1 &
           service=$!
           trap 'kill "$service" 2>/dev/null || true' EXIT

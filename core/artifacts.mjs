@@ -2,7 +2,7 @@
 import {APIError} from "./state.mjs";
 export const OWNER_NAMESPACE = "instance-owner";
 export const ARTIFACT_MAX_BYTES = 20 * 1024 * 1024;
-const mimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain", "application/octet-stream"]);
+const mimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain", "text/markdown", "text/csv", "application/octet-stream"]);
 export function artifactMetadata(input, owner = OWNER_NAMESPACE) {
   if (!input || typeof input !== "object" || Array.isArray(input) ||
       Object.keys(input).some(k => !["id","ownerNamespace","mime","size","sha256"].includes(k)) ||
