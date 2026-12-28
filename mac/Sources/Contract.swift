@@ -10,7 +10,7 @@ struct ReviewOption:Codable,Identifiable,Equatable {let id:String;let label:Stri
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String}
 struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
-struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String}
+struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
 struct WorkbenchState:Codable,Equatable {
     let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event]
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])

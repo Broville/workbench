@@ -24,21 +24,21 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   fields(action);
   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision)throw new APIError("Conflict",409,{revision:current.revision});
   const state=structuredClone(current);const p=fields(action.payload);
-  let projectId=null,summary="",evidenceUrl="";
+  let projectId=null,summary="",evidenceUrl="",context={};
   switch(action.type){
     case "project.create":{
       const x={id:uuid(),name:text(p.name,"name",120,true),description:text(p.description,"description",2000),status:"active",objective:text(p.objective,"objective",1000),sourceUrl:url(p.sourceUrl,"sourceUrl")};
-      state.projects.push(x);projectId=x.id;summary="Created project: "+x.name;break;
+      state.projects.push(x);projectId=x.id;summary="Created project: "+x.name;context={entityId:x.id,title:x.name,status:"created"};break;
     }
     case "workstream.create":{
       projectId=project(state,p.projectId);const x={id:uuid(),projectId,title:text(p.title,"title",160,true),status:"queued",nextStep:text(p.nextStep,"nextStep"),updatedAt:now,evidenceUrl:""};
-      state.workstreams.push(x);summary="Queued: "+x.title;break;
+      state.workstreams.push(x);summary="Queued: "+x.title;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
     }
     case "workstream.update":{
       const x=find(state.workstreams,p.id,"Workstream");projectId=x.projectId;
       if(!statuses.has(p.status))throw new APIError("Invalid status");
       x.status=p.status;x.nextStep=text(p.nextStep,"nextStep");x.evidenceUrl=url(p.evidenceUrl,"evidenceUrl");x.updatedAt=now;
-      evidenceUrl=x.evidenceUrl;summary=x.title+": "+x.status;break;
+      evidenceUrl=x.evidenceUrl;summary=x.title+": "+x.status;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
     }
     case "review.create":{
       projectId=project(state,p.projectId);
@@ -48,14 +48,14 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
         return {id,label:text(o.label,"option label",160,true),description:text(o.description,"option description",1000),mediaUrl:url(o.mediaUrl,"mediaUrl",true)};
       });
       const x={id:uuid(),projectId,title:text(p.title,"title",160,true),description:text(p.description,"description",2000),status:"pending",options,decision:null};
-      state.reviews.push(x);summary="Review requested: "+x.title;break;
+      state.reviews.push(x);summary="Review requested: "+x.title;context={entityId:x.id,title:x.title,status:"pending",nextStep:"Review options"};break;
     }
     case "review.decide":{
       const x=find(state.reviews,p.id,"Review");projectId=x.projectId;
       if(x.status!=="pending")throw new APIError("Review was already decided",409,{revision:current.revision});
       const option=find(x.options,p.optionId,"Option");const grade=text(p.grade,"grade",3);
       if(!grades.has(grade))throw new APIError("Unsupported grade");
-      x.decision={optionId:option.id,grade,notes:text(p.notes,"notes",3000),createdAt:now};x.status="decided";summary="Decision recorded: "+x.title+" → "+option.label;break;
+      x.decision={optionId:option.id,grade,notes:text(p.notes,"notes",3000),createdAt:now};x.status="decided";summary="Decision recorded: "+x.title+" → "+option.label;context={entityId:x.id,title:x.title,status:"decided"};break;
     }
     case "capture.create":{
       projectId=project(state,p.projectId,true);const x={id:uuid(),projectId,text:text(p.text,"capture",4000,true),createdAt:now};state.captures.push(x);summary="Captured an idea";break;
@@ -66,7 +66,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     default:throw new APIError("Unsupported action");
   }
   const type=action.type==="event.record"?"reported."+text(p.type,"type",80,true):action.type;
-  state.events.push({id:uuid(),projectId,type,summary,createdAt:now,evidenceUrl});
+  state.events.push({id:uuid(),projectId,type,summary,createdAt:now,evidenceUrl,...context});
   state.revision++;
   if(new TextEncoder().encode(JSON.stringify(state)).length>900000)throw new APIError("Instance capacity reached; export and archive before continuing",413);
   return state;

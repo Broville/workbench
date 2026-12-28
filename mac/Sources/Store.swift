@@ -19,6 +19,11 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
     @Published var showConflict=false
+    @Published var activityProjectColor=true {didSet{if persist{UserDefaults.standard.set(activityProjectColor,forKey:"Workbench.activityProjectColor")}}}
+    @Published var activityStatusColor=true {didSet{if persist{UserDefaults.standard.set(activityStatusColor,forKey:"Workbench.activityStatusColor")}}}
+    @Published var activityRaw=false {didSet{if persist{UserDefaults.standard.set(activityRaw,forKey:"Workbench.activityRaw")};if section == .activity{repairSelection()}}}
+    var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw)}
+
     let fixture:Bool
     private let persist:Bool
     private var generation=0
@@ -26,6 +31,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     init(fixture:Bool=false,persist:Bool=false,session:URLSession?=nil){
         self.fixture=fixture;self.persist=persist;self.session=session
         if persist,let valid=UserDefaults.standard.string(forKey:"Workbench.baseURL"){baseURL=valid}
+        if persist {let d=UserDefaults.standard;if d.object(forKey:"Workbench.activityProjectColor") != nil{activityProjectColor=d.bool(forKey:"Workbench.activityProjectColor")};if d.object(forKey:"Workbench.activityStatusColor") != nil{activityStatusColor=d.bool(forKey:"Workbench.activityStatusColor")};activityRaw=d.bool(forKey:"Workbench.activityRaw")}
         if fixture{state=Fixtures.state;link = .disconnected;message="Generic design fixture · not connected";section = .reviews;selected="r1"}
     }
     var writable:Bool{!fixture && link == .connected && !busy}
@@ -35,7 +41,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func changeSection(_ s:Section){section=s;selected=nil
-        switch s{case .reviews:selected=pending.first?.id ?? state.reviews.first?.id;case .projects:selected=state.projects.first?.id;case .activity:selected=state.events.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
+        switch s{case .reviews:selected=pending.first?.id ?? state.reviews.first?.id;case .projects:selected=state.projects.first?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
     func selectReview(_ id:String){section = .reviews;selected=id}
     func selectProject(_ id:String){section = .projects;selected=id}
@@ -72,7 +78,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
             case .reviews:if !state.reviews.contains(where:{$0.id==selected}){selected=pending.first?.id ?? state.reviews.first?.id}
-            case .activity:if !state.events.contains(where:{$0.id==selected}){selected=state.events.first?.id}
+            case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
             case .today:break
         }
@@ -89,5 +95,5 @@ enum Fixtures {
       reviews:[Review(id:"r1",projectId:"p1",title:"Choose map styling",description:"Compare two original previews. Prioritize legibility at small sizes and a clear visual hierarchy.",status:"pending",options:[ReviewOption(id:"a",label:"A — Paper",description:"Light terrain, high contrast labels.",mediaUrl:"/assets/paper.svg"),ReviewOption(id:"b",label:"B — Night",description:"Dark styling, quieter contours.",mediaUrl:"/assets/night.svg")],decision:nil),
       Review(id:"r2",projectId:"p2",title:"Select note layout",description:"No media submitted yet.",status:"pending",options:[ReviewOption(id:"a",label:"A — Single column",description:"Keep reading order simple.",mediaUrl:""),ReviewOption(id:"b",label:"B — Split",description:"Add reference panel.",mediaUrl:"")],decision:nil)],
       captures:[Capture(id:"c1",projectId:nil,text:"Try a revised onboarding flow.",createdAt:"2026-01-01T12:00:00Z"),Capture(id:"c2",projectId:"p1",text:"Explore an offline map export.",createdAt:"2026-01-01T11:00:00Z")],
-      events:[Event(id:"e1",projectId:"p1",type:"workstream.update",summary:"Map rendering reported running",createdAt:"2026-01-01T12:00:00Z",evidenceUrl:""),Event(id:"e2",projectId:"p1",type:"workstream.update",summary:"Legend contrast marked verified",createdAt:"2026-01-01T11:00:00Z",evidenceUrl:"https://example.com/evidence")])
+      events:[Event(id:"e1",projectId:"p1",type:"workstream.update",summary:"Map rendering ready for viewport tests",createdAt:"2026-01-01T12:00:00Z",evidenceUrl:"",title:"Map rendering",entityId:"w1",status:"running",nextStep:"Verify phone viewport",reporterLabel:"Example agent"),Event(id:"e2",projectId:"p1",type:"workstream.update",summary:"Legend contrast marked verified",createdAt:"2026-01-01T11:00:00Z",evidenceUrl:"https://example.com/evidence",title:"Legend contrast",entityId:"w3",status:"verified",nextStep:"Retest next revision") ,Event(id:"e3",projectId:"p1",type:"workstream.create",summary:"Queued: Map rendering",createdAt:"2026-01-01T11:40:00Z",evidenceUrl:"",title:"Map rendering",entityId:"w1",status:"queued",nextStep:"Begin viewport test"),Event(id:"e4",projectId:"p2",type:"workstream.update",summary:"Import blocked: choose an acceptable file format",createdAt:"2026-01-01T11:30:00Z",evidenceUrl:"",title:"Notebook import",entityId:"w2",status:"blocked",nextStep:"Choose file format")])
 }

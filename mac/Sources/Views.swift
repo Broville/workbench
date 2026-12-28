@@ -41,7 +41,7 @@ struct RootView:View {
         case .today:TodayDetail(m:m)
         case .projects:if let p=m.state.projects.first(where:{$0.id==m.selected}){ProjectDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"folder",title:"Select a project",detail:"Connect to a Workbench service or create a project when connected.")}
         case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){ReviewDetail(m:m,r:r).id(r.id)}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
-        case .activity:if let e=m.state.events.first(where:{$0.id==m.selected}){EventDetail(m:m,event:e)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
+        case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
         }
     }
@@ -55,7 +55,7 @@ struct Sidebar:View {
                 Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && !m.pending.isEmpty{Text("\(m.pending.count)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
             }
             Spacer()
-            VStack(alignment:.leading,spacing:7){LabelCaps(value:"Source");Text(m.fixture ? "Example state":m.link == .connected ? "Local service":"Disconnected").font(.system(size:12,weight:.semibold));Text("Reported status is not independent verification.").caption().fixedSize(horizontal:false,vertical:true)}.padding(9).background(P.pane,in:RoundedRectangle(cornerRadius:6))
+            VStack(alignment:.leading,spacing:7){LabelCaps(value:"Source");Text(m.fixture ? "Example state":m.link == .connected ? "Connected service":"Disconnected").font(.system(size:12,weight:.semibold));Text("Reported status is not independent verification.").caption().fixedSize(horizontal:false,vertical:true)}.padding(9).background(P.pane,in:RoundedRectangle(cornerRadius:6))
         }.padding(12).background(P.side)
     }
 }
@@ -70,6 +70,7 @@ struct MiddlePane:View{
                 if m.section == .reviews{ButtonP(title:"New",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showReview=true}}
             }.padding(14)
             Rectangle().fill(P.stroke).frame(height:1)
+            if m.section == .activity{ActivityControls(m:m).padding(.horizontal,12).padding(.vertical,10);Rectangle().fill(P.stroke).frame(height:1)}
             FlowScroll{
                 VStack(alignment:.leading,spacing:8){
                     switch m.section{
@@ -83,7 +84,7 @@ struct MiddlePane:View{
                     case .reviews:
                         ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .activity:
-                        ForEach(m.state.events.sorted{$0.createdAt>$1.createdAt}){e in row(e.summary,Stamp.display(e.createdAt),nil,e.id)}
+                        ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
                     case .capture:
                         ButtonP(title:"New capture",icon:"plus"){m.selected=nil}
                         ForEach(m.state.captures.sorted{$0.createdAt>$1.createdAt}){c in row(c.text,m.projectName(c.projectId),nil,c.id)}
@@ -114,8 +115,8 @@ struct TodayDetail:View {
             heading("Needs attention","Blocked, waiting or stale reported work")
             if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
             ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))").caption()};Spacer();Badge(value:w.stale ? "stale":w.status);ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
-            heading("Recent activity","Latest reported events")
-            ForEach(Array(m.state.events.sorted{$0.createdAt>$1.createdAt}.prefix(3))){e in HStack{Text(e.summary).font(.system(size:13));Spacer();Text(Stamp.display(e.createdAt)).caption()}.padding(.vertical,6)}
+            heading("Recent activity","Latest meaningful milestones")
+            ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
     }}
     func heading(_ title:String,_ sub:String)->some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:18,weight:.semibold));Text(sub).caption()}}
@@ -226,17 +227,76 @@ struct WorkstreamCard:View{
         }.frame(maxWidth:.infinity,alignment:.leading)
     }.sheet(isPresented:$editing){WorkEdit(m:m,w:w)}}
 }
-struct EventDetail:View{
+struct ActivityControls:View {
     @ObservedObject var m:WorkbenchStore
-    let event:Event
-    var body:some View{VStack(alignment:.leading,spacing:18){
-        LabelCaps(value:"Activity / Reported event")
-        Text(event.summary).font(.system(size:28,weight:.semibold))
-        Text(event.type).font(.system(size:12,design:.monospaced)).foregroundStyle(P.accentText)
-        Card{VStack(alignment:.leading,spacing:12){Text(m.projectName(event.projectId)).font(.system(size:15,weight:.semibold));Text(Stamp.display(event.createdAt)).small();if !event.evidenceUrl.isEmpty{ButtonP(title:"Open evidence",icon:"arrow.up.right.square"){m.openURL(event.evidenceUrl)}}else{Text("No evidence link supplied.").caption()}}.frame(maxWidth:.infinity,alignment:.leading)}
-        Text("This is a reported event, not independent verification of completed work.").caption();Spacer()
-    }.padding(24).frame(maxWidth:.infinity,alignment:.leading)}
+    var body:some View{
+        VStack(alignment:.leading,spacing:6){
+            HStack(spacing:10){ActivityCheck(label:"Project color",isOn:$m.activityProjectColor);ActivityCheck(label:"Status color",isOn:$m.activityStatusColor)}
+            ActivityCheck(label:"Show raw history",isOn:$m.activityRaw)
+            Text("\(m.activityMilestones.count) "+(m.activityRaw ? "events":"milestones")+" · \(m.state.events.count) recorded").caption()
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
 }
+struct ActivityCheck:View{
+    let label:String
+    @Binding var isOn:Bool
+    var body:some View{Button{isOn.toggle()}label:{HStack(spacing:5){Image(systemName:isOn ? "checkmark.square.fill":"square").foregroundStyle(isOn ? P.accentText:P.muted);Text(label).foregroundStyle(P.text)}.font(.system(size:12)).frame(minHeight:24)}.buttonStyle(.plain).accessibilityLabel(label).accessibilityValue(isOn ? "On":"Off")}
+}
+struct MilestoneRow:View {
+    @ObservedObject var m:WorkbenchStore
+    let group:ActivityMilestone
+    var body:some View{
+        let e=group.latest
+        Button{m.selected=group.id}label:{
+            HStack(alignment:.top,spacing:9){
+                RoundedRectangle(cornerRadius:2).fill(m.activityProjectColor ? ActivityProjection.palette[e.palette]:P.stroke).frame(width:4).padding(.vertical,2)
+                VStack(alignment:.leading,spacing:6){
+                    Text(e.project).font(.system(size:11,weight:.semibold)).foregroundStyle(P.muted).lineLimit(1)
+                    Text(m.activityRaw ? e.event.summary:e.title).font(.system(size:13,weight:.semibold)).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+                    if !m.activityRaw && e.title != e.event.summary{Text(e.event.summary).small().lineLimit(2)}
+                    Badge(value:e.status,tint:m.activityStatusColor ? ActivityProjection.tint(e.status):P.muted)
+                    Text(Stamp.display(e.event.createdAt)+(group.events.count>1 ? " · \(group.events.count) updates":"")).caption().lineLimit(2)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(9).background(m.selected==group.id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==group.id ? P.accent:P.stroke,lineWidth:1))
+        }.buttonStyle(.plain).accessibilityLabel(e.project+", "+e.title+", "+e.status)
+    }
+}
+struct MilestoneDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let group:ActivityMilestone
+    @State private var historyOpen=false
+    var body:some View{FlowScroll{
+        let e=group.latest
+        VStack(alignment:.leading,spacing:20){
+            HStack(spacing:8){RoundedRectangle(cornerRadius:2).fill(m.activityProjectColor ? ActivityProjection.palette[e.palette]:P.stroke).frame(width:4,height:22);LabelCaps(value:e.project+" / Activity");Spacer();Badge(value:e.status,tint:m.activityStatusColor ? ActivityProjection.tint(e.status):P.muted)}
+            Text(m.activityRaw ? e.event.summary:e.title).font(.system(size:28,weight:.semibold)).fixedSize(horizontal:false,vertical:true)
+            Text(Stamp.display(e.event.createdAt)+(group.events.count>1 ? " · \(group.events.count) related updates":"")).small()
+            Card{VStack(alignment:.leading,spacing:18){
+                detail("What changed",e.event.summary)
+                Divider().overlay(P.stroke)
+                detail("Verification",group.verification)
+                Divider().overlay(P.stroke)
+                detail(e.currentStep.isEmpty ? "Next step":"Current next step",!e.nextStep.isEmpty ? e.nextStep:(!e.currentStep.isEmpty ? e.currentStep:"Not recorded"))
+                Divider().overlay(P.stroke)
+                VStack(alignment:.leading,spacing:6){
+                    Text("Evidence").font(.system(size:12,weight:.semibold)).foregroundStyle(P.muted)
+                    if group.evidence.isEmpty{Text("No evidence link supplied.").small()}
+                    else{ForEach(Array(group.evidence.enumerated()),id:\.element){index,url in ButtonP(title:group.evidence.count==1 ? "Open evidence":"Open evidence \(index+1)",icon:"arrow.up.right.square"){m.openURL(url)}}}
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)}
+            Text((e.event.reporterLabel.map{"Reported by "+$0+". "} ?? "")+"Links and reported statuses are not independent verification.").caption()
+            if group.events.count>1 || m.activityRaw{
+                DisclosureGroup(isExpanded:$historyOpen){
+                    VStack(alignment:.leading,spacing:12){ForEach(group.events,id:\.event.id){v in
+                        VStack(alignment:.leading,spacing:5){Text(Stamp.display(v.event.createdAt)+" · "+v.event.type).caption();Text(v.event.summary).small();if !v.event.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(v.event.evidenceUrl)}}}.frame(maxWidth:.infinity,alignment:.leading)
+                    }}.padding(.top,8)
+                }label:{Text("Related history (\(group.events.count))").font(.system(size:13,weight:.semibold))}
+            }
+        }.padding(28).frame(maxWidth:.infinity,alignment:.leading)
+    }}
+    func detail(_ title:String,_ value:String)->some View{VStack(alignment:.leading,spacing:5){Text(title).font(.system(size:12,weight:.semibold)).foregroundStyle(P.muted);Text(value).font(.system(size:15)).fixedSize(horizontal:false,vertical:true)}}
+}
+
 struct CaptureDetail:View{
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof

@@ -30,3 +30,6 @@ node scripts/workbench.mjs state
 node scripts/workbench.mjs action /path/to/private/action.json
 ```
 For a protected remote instance, use `WORKBENCH_URL=https://workbench.example.com` plus an authorized access token in the process environment; do not commit or paste credentials. Some deployments use a Cloudflare application JWT in `WORKBENCH_ACCESS_JWT`, others use Managed OAuth `WORKBENCH_TOKEN`. The app never consumes a review as permission to execute anything.
+
+### Activity projection (v0.4)
+Events retain the existing id, projectId, type, summary, createdAt and evidenceUrl fields. New workstream and review lifecycle events optionally include entityId, title, status and nextStep snapshots; older clients safely ignore these fields. The Activity feed groups exact entity updates within one hour; for older events it only infers an identity from an unambiguous same-project workstream title and deterministic event format. No event is deleted. Legacy next steps are labeled current, never historical. Raw history and independent project/status color preferences are client-side only; proof links and reported statuses are not independent verification.

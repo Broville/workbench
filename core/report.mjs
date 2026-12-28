@@ -65,7 +65,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
  if(existing){if(existing.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId:p.reportId}};}
  if(!current.projects.some(x=>x.id===p.projectId))throw new APIError("Report outside scope",403);
  const state=structuredClone(current);
- const eventId=uuid();
+ const eventId=uuid();let context={};
  if(p.type==="progress"){
   const streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
   let stream=state.workstreams.find(x=>x.id===streamId);
@@ -81,11 +81,13 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   if(p.title&&!p.workstreamId)stream.title=p.title;
   stream.status=p.status;stream.nextStep=p.nextStep;stream.updatedAt=p.observedAt;stream.evidenceUrl=p.evidenceUrl;
   stream.reporterId=reporterId;stream.reporterLabel=reporterLabel;
+  context={entityId:stream.id,title:stream.title,status:stream.status,nextStep:stream.nextStep};
  }
  if(p.type==="review.request"){
+  context={entityId:"review:"+eventId,title:p.title,status:"pending",nextStep:"Review options"};
   state.reviews.push({id:"review:"+eventId,projectId:p.projectId,title:p.title,description:p.description,status:"pending",options:p.options,decision:null,reporterId,reporterLabel});
  }
- state.events.push({id:eventId,projectId:p.projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+p.summary,createdAt:now,evidenceUrl:p.evidenceUrl,observedAt:p.observedAt,reporterId,reporterLabel});
+ state.events.push({id:eventId,projectId:p.projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+p.summary,createdAt:now,evidenceUrl:p.evidenceUrl,observedAt:p.observedAt,reporterId,reporterLabel,...context});
  state.reportReceipts=[...(state.reportReceipts||[]),{reportId:p.reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
  if(new TextEncoder().encode(JSON.stringify(state)).length>900000)throw new APIError("Instance capacity reached; export and archive before continuing",413);
  return {state,receipt:{accepted:true,duplicate:false,reportId:p.reportId}};

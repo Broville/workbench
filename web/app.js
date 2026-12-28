@@ -1,4 +1,5 @@
 'use strict';
+import {activityGroups,projectPalette} from './activity.mjs';
 const $ = id => document.getElementById(id);
 const icons = {
   today:'<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/><path d="M8 14h2m4 0h2m-8 3h2"/>',
@@ -120,9 +121,20 @@ function smallReview(r){return el('article',{class:'review-teaser'},el('div',{cl
 function workRow(w,{projectVisible=true}={}){
   return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),w.reporterLabel?el('span',{class:'row-meta',text:'Reported by '+w.reporterLabel}):null,link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
 }
-function eventList(events,short=false){
-  if(!events.length)return empty('Nothing recorded','Workspace changes and reported evidence appear here.');
-  return el('div',{class:'event-list'},events.map(e=>el('article',{class:'event'},el('p',{text:projectName(e.projectId)+' · '+when(e.createdAt)}),el('h3',{text:e.summary}),!short?el('p',{text:e.type}):null,link('View evidence',e.evidenceUrl))));
+const activityPrefs={projectColor:true,statusColor:true,raw:false};
+try{const saved=JSON.parse(localStorage.getItem("workbench.activity.preferences")||"{}");for(const k of Object.keys(activityPrefs))if(typeof saved[k]==="boolean")activityPrefs[k]=saved[k];}catch{}
+const expandedActivity=new Set();
+function activityControl(key,label){return el("label",{class:"activity-control"},el("input",{type:"checkbox",checked:activityPrefs[key],onChange:e=>{activityPrefs[key]=e.target.checked;try{localStorage.setItem("workbench.activity.preferences",JSON.stringify(activityPrefs));}catch{}render();}}),label);}
+function activityStatus(value){return el("span",{class:"activity-status"+(activityPrefs.statusColor?" status-"+value:" neutral"),text:value[0].toUpperCase()+value.slice(1)});}
+function eventList(groups,short=false){
+ if(!groups.length)return empty('Nothing recorded','Workspace changes and reported evidence appear here.');
+ return el("div",{class:"event-list milestone-list"},groups.map(g=>{
+ const e=g.latest;const stripe=activityPrefs.projectColor?projectPalette[e.palette]:"var(--line)";
+ const meta=el("div",{class:"milestone-meta"},el("span",{class:"milestone-project",text:e.project}),activityStatus(e.status),el("span",{class:"row-meta",text:when(e.createdAt)}));
+ if(short)return el("article",{class:"milestone",style:"--project-color:"+stripe},meta,el("h3",{text:e.title}),e.title!==e.summary?el("p",{class:"milestone-short",text:e.summary}):null,g.events.length>1?el("p",{class:"row-meta",text:g.events.length+" related updates"}):null);
+ const detail=el("details",{class:"milestone",style:"--project-color:"+stripe,open:expandedActivity.has(g.id)},el("summary",{},meta,el("h3",{text:activityPrefs.raw?e.summary:e.title}),!activityPrefs.raw&&e.title!==e.summary?el("p",{class:"milestone-short",text:e.summary}):null,g.events.length>1?el("p",{class:"row-meta",text:g.events.length+" related updates"}):null),el("div",{class:"milestone-detail"},el("div",{},el("strong",{text:"What changed"}),el("p",{text:e.summary})),el("div",{},el("strong",{text:"Verification"}),el("p",{text:g.reportedVerification})),el("div",{},el("strong",{text:e.currentStep?"Current next step":"Next step"}),el("p",{text:e.nextStep||e.currentStep||"Not recorded"})),el("div",{},el("strong",{text:"Evidence"}),g.evidence.length?g.evidence.map((url,i)=>el("p",{},link("Open evidence"+(g.evidence.length>1?" "+(i+1):""),url))):el("p",{text:"No evidence link supplied."})),el("p",{class:"fineprint",text:(e.reporterLabel?"Reported by "+e.reporterLabel+". ":"")+"Links and reported statuses are not independent verification."}),g.events.length>1?el("details",{class:"milestone-raw"},el("summary",{text:"Related history ("+g.events.length+")"}),g.events.map(v=>el("div",{class:"raw-event"},el("span",{class:"row-meta",text:when(v.createdAt)+" · "+v.type}),el("p",{text:v.summary}),link("Evidence",v.evidenceUrl)))):activityPrefs.raw?el("p",{class:"row-meta",text:e.type}):null));
+ detail.addEventListener("toggle",()=>detail.open?expandedActivity.add(g.id):expandedActivity.delete(g.id));return detail;
+ }));
 }
 function today(){
   const active=data.projects.filter(p=>p.status==='active').length;
@@ -130,7 +142,7 @@ function today(){
   const actual=data.workstreams.filter(w=>['queued','running','waiting','blocked','stale'].includes(wsStatus(w)));
   const stat=(count,label,emphasis=false)=>el('div',{class:'summary-stat'+(emphasis?' emphasis':'')},el('strong',{text:count}),el('span',{text:label}));
   const left=el('div',{},section('Needs your decision',pending.length?pending.slice(0,3).map(smallReview):empty('You’re caught up','New reviews will appear here.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews'),section('Work in progress',actual.length?el('div',{class:'row-list'},prioritizedWork(actual).slice(0,5).map(w=>workRow(w))):empty('No open workstreams','Create a project and add the next piece of work.',button('Open projects',()=>page('projects'))),'projects'));
-  const right=el('div',{},section('Recent activity',eventList(sorted(data.events).slice(0,5),true),'activity'),section('Notes to revisit',data.captures.length?el('div',{class:'row-list'},sorted(data.captures).slice(0,3).map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Capture an idea before it slips away.'),'capture','Open capture'));
+  const right=el('div',{},section('Recent activity',eventList(activityGroups(data).slice(0,5),true),'activity'),section('Notes to revisit',data.captures.length?el('div',{class:'row-list'},sorted(data.captures).slice(0,3).map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Capture an idea before it slips away.'),'capture','Open capture'));
   return [head('Today','Review decisions, track the next step, and keep ideas close.',button('Capture',()=>page('capture'),{kind:'primary',symbol:'capture'}),new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})),el('div',{class:'summary-strip'},stat(pending.length,pending.length===1?'decision pending':'decisions pending',true),stat(active,active===1?'active project':'active projects'),stat(actual.length,actual.length===1?'open workstream':'open workstreams')),el('div',{class:'overview'},left,right)];
 }
 function projects(){
@@ -160,7 +172,7 @@ function reviews(){
   if(chosen)return [head('Review Studio','Compare original options at a readable scale.',button('All reviews',()=>page('reviews'))),reviewDetail(chosen)];
   return [head('Review Studio','Compare options, grade work and record your preference.',button('New review',()=>reviewDialog(),{kind:'primary',symbol:'capture',disabled:!online||!data.projects.length})),section('Awaiting review',pending.length?pending.map(smallReview):empty('You’re caught up','New review options will appear here.',data.projects.length?null:el('a',{href:'#projects'},'Create a project first'))),section('Decided',decided.length?el('div',{class:'row-list'},decided.map(r=>el('article',{class:'row'},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('reviews',r.id),text:r.title}),el('p',{text:projectName(r.projectId)+' · '+(r.options.find(o=>o.id===r.decision?.optionId)?.label||'Recorded preference')+(r.decision?.grade?' · '+r.decision.grade:'')})),status('decided')))):empty('No decisions recorded','Choose a review to record your preference.'))];
 }
-function activity(){return [head('Activity','A chronological record of reported changes and evidence. Links are not independent verification.',button('Record event',()=>eventDialog(),{kind:'primary',symbol:'capture',disabled:!online})),eventList(sorted(data.events))];}
+function activity(){const groups=activityGroups(data,activityPrefs.raw);return [head('Activity','Milestones, evidence, and the next step. Expand an update for its details.',button('Record event',()=>eventDialog(),{kind:'primary',symbol:'capture',disabled:!online})),el('div',{class:'activity-controls'},activityControl('projectColor','Project color'),activityControl('statusColor','Status color'),activityControl('raw','Show raw history')),el('p',{class:'row-meta activity-count',text:groups.length+(activityPrefs.raw?' events':' milestones')+' · '+data.events.length+' recorded events'}),eventList(groups)];}
 function field(label,control,help=''){const id=control.id||'control-'+Math.random().toString(36).slice(2,10);control.id=id;control.setAttribute('aria-labelledby',id+'-label');return el('label',{class:'field',htmlFor:id},el('span',{id:id+'-label',text:label}),control,help?el('small',{text:help}):null);}
 function feedback(){return el('p',{class:'form-feedback',role:'alert'});}
 function projectSelect(name,value='',optional=false){return el('select',{name,required:!optional},optional?el('option',{value:'',text:'Unassigned',selected:!value}):el('option',{value:'',text:'Select a project',disabled:true,selected:!value}),data.projects.map(p=>el('option',{value:p.id,text:p.name,selected:p.id===value})));}

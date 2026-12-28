@@ -15,7 +15,7 @@ import SwiftUI
     render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
     m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
     m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900)
-    m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790)
+    m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
     m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
     m.changeSection(.reviews);render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
     print("Generic fixture views only; no live source, write or visible native window.")
@@ -39,6 +39,12 @@ import SwiftUI
     let m=WorkbenchStore(fixture:true)
     verify(m.pending.count==2 && m.running.count==0 && m.stale.count==1,"stale derived — old running not live")
     verify(!m.writable,"fixture cannot write")
+    let groups=ActivityProjection.groups(m.state)
+    verify(groups.count==3 && groups.first?.events.count==2,"same workstream within one hour groups into single milestone")
+    verify(groups.first?.latest.nextStep=="Verify phone viewport","event snapshot keeps next step")
+    verify(ActivityProjection.groups(m.state,raw:true).count==4,"raw mode preserves every event")
+    m.changeSection(.activity);verify(m.selected==groups.first?.id,"activity selects most recent milestone");m.activityRaw=true;verify(m.activityMilestones.count==4,"raw history toggle");m.activityRaw=false;verify(m.activityMilestones.count==3,"milestone toggle restores grouping")
+
     m.changeSection(.projects);verify(m.selected=="p1","default project selection")
     m.selectReview("r2");verify(m.section == .reviews && m.selected=="r2","review navigation")
     let real=WorkbenchStore();verify(real.link == .disconnected && !real.writable && real.state.projects.isEmpty,"production starts empty and disconnected")

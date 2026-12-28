@@ -46,3 +46,6 @@ Agent authors can adopt the optional [Workbench reporting protocol](skills/workb
 
 ### Decision inbox (v0.3)
 [Decision inbox](docs/decisions.md) is an optional read-only feed for owner-authorized agents, separate from report-only credentials. It exposes only recorded review preferences and supports stable pagination for deduplicated consumption. There is no privileged action execution in the feed.
+
+### Milestone Activity (v0.4)
+Activity combines closely related updates for the same workstream or review into a compact milestone, with the latest status, project, evidence, and next step. Expand an entry for detail and related history; turn on raw history to see every original event. Project and status colors can be toggled independently, and labels remain visible in monochrome. Older events are grouped only when their identity can be determined unambiguously, and a current next step is clearly distinguished from recorded historical context. No audit events are discarded.
