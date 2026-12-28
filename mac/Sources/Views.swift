@@ -246,7 +246,7 @@ struct WorkerPanel:View{
     var body:some View{Card{VStack(alignment:.leading,spacing:9){
         Text("Worker Lifecycle").font(.system(size:18,weight:.semibold))
         Text(w.lastSummary).small()
-        if let hold=w.hold,["paused","resume_requested"].contains(w.phase){Text("Hold Reason: "+hold.reason).small();Text("Resume Condition: "+hold.resumeCondition).small();if hold.requiresOwnerResume==true{Text("Owner Resume Required").caption()}}
+        if let hold=w.hold,["paused","hold_ready","resume_requested"].contains(w.phase){Text("Hold Reason: "+hold.reason).small();Text("Resume Condition: "+hold.resumeCondition).small();if hold.requiresOwnerResume==true{Text("Owner Resume Required").caption()}}
         Text(w.reporterLabel+" · "+(!m.projectActive(p) && w.phase=="running" ? "Last Reported Running · Lease Unverified":w.phase.replacingOccurrences(of:"_",with:" "))).caption()
         if m.projectActive(p),let expiry=w.leaseExpiresAt{Text("Lease expires "+Stamp.display(expiry)).caption()}
         DisclosureGroup("Task And Evidence"){

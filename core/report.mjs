@@ -46,7 +46,7 @@ function normalize(payload,grant,now){
   if(Boolean(p.workstreamId)===Boolean(p.workstreamKey))throw new APIError("Provide exactly one assigned workstreamId or key");
   if(p.workstreamId){x.workstreamId=id(p.workstreamId,"workstreamId");if(!grant.workstreams.includes(x.workstreamId))throw new APIError("Report outside scope",403);}
   else x.workstreamKey=id(p.workstreamKey,"workstreamKey");
-  if(!["start","heartbeat","checkpoint","hold","hold_resume","pause_ack","resume_ack","recover_ack","cancel_ack","success","failure","observe"].includes(p.op))throw new APIError("Invalid worker operation");
+  if(!["start","heartbeat","checkpoint","hold","hold_ready","hold_resume","pause_ack","resume_ack","recover_ack","cancel_ack","success","failure","observe"].includes(p.op))throw new APIError("Invalid worker operation");
   if(!Number.isSafeInteger(p.generation)||p.generation<1||!Number.isSafeInteger(p.seq)||p.seq<0)throw new APIError("Invalid worker generation or sequence");
   x.op=p.op;x.taskId=id(p.taskId,"taskId");x.runId=id(p.runId,"runId");x.generation=p.generation;x.seq=p.seq;
   if(p.checkpointId!==undefined)x.checkpointId=id(p.checkpointId,"checkpointId");

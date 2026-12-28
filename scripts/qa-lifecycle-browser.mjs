@@ -28,12 +28,12 @@ try{
   const label=(title,text)=>card(title).getByText(text,{exact:true}).first();
   const dialog=()=>page.getByRole("dialog");
   async function control(title,button){await card(title).getByRole("button",{name:button,exact:true}).click();await dialog().getByRole("button",{name:"Confirm",exact:true}).click();await dialog().waitFor({state:"hidden"});}
-  async function acknowledge(op,seq,extra={}){
+  async function acknowledge(op,seq,extra={},target=runParams.forge){
    // The disposable QA harness stands in for an authenticated machine; no local auth bypass route or real task runner.
    const db=new LocalDatabase(data+".sqlite"),store=new SqlStore(db);
    try{
-    const snapshot=await store.readSnapshot(),control=snapshot.projects.find(p=>p.id==="forge").worker.control;
-    const now=new Date().toISOString(),report={type:"worker.lifecycle",reportId:"fixture-browser-"+op,...runParams.forge,op,seq,observedAt:now,summary:"Fictional "+op,controlId:control.id,...extra};
+    const snapshot=await store.readSnapshot(),control=snapshot.projects.find(p=>p.id===target.projectId).worker.control;
+    const now=new Date().toISOString(),report={type:"worker.lifecycle",reportId:"fixture-browser-"+op,...target,op,seq,observedAt:now,summary:"Fictional "+op,...(control?.id?{controlId:control.id}:{}),...extra};
     const before=await store.readMutation(reportSelectors(report,fixtureGrant)),result=await applyReport(before,report,fixtureGrant,{now});
     assert.equal(await store.commit(before,result.state),true);
    }finally{db.close()}
@@ -47,6 +47,11 @@ try{
    await proof("current-worker",card("Forge").getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await proof("expired-worker",card("Older Fixture").getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await proof("resource-hold",card("Resource Hold Fixture").getByText("Hold Reason:",{exact:true}));
+   await acknowledge("hold_ready",2,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/resource-ready"},runParams.hold);
+   await label("Resource Hold Fixture","Waiting").waitFor();await card("Resource Hold Fixture").getByText("Resource ready; awaiting actual worker continuation",{exact:true}).waitFor();
+   await proof("resource-ready",card("Resource Hold Fixture").getByText("Resource ready; awaiting actual worker continuation",{exact:true}));
+   await acknowledge("hold_resume",3,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/continued"},runParams.hold);
+   await label("Resource Hold Fixture","Actively Working").waitFor();
    await page.getByRole("button",{name:"New project",exact:true}).click();
    await dialog().getByLabel("Name",{exact:true}).fill("Browser Fixture");await dialog().getByLabel("Provider-Native ID",{exact:true}).fill("browser-"+name);
    await proof("register",dialog().getByRole("button",{name:"Save",exact:true}));

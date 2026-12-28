@@ -21,9 +21,9 @@ export function shelfProject(project,action,now,uuid=()=>crypto.randomUUID()){
  if(action==="shelf"){
   if(project.status==="shelved"||project.shelfRequested)reject("Project is already shelved or awaiting acknowledgement");
   project.shelfRequested=true;
-  if(ownsRun(w)&&w.phase!=="paused"){
+  if(ownsRun(w)&&!["paused","hold_ready"].includes(w.phase)){
    if(!["pause_requested","cancel_requested"].includes(w.phase))requestPause(w,now,uuid,"Owner requested shelving","Unshelve and request resume from the retained checkpoint");
-  }else{if(w?.phase==="paused"&&w.hold)w.hold.requiresOwnerResume=true;finalizeShelf(project);}
+  }else{if(["paused","hold_ready"].includes(w?.phase)&&w.hold){w.hold.requiresOwnerResume=true;w.phase="paused";}finalizeShelf(project);}
  }else{
   if(project.shelfRequested){project.shelfRequested=false;return;} // Do not reverse an already requested worker pause.
   if(project.status!=="shelved")reject("Project is not shelved");
@@ -83,10 +83,10 @@ export function applyWorkerReport(project,stream,p,owner,now){
   }else if(op==="pause_ack"){
    if(w.phase!=="pause_requested")reject("Pause was not requested");
    checkpoint(w,p,now);retainHold(w,p,now,w.control.reason,w.control.resumeCondition,"owner-request-acknowledged");finalizeShelf(project);
-  }else if(op==="hold_resume"){
+  }else if(op==="hold_ready"||op==="hold_resume"){
    freshObservation(p,now);
-   if(w.phase!=="paused"||w.hold?.source!=="worker-report"||w.hold.requiresOwnerResume||!w.checkpoint||p.checkpointId!==w.checkpoint.id||!p.evidenceUrl||project.status==="shelved"||project.shelfRequested)reject("Worker-origin hold resume requires matching checkpoint and condition evidence without owner pause or shelf");
-   w.phase="running";w.control=null;delete w.hold;renew(w,now);
+   if((op==="hold_ready"?w.phase!=="paused":!["paused","hold_ready"].includes(w.phase))||w.hold?.source!=="worker-report"||w.hold.requiresOwnerResume||!w.checkpoint||p.checkpointId!==w.checkpoint.id||!p.evidenceUrl||project.status==="shelved"||project.shelfRequested)reject("Worker-origin hold resume requires matching checkpoint and condition evidence without owner pause or shelf");
+   if(op==="hold_ready"){w.phase="hold_ready";w.hold.readyEvidenceUrl=p.evidenceUrl;w.hold.readyAt=now;w.leaseExpiresAt=null;}else{w.phase="running";w.control=null;delete w.hold;renew(w,now);}
   }else if(op==="resume_ack"||op==="recover_ack"){
    freshObservation(p,now);
    const expected=op==="resume_ack"?"resume_requested":"recovery_requested";
@@ -104,7 +104,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
  w.lastSeq=p.seq;w.lastObservedAt=p.observedAt;w.lastSummary=p.summary;
  if(p.evidenceUrl)w.evidenceUrl=p.evidenceUrl;
  stream.workerRun={taskId:w.taskId,runId:w.runId,generation:w.generation,retained:ownsRun(w),phase:w.phase,leaseExpiresAt:w.leaseExpiresAt??null};
- stream.status=w.phase==="succeeded"?"verified":w.phase==="failed"?"blocked":w.phase==="cancelled"||w.phase==="paused"?"paused":"running";
+ stream.status=w.phase==="succeeded"?"verified":w.phase==="failed"?"blocked":w.phase==="cancelled"||w.phase==="paused"?"paused":w.phase==="hold_ready"?"waiting":"running";
  stream.updatedAt=p.observedAt;stream.nextStep=p.summary;stream.reporterId=owner.id;stream.reporterLabel=owner.label;stream.reportSource="agent-report";
  if(p.evidenceUrl)stream.evidenceUrl=p.evidenceUrl;
  return {worker:workerReceipt(w),context:{entityId:stream.id,title:stream.title,status:stream.status,nextStep:stream.nextStep,worker:structuredClone(w)}};
@@ -121,6 +121,7 @@ export function projectObservation(project,hasPendingReview,now){
    else{lane="verification_pending";reason="Worker lease expired; retained ownership needs reconciliation";}
   }else if(w.phase==="recovery_requested"){lane="verification_pending";reason="Recovery requested; awaiting exact worker acknowledgement";}
   else if(w.phase==="paused"||w.phase==="resume_requested"){lane="on_hold";reason=w.phase==="paused"?"Checkpoint acknowledged; intentional hold":"Resume requested; checkpointed worker remains on hold";}
+  else if(w.phase==="hold_ready"){lane="waiting";reason="Resource ready; awaiting actual worker continuation";}
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
  }else if(w?.phase==="succeeded"){lane="completed";reason="Latest task has an attributed terminal success receipt";}
  else if(w?.phase==="failed"){reason="Latest task reported failure";}

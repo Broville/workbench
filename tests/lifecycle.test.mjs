@@ -135,3 +135,22 @@ test("intentional worker resource hold is checkpoint-backed On Hold, independent
  s=(await update(s,"resume_ack",2,34,{checkpointId:"cp"})).state;assert.equal(lane(s,34),"actively_working");assert.equal(receipt(s).hold,undefined);
  const legacy=fixture();legacy.projects[0].status="complete";assert.equal(lane(legacy),"verification_pending");
 });
+
+
+test("qualification holds a resource, release alone waits, exact continuation starts and old reports cannot revert status",async()=>{
+ let s=(await update(fixture(),"start",0)).state;
+ const hold={checkpointId:"qualification",evidenceUrl:"https://example.com/qualification",holdReason:"Build finished; qualification retains slot",resumeCondition:"Qualification releases heavy slot"};
+ s=(await update(s,"hold",1,10,hold)).state;
+ assert.equal(lane(s,10),"on_hold");
+ await assert.rejects(update(s,"hold_ready",2,20,{checkpointId:"qualification"}),/condition evidence/);
+ s=(await update(s,"hold_ready",2,21,{checkpointId:"qualification",evidenceUrl:"https://example.com/slot-released"})).state;
+ assert.equal(lane(s,21),"waiting");assert.match(presentState(s,at(21)).projects[0].lifecycle.reason,/awaiting actual worker continuation/);
+ assert.equal(receipt(s).leaseExpiresAt,null);
+ await assert.rejects(update(s,"heartbeat",3,22),/not running/);
+ await assert.rejects(update(s,"start",0,22,{reportId:"duplicate-continuation",generation:2,runId:"duplicate"}),/retained worker/);
+ s=(await update(s,"hold_resume",3,23,{checkpointId:"qualification",evidenceUrl:"https://example.com/resumed"})).state;
+ s=(await update(s,"heartbeat",4,24)).state;assert.equal(lane(s,24),"actively_working");
+ let replay=await update(s,"hold",1,10,hold);assert.equal(replay.receipt.duplicate,true);assert.equal(lane(replay.state,24),"actively_working");
+ await assert.rejects(update(s,"hold_ready",2,25,{reportId:"late-hold-ready",checkpointId:"qualification",evidenceUrl:"https://example.com/slot-released"}),/Stale/);
+ await assert.rejects(update(s,"heartbeat",4,25,{reportId:"late-heartbeat"}),/Stale/);
+});
