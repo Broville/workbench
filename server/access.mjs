@@ -31,3 +31,18 @@ export async function verifyReporter(request,env,options={}){
   return candidates[0];
  }catch{return null;}
 }
+
+export async function verifyDecisionReader(request,env,options={}){
+ const audience=env.DECISION_AUDIENCE;
+ if(!audience||audience===env.ACCESS_AUDIENCE||audience===env.REPORT_AUDIENCE||new URL(request.url).pathname!=="/api/decisions"||request.method!=="GET")return null;
+ const c=await verifiedClaims(request,env,audience,options);
+ if(!c||c.type!=="app"||(c.sub!==undefined&&c.sub!=="")||c.email||typeof c.common_name!=="string")return null;
+ try{
+  const grants=typeof env.DECISION_GRANTS==="string"?JSON.parse(env.DECISION_GRANTS):env.DECISION_GRANTS;
+  const reporters=typeof env.REPORTER_GRANTS==="string"?JSON.parse(env.REPORTER_GRANTS):env.REPORTER_GRANTS;
+  if(!Array.isArray(grants)||Array.isArray(reporters)&&reporters.some(g=>g.clientId===c.common_name))return null;
+  const candidates=grants.filter(g=>g.clientId===c.common_name);
+  if(candidates.length!==1||candidates[0].enabled!==true)return null;
+  return candidates[0];
+ }catch{return null;}
+}

@@ -43,3 +43,6 @@ Agent authors can adopt the optional [Workbench reporting protocol](skills/workb
 
 ### Scoped reporting (v0.2)
 [Agent reporting](docs/reporting.md) accepts machine-only progress, evidence and review requests through a separate least-privilege credential. Reports are attributed, scoped and deduplicated. The reporter cannot read owner workspace state or submit decisions. The portable CLI `scripts/report.mjs` uses the same contract for any authorized agent; no AI provider required.
+
+### Decision inbox (v0.3)
+[Decision inbox](docs/decisions.md) is an optional read-only feed for owner-authorized agents, separate from report-only credentials. It exposes only recorded review preferences and supports stable pagination for deduplicated consumption. There is no privileged action execution in the feed.

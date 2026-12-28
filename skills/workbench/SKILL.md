@@ -20,3 +20,6 @@ A review decision is product feedback, not authorization to publish, delete, spe
 
 ## Scoped machine reporting (preferred for agents)
 If the owner provided a reporting-only credential and exact project/workstream IDs, use the v0.2 [report contract](../../docs/reporting.md), not the broad owner API. Read only the already assigned scope; do not try to list private state with a reporting credential. Send progress on material changes, verified evidence, blocker, or well-scoped review request, and use a stable report ID across retries. Do not mark a task running unless actually underway. No output transcripts, credentials, or private assistant instructions. User feedback submitted through Workbench is a preference, not authorization for significant or privileged actions.
+
+## Receive owner feedback
+With a separately authorized decision-reader credential, use docs/decisions.md. Poll the read-only feed; acknowledge a decision locally once interpreted and delivered, not on fetch. A selection or grade guides the existing agreed work, but never authorizes a privileged action. Avoid repeatedly reporting handled decisions or exposing unrelated review notes. Do not use owner credentials or reporting tokens for inbox reads.

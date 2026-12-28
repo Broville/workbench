@@ -21,7 +21,9 @@ export default defineConfig({
    ACCESS_AUDIENCE:bindings.text(required("ACCESS_AUDIENCE")),
    OWNER_EMAIL:bindings.text(required("OWNER_EMAIL")),
    REPORT_AUDIENCE:bindings.text(process.env.REPORT_AUDIENCE||""),
-   REPORTER_GRANTS:bindings.text(process.env.REPORTER_GRANTS||"[]")
+   REPORTER_GRANTS:bindings.text(process.env.REPORTER_GRANTS||"[]"),
+   DECISION_AUDIENCE:bindings.text(process.env.DECISION_AUDIENCE||""),
+   DECISION_GRANTS:bindings.text(process.env.DECISION_GRANTS||"[]")
   }
  }
 });

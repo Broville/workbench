@@ -1,14 +1,19 @@
 import {applyAction,emptyState,APIError} from "../core/state.mjs";
-import {verifyAccess,verifyReporter} from "./access.mjs";
+import {verifyAccess,verifyReporter,verifyDecisionReader} from "./access.mjs";
+import {decisionInbox} from "../core/decisions.mjs";
 import {applyReport} from "../core/report.mjs";
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' https:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'","Permissions-Policy":"microphone=(),camera=(),geolocation=()"};
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8"}});
-async function state(db){
-  await db.prepare("INSERT OR IGNORE INTO workbench_state (id,revision,state) VALUES (1,0,?)").bind(JSON.stringify(emptyState())).run();
+async function readState(db){
   const row=await db.prepare("SELECT revision,state FROM workbench_state WHERE id=1").first();
+  if(!row)return emptyState();
   const data=JSON.parse(row.state);
   if(data.schemaVersion!==1||data.revision!==row.revision)throw Error("State mismatch");
   return data;
+}
+async function state(db){
+  await db.prepare("INSERT OR IGNORE INTO workbench_state (id,revision,state) VALUES (1,0,?)").bind(JSON.stringify(emptyState())).run();
+  return readState(db);
 }
 async function readAction(request){
   if(!(request.headers.get("content-type")||"").startsWith("application/json"))throw new APIError("Expected application/json",415);
@@ -19,9 +24,14 @@ async function readAction(request){
   const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length;}
   try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw new APIError("Invalid JSON");}
 }
-export function createWorker({verify=verifyAccess,reporter=verifyReporter}={}){return {async fetch(request,env){
+export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisionReader=verifyDecisionReader}={}){return {async fetch(request,env){
   try{
     const url=new URL(request.url),origin=request.headers.get("origin");
+    if(url.pathname==="/api/decisions"){
+      if(request.method!=="GET"||origin)return json({error:"Decision inbox is machine GET only"},403);
+      const grant=await decisionReader(request,env);if(!grant)return json({error:"Decision reader authentication required"},403);
+      return json(decisionInbox(await readState(env.DB),grant,url));
+    }
     if(url.pathname==="/api/report"){
       if(request.method!=="POST"||origin)return json({error:"Report endpoint is machine POST only"},403);
       const grant=await reporter(request,env);if(!grant)return json({error:"Reporter authentication required"},403);
