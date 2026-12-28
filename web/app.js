@@ -1,0 +1,245 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const icons = {
+  today:'<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/><path d="M8 14h2m4 0h2m-8 3h2"/>',
+  projects:'<path d="M3 7h7l2-3h9v16H3z"/><path d="M3 9h18"/>',
+  reviews:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 12l2 2m5-1 2 2 3-4"/>',
+  activity:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  capture:'<path d="M12 4v16M4 12h16"/>',
+  refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5 8a8 8 0 0 1 14-1l1 5M4 12l1 5a8 8 0 0 0 14-1"/>',
+  close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  external:'<path d="M13 5h6v6m0-6-8 8M19 13v6H5V5h6"/>',
+  chevron:'<path d="m9 6 6 6-6 6"/>'
+};
+const routes = [{id:'today',name:'Today',mobile:'Today'},{id:'projects',name:'Projects',mobile:'Projects'},{id:'reviews',name:'Review Studio',mobile:'Review'},{id:'activity',name:'Activity',mobile:'Activity'},{id:'capture',name:'Capture',mobile:'Capture'}];
+const states = ['queued','running','waiting','blocked','verified','paused'];
+const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
+let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all';
+const drafts = new Map();
+const dget = (key, fallback={}) => drafts.get(key) || fallback;
+const dset = (key, patch) => drafts.set(key,{...dget(key),...patch});
+function el(tag,attrs={},...children){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(attrs)){
+    if(v==null||v===false)continue;
+    if(k==='class')e.className=v;
+    else if(k==='text')e.textContent=String(v);
+    else if(k.startsWith('on')&&typeof v==='function')e.addEventListener(k.slice(2).toLowerCase(),v);
+    else if(k==='htmlFor')e.htmlFor=v;
+    else if(k==='checked'||k==='selected'||k==='disabled'||k==='required')e[k]=Boolean(v);
+    else if(k==='value')e.value=String(v);
+    else e.setAttribute(k,v===true?'':String(v));
+  }
+  for(const child of children.flat(Infinity)){
+    if(child==null||child===false)continue;
+    e.append(child instanceof Node?child:document.createTextNode(String(child)));
+  }
+  return e;
+}
+function icon(name){
+  const n=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  n.setAttribute('viewBox','0 0 24 24');n.setAttribute('class','nav-icon');n.setAttribute('aria-hidden','true');
+  // The only markup assigned directly is this fixed, source-owned icon dictionary.
+  n.innerHTML=icons[name]||icons.arrow;
+  return n;
+}
+function button(label,action,{kind='',symbol='',title='',disabled=false}={}){
+  return el('button',{type:'button',class:kind,title:title||undefined,disabled,onClick:action},symbol?icon(symbol):null,label);
+}
+function link(label,href,kind=''){
+  const safe=safeURL(href);
+  return safe ? el('a',{class:kind,href:safe,target:'_blank',rel:'noopener noreferrer',referrerpolicy:'no-referrer'},label,kind==='button-link'?icon('external'):null) : null;
+}
+function safeURL(raw){
+  if(typeof raw!=='string'||!raw.trim()||raw.length>2048)return '';
+  try{
+    const u=new URL(raw,location.origin);
+    if(u.username||u.password)return '';
+    if(u.origin===location.origin && ['http:','https:'].includes(u.protocol))return u.href;
+    return u.protocol==='https:'?u.href:'';
+  }catch{return '';}
+}
+function dateTime(value,opts={}){const t=new Date(value);return Number.isFinite(t.getTime())?t.toLocaleString(undefined,opts):'Unknown date';}
+function when(value){const t=new Date(value);if(!Number.isFinite(t.getTime()))return 'Unknown time';
+  const age=Date.now()-t.getTime();if(age>=0&&age<60000)return 'Just now';if(age>=0&&age<3600000)return Math.floor(age/60000)+'m ago';if(age>=0&&age<86400000)return Math.floor(age/3600000)+'h ago';
+  return dateTime(value,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+}
+function project(id){return data?.projects.find(x=>x.id===id);}
+function projectName(id){return id?project(id)?.name||'Unknown project':'Unassigned';}
+function wsStatus(w){return w.status==='running' && (!Number.isFinite(Date.parse(w.updatedAt)) || Date.now()-Date.parse(w.updatedAt)>48*3600000)?'stale':w.status;}
+function status(s){const known=['active','waiting','complete','shelved','queued','running','blocked','verified','paused','stale','pending','decided'];const value=known.includes(s)?s:'unknown';return el('span',{class:'status '+value,text:value==='stale'?'Stale · last reported running':value==='verified'?'Verified (reported)':value[0].toUpperCase()+value.slice(1)});}
+function sorted(list,field='createdAt'){return [...list].reverse().sort((a,b)=>(Date.parse(b[field])||0)-(Date.parse(a[field])||0));}
+function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiting:3,queued:4};return sorted(list,'updatedAt').sort((a,b)=>(priority[wsStatus(a)]??5)-(priority[wsStatus(b)]??5));}
+function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):'');}
+function page(name,id=''){location.hash=routeHref(name,id);}
+function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');current=routes.some(x=>x.id===r)?r:'today';try{selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';}}
+function nav(){
+  const n=data?.reviews.filter(r=>r.status==='pending').length||0;
+  for(const [id,mobile] of [['desktop-nav',false],['mobile-nav',true]]){
+    $(id).replaceChildren(...routes.map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-current':current===r.id?'page':undefined},icon(r.id),el('span',{text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null)));
+  }
+  $('breadcrumb').textContent='Workspace / '+routes.find(r=>r.id===current).name;
+}
+function toast(text,error=false){clearTimeout(noticeTimer);const n=$('notice');n.className='notice'+(error?' error':'');n.textContent=text;n.hidden=false;noticeTimer=setTimeout(()=>n.hidden=true,error?9000:3500);}
+function connection(){for(const id of ['connection-status','sidebar-connection']){const c=$(id);c.className='connection '+(online?'online':problem?'offline':'');c.lastElementChild.textContent=online?'Connected':problem?'Disconnected':'Connecting…';}}
+function setProblem(message){problem=message;online=false;connection();}
+function validateState(x){if(!x||x.schemaVersion!==1||!Number.isInteger(x.revision)||!['projects','workstreams','reviews','captures','events'].every(k=>Array.isArray(x[k])))throw Error('The service returned an unexpected state format.');return x;}
+async function load({quiet=false}={}){
+  if(busy)return false;
+  const serial=++requestSerial;
+  $('refresh').disabled=true;
+  try{
+    const r=await fetch('/api/state',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)});
+    if(!r.ok)throw Error('Workspace service unavailable ('+r.status+').');
+    const result=validateState(await r.json());
+    if(serial!==requestSerial)return false;
+    data=result;online=true;problem='';connection();render();
+    if(!quiet)toast('Workspace refreshed.');
+    return true;
+  }catch(e){
+    if(serial===requestSerial){setProblem(e.message||'Could not reach the workspace.');render();if(!quiet)toast('Refresh failed. Check the connection and try again.',true);}
+    return false;
+  }finally{if(serial===requestSerial)$('refresh').disabled=false;}
+}
+function offlineBanner(){
+  if(!problem)return null;
+  return el('div',{class:'offline-banner',role:'status'},el('span',{text:data?'Showing the last loaded state. Changes are not queued. Refresh to continue.':'Workspace unavailable.'}),button('Retry',()=>load(),{symbol:'refresh'}));
+}
+function head(title,subtitle,action,date=''){return el('header',{class:'heading'},el('div',{},date?el('div',{class:'date-label',text:date}):null,el('h1',{text:title}),subtitle?el('p',{text:subtitle}):null),action);}
+function section(title,content,navName,navText='View all'){return el('section',{class:'section'},el('div',{class:'section-title'},el('h2',{text:title}),navName?el('a',{class:'section-link',href:routeHref(navName)},navText+' →'):null),content);}
+function empty(title,copy,action=null){return el('div',{class:'empty'},el('h3',{text:title}),el('p',{text:copy}),action);}
+function previewImage(option){
+  const safe=safeURL(option.mediaUrl);
+  if(!safe)return el('div',{class:'media-missing',text:'Preview unavailable'});
+  const img=el('img',{src:safe,alt:(option.label||'Review option')+' preview',loading:'lazy',referrerpolicy:'no-referrer'});
+  img.addEventListener('error',()=>img.replaceWith(el('div',{class:'media-missing',text:'Preview unavailable'})));
+  return img;
+}
+function smallReview(r){return el('article',{class:'review-teaser'},el('div',{class:'row-meta',text:projectName(r.projectId)}),el('h3',{text:r.title}),r.description?el('p',{text:r.description}):null,el('div',{class:'review-previews'},(r.options||[]).slice(0,2).map(o=>el('figure',{},previewImage(o),el('figcaption',{text:o.label})))),el('a',{class:'button-link',href:routeHref('reviews',r.id)},'Review options',icon('arrow')));}
+function workRow(w,{projectVisible=true}={}){
+  return el('article',{class:'row'},el('div',{class:'row-main'},el('h3',{text:w.title}),w.nextStep?el('p',{text:w.nextStep}):null,el('div',{class:'meta-line'},status(wsStatus(w)),projectVisible?el('span',{class:'row-meta',text:projectName(w.projectId)}):null,el('span',{class:'row-meta',text:when(w.updatedAt)}),link('Evidence',w.evidenceUrl))),button('Update',()=>workstreamDialog(w),{kind:'row-action',disabled:!online}));
+}
+function eventList(events,short=false){
+  if(!events.length)return empty('Nothing recorded','Workspace changes and reported evidence appear here.');
+  return el('div',{class:'event-list'},events.map(e=>el('article',{class:'event'},el('p',{text:projectName(e.projectId)+' · '+when(e.createdAt)}),el('h3',{text:e.summary}),!short?el('p',{text:e.type}):null,link('View evidence',e.evidenceUrl))));
+}
+function today(){
+  const active=data.projects.filter(p=>p.status==='active').length;
+  const pending=data.reviews.filter(r=>r.status==='pending');
+  const actual=data.workstreams.filter(w=>['queued','running','waiting','blocked','stale'].includes(wsStatus(w)));
+  const stat=(count,label,emphasis=false)=>el('div',{class:'summary-stat'+(emphasis?' emphasis':'')},el('strong',{text:count}),el('span',{text:label}));
+  const left=el('div',{},section('Needs your decision',pending.length?pending.slice(0,3).map(smallReview):empty('You’re caught up','New reviews will appear here.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews'),section('Work in progress',actual.length?el('div',{class:'row-list'},prioritizedWork(actual).slice(0,5).map(w=>workRow(w))):empty('No open workstreams','Create a project and add the next piece of work.',button('Open projects',()=>page('projects'))),'projects'));
+  const right=el('div',{},section('Recent activity',eventList(sorted(data.events).slice(0,5),true),'activity'),section('Notes to revisit',data.captures.length?el('div',{class:'row-list'},sorted(data.captures).slice(0,3).map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Capture an idea before it slips away.'),'capture','Open capture'));
+  return [head('Today','Review decisions, track the next step, and keep ideas close.',button('Capture',()=>page('capture'),{kind:'primary',symbol:'capture'}),new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})),el('div',{class:'summary-strip'},stat(pending.length,pending.length===1?'decision pending':'decisions pending',true),stat(active,active===1?'active project':'active projects'),stat(actual.length,actual.length===1?'open workstream':'open workstreams')),el('div',{class:'overview'},left,right)];
+}
+function projects(){
+  const wanted=data.projects.filter(p=>(projectFilter==='all'||p.status===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));
+  const search=el('input',{type:'search',placeholder:'Search projects',value:query,'aria-label':'Search projects',onInput:e=>{query=e.target.value;renderProjectResults();}});
+  const filter=el('select',{'aria-label':'Filter project status',onChange:e=>{projectFilter=e.target.value;renderProjectResults();}},['all','active','waiting','complete','shelved'].map(v=>el('option',{value:v,selected:v===projectFilter,text:v==='all'?'All statuses':v[0].toUpperCase()+v.slice(1)})));
+  return [head('Projects','Objectives, reported workstreams and decisions.',button('New project',()=>projectDialog(),{kind:'primary',symbol:'capture',disabled:!online})),el('div',{class:'controls-bar'},search,filter),el('div',{id:'project-results'},projectResults(wanted))];
+}
+function projectResults(wanted){return wanted.length?wanted.map(projectCard):[empty(data.projects.length?'No matching projects':'Create your first project',data.projects.length?'Change the search or status filter.':'Give your work a name and an objective.',data.projects.length?null:button('New project',()=>projectDialog(),{kind:'primary',disabled:!online}))];}
+function renderProjectResults(){const wanted=data.projects.filter(p=>(projectFilter==='all'||p.status===projectFilter)&&(!query||[p.name,p.description,p.objective].join(' ').toLowerCase().includes(query.toLowerCase())));$('project-results')?.replaceChildren(...projectResults(wanted));}
+function projectCard(p){const ws=data.workstreams.filter(w=>w.projectId===p.id),rs=data.reviews.filter(r=>r.projectId===p.id);return el('article',{class:'project-card'},el('header',{},el('div',{},el('h2',{text:p.name}),p.description?el('p',{text:p.description}):null),status(p.status)),p.objective?el('div',{class:'objective'},el('strong',{text:'Objective'}),p.objective):null,el('div',{class:'project-actions'},link('Source ↗',p.sourceUrl),button('Add workstream',()=>workstreamDialog(null,p.id),{kind:'text-button',symbol:'capture',disabled:!online}),button('Add review',()=>reviewDialog(p.id),{kind:'text-button',symbol:'capture',disabled:!online})),el('details',{open:true},el('summary',{text:'Workstreams ('+ws.length+')'}),ws.length?el('div',{class:'row-list'},sorted(ws,'updatedAt').map(w=>workRow(w,{projectVisible:false}))):el('p',{class:'row-meta',text:'No workstreams yet.'})),rs.length?el('details',{},el('summary',{text:'Reviews ('+rs.length+')'}),rs.map(r=>el('div',{class:'row'},el('a',{class:'row-main',href:routeHref('reviews',r.id),text:r.title}),status(r.status)))):null);}
+function reviewDetail(r){
+  const key='decision:'+r.id, d=dget(key), resolved=r.status==='decided';
+  const fields=el('fieldset',{class:'review-fields'},el('legend',{class:'visually-hidden',text:'Choose one option'}),el('div',{class:'options'},(r.options||[]).map((o,i)=>el('label',{class:'review-option'+(resolved?' decided':'')+(r.decision?.optionId===o.id?' chosen':'')},previewImage(o),el('span',{class:'option-copy'},el('span',{class:'option-heading'},el('strong',{text:o.label||'Option '+(i+1)}),!resolved?el('input',{type:'radio',name:'option',value:o.id,'aria-label':o.label||'Option '+(i+1),required:true,checked:d.optionId===o.id,onChange:()=>dset(key,{optionId:o.id})}):null),o.description?el('span',{text:o.description}):null)))));
+  const choice=resolved?el('div',{class:'decision-state'},el('div',{class:'decision-grade',text:'Recorded preference: '+(r.options.find(o=>o.id===r.decision?.optionId)?.label||'Unknown option')+(r.decision?.grade?' · '+r.decision.grade:'')}),r.decision?.notes?el('p',{text:r.decision.notes}):null,el('p',{class:'fineprint',text:when(r.decision?.createdAt)+' · This does not authorize execution.'})):null;
+  const form=el('form',{class:'decision-form'});
+  form.append(fields);
+  if(resolved)form.append(choice);
+  else{
+    form.append(field('Grade (optional)',el('select',{name:'grade',onChange:e=>dset(key,{grade:e.target.value})},grades.map(g=>el('option',{value:g,selected:g===(d.grade||''),text:g||'Not graded'})))),field('Notes',el('textarea',{name:'notes',maxlength:3000,rows:3,placeholder:'What works? What should change?',onInput:e=>dset(key,{notes:e.target.value})},d.notes||'')),el('p',{class:'fineprint',text:'A decision records your preference only. It does not run tools, publish a build, or authorize any external action.'}),feedback(),el('div',{class:'submit-row'},el('button',{type:'submit',class:'primary',disabled:!online},'Record preference')));
+    form.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(form);mutate('review.decide',{id:r.id,optionId:fd.get('option'),grade:fd.get('grade'),notes:fd.get('notes')},form,{key});});
+  }
+  return el('article',{class:'review-detail',id:'review-'+r.id},el('div',{class:'meta-line'},el('span',{class:'row-meta',text:projectName(r.projectId)}),status(r.status)),el('h2',{text:r.title}),r.description?el('p',{text:r.description}):null,form);
+}
+function reviews(){
+  const pending=data.reviews.filter(r=>r.status==='pending'), decided=data.reviews.filter(r=>r.status==='decided'), chosen=data.reviews.find(r=>r.id===selectedReview);
+  if(chosen)return [head('Review Studio','Compare original options at a readable scale.',button('All reviews',()=>page('reviews'))),reviewDetail(chosen)];
+  return [head('Review Studio','Compare options, grade work and record your preference.',button('New review',()=>reviewDialog(),{kind:'primary',symbol:'capture',disabled:!online||!data.projects.length})),section('Awaiting review',pending.length?pending.map(smallReview):empty('You’re caught up','New review options will appear here.',data.projects.length?null:el('a',{href:'#projects'},'Create a project first'))),section('Decided',decided.length?el('div',{class:'row-list'},decided.map(r=>el('article',{class:'row'},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('reviews',r.id),text:r.title}),el('p',{text:projectName(r.projectId)+' · '+(r.options.find(o=>o.id===r.decision?.optionId)?.label||'Recorded preference')+(r.decision?.grade?' · '+r.decision.grade:'')})),status('decided')))):empty('No decisions recorded','Choose a review to record your preference.'))];
+}
+function activity(){return [head('Activity','A chronological record of reported changes and evidence. Links are not independent verification.',button('Record event',()=>eventDialog(),{kind:'primary',symbol:'capture',disabled:!online})),eventList(sorted(data.events))];}
+function field(label,control,help=''){const id=control.id||'control-'+Math.random().toString(36).slice(2,10);control.id=id;control.setAttribute('aria-labelledby',id+'-label');return el('label',{class:'field',htmlFor:id},el('span',{id:id+'-label',text:label}),control,help?el('small',{text:help}):null);}
+function feedback(){return el('p',{class:'form-feedback',role:'alert'});}
+function projectSelect(name,value='',optional=false){return el('select',{name,required:!optional},optional?el('option',{value:'',text:'Unassigned',selected:!value}):el('option',{value:'',text:'Select a project',disabled:true,selected:!value}),data.projects.map(p=>el('option',{value:p.id,text:p.name,selected:p.id===value})));}
+function capture(){
+  const key='capture',d=dget(key), form=el('form',{class:'capture-form'});
+  const text=el('textarea',{name:'text',required:true,maxlength:4000,placeholder:'An idea, reminder, or question…',onInput:e=>dset(key,{text:e.target.value})},d.text||'');
+  const select=projectSelect('projectId',d.projectId||'',true);select.onchange=e=>dset(key,{projectId:e.target.value});
+  form.append(field('Note',text),field('Project (optional)',select),feedback(),el('div',{class:'submit-row'},el('button',{type:'submit',class:'primary',disabled:!online},'Save note')));
+  form.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(form);mutate('capture.create',{text:fd.get('text'),projectId:fd.get('projectId')||null},form,{key});});
+  const notes=sorted(data.captures);
+  const mobileAccent=el('select',{id:'mobile-accent',onChange:e=>setAccent(e.target.value)},['violet','blue','sage','amber'].map(v=>el('option',{value:v,selected:v===document.documentElement.dataset.accent,text:v[0].toUpperCase()+v.slice(1)})));
+  return [head('Capture','Save ideas and questions without changing your projects.'),form,section('Saved notes',notes.length?el('div',{class:'row-list'},notes.map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Write a note above to get started.')),el('section',{class:'settings-mobile'},field('Accent',mobileAccent))];
+}
+function render(){
+  nav(); connection();const main=$('main');main.setAttribute('aria-busy','false');
+  if(!data){main.replaceChildren(el('div',{class:'error-panel'},el('h1',{text:'Workbench is unavailable.'}),el('p',{text:problem||'Connecting to the workspace.'}),button('Try again',()=>load(),{kind:'primary',symbol:'refresh'})));return;}
+  const views={today,projects,reviews,activity,capture};main.replaceChildren(offlineBanner()||document.createTextNode(''),...views[current]());
+}
+function setFormFeedback(form,msg,error=true){const root=form.querySelector('.form-feedback');if(root){root.textContent=msg;root.classList.toggle('error',error);}}
+async function mutate(type,payload,form,{key='',close=false}={}){
+  if(!online||busy||!data){setFormFeedback(form,'Refresh the workspace before saving.');return;}
+  if(type==='review.decide'&&!payload.optionId){setFormFeedback(form,'Choose an option before recording a preference.');return;}
+  busy=true;requestSerial++;$('refresh').disabled=true;
+  const buttons=[...form.querySelectorAll('button[type=submit]')];buttons.forEach(b=>b.disabled=true);setFormFeedback(form,'Saving…',false);
+  try{
+    const r=await fetch('/api/actions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({revision:data.revision,type,payload}),signal:AbortSignal.timeout(12000)});
+    if(r.status===409){
+      setFormFeedback(form,'Another client updated this workspace. Nothing was saved. Refresh, check the changes and retry.');
+      busy=false;await load({quiet:true});
+      // Keep modal draft intact; on ordinary pages the fields are rebuilt from stored drafts.
+      if(form.isConnected)setFormFeedback(form,'Workspace refreshed. Check the latest data, then retry.');
+      toast('Conflict: workspace refreshed. Review the current state before retrying.',true);
+      return;
+    }
+    if(!r.ok){
+      let message='Could not save ('+r.status+').';
+      try{const j=await r.json();if(typeof j.error==='string')message=j.error.slice(0,220);}catch{}
+      setFormFeedback(form,message);return;
+    }
+    data=validateState(await r.json());problem='';online=true;if(key)drafts.delete(key);if(close)$('dialog').close();render();toast(type==='review.decide'?'Preference recorded.':'Saved.');
+  }catch(e){
+    setProblem(e.message||'Connection interrupted.');
+    setFormFeedback(form,'Save could not be confirmed. Refresh before retrying; check whether the change already arrived.');
+    const banner=offlineBanner();if(banner&&!$('main').querySelector('.offline-banner'))$('main').prepend(banner);
+    toast('Save could not be confirmed. Refresh before retrying.',true);
+  }finally{
+    busy=false;$('refresh').disabled=false;buttons.forEach(b=>b.disabled=!online);
+  }
+}
+function dialog(title,fields,type,makePayload){
+  const d=$('dialog'),form=el('form',{});
+  $('dialog-title').textContent=title;
+  form.append(...fields.filter(Boolean),feedback(),el('div',{class:'submit-row'},button('Cancel',()=>d.close()),el('button',{type:'submit',class:'primary',disabled:!online},'Save')));
+  form.addEventListener('submit',e=>{e.preventDefault();mutate(type,makePayload(new FormData(form)),form,{close:true});});
+  $('dialog-content').replaceChildren(form);d.showModal();
+}
+function input(name,value='',required=false,placeholder='',type='text',max=180){return el('input',{name,type,value,required,placeholder,maxlength:max,autocomplete:'off'});}
+function area(name,value='',required=false,placeholder='',max=2000){return el('textarea',{name,required,placeholder,maxlength:max,rows:3},value);}
+function projectDialog(){dialog('New project',[field('Name',input('name','',true,'Project name','text',120)),field('Description',area('description')),field('Objective',area('objective','',false,'What does success look like?',1000)),field('Source URL (optional)',input('sourceUrl','',false,'https://…','url',2048))],'project.create',f=>Object.fromEntries(f));}
+function workstreamDialog(w,pid=''){
+  const options=w?field('Status',el('select',{name:'status'},states.map(s=>el('option',{value:s,text:s[0].toUpperCase()+s.slice(1),selected:s===w.status})))):field('Project',projectSelect('projectId',pid));
+  dialog(w?'Update workstream':'New workstream',[options,!w?field('Title',input('title','',true,'','text',160)):null,field('Next step',area('nextStep',w?.nextStep||'',false,'',1000)),w?field('Evidence URL (optional)',input('evidenceUrl',w.evidenceUrl||'',false,'https://…','url',2048)):null],w?'workstream.update':'workstream.create',f=>w?{id:w.id,...Object.fromEntries(f)}:Object.fromEntries(f));
+}
+function reviewDialog(pid=''){
+  const container=el('div',{class:'review-option-fields'}),ids=[];
+  const option=id=>el('fieldset',{'data-option-id':id},el('legend',{text:'Option '+id.toUpperCase()}),field('Label',input('label-'+id,'',true,'Option '+id.toUpperCase(),'text',160)),field('Description',area('description-'+id,'',false,'',1000)),field('Preview URL (optional)',input('mediaUrl-'+id,'',false,'/assets/preview.svg or https://…','text',2048)));
+  function add(){if(ids.length>=12)return;const id=String.fromCharCode(97+ids.length);ids.push(id);container.append(option(id));update();}
+  function remove(){if(ids.length<=2)return;ids.pop();container.lastElementChild.remove();update();}
+  const addButton=button('Add option',add,{symbol:'capture'}),removeButton=button('Remove last',remove);
+  function update(){addButton.disabled=ids.length>=12;removeButton.disabled=ids.length<=2;}
+  add();add();
+  dialog('New review',[field('Project',projectSelect('projectId',pid)),field('Title',input('title','',true,'','text',160)),field('Description',area('description')),container,el('div',{class:'option-controls'},addButton,removeButton)],'review.create',f=>({projectId:f.get('projectId'),title:f.get('title'),description:f.get('description'),options:ids.map(id=>({id,label:f.get('label-'+id),description:f.get('description-'+id),mediaUrl:f.get('mediaUrl-'+id)}))}));
+}
+function eventDialog(){dialog('Record an event',[field('Project (optional)',projectSelect('projectId','',true)),field('Event type',input('type','note',true,'','text',80)),field('Summary',area('summary','',true,'',1000)),field('Evidence URL (optional)',input('evidenceUrl','',false,'https://…','url',2048))],'event.record',f=>({...Object.fromEntries(f),projectId:f.get('projectId')||null}));}
+function setAccent(v){if(!['violet','blue','sage','amber'].includes(v))v='violet';document.documentElement.dataset.accent=v;$('accent').value=v;const m=$('mobile-accent');if(m)m.value=v;try{localStorage.setItem('workbench-accent',v);}catch{}}
+try{setAccent(localStorage.getItem('workbench-accent')||'violet');}catch{setAccent('violet');}
+$('accent').addEventListener('change',e=>setAccent(e.target.value));
+$('refresh').append(icon('refresh'));$('refresh').addEventListener('click',()=>load());
+$('close-dialog').append(icon('close'));$('close-dialog').addEventListener('click',()=>$('dialog').close());
+window.addEventListener('hashchange',()=>{parseRoute();render();window.scrollTo(0,0);$('main').focus({preventScroll:true});});
+window.addEventListener('offline',()=>{setProblem('Network offline.');if(data&&!$('main').querySelector('.offline-banner'))$('main').prepend(offlineBanner());toast('Offline. Refresh when connected.',true);});
+parseRoute();nav();load({quiet:true});

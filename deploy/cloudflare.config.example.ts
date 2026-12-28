@@ -1,0 +1,25 @@
+import {bindings,defineConfig} from "cf/config";
+function required(key:string):string{
+ const value=process.env[key];
+ if(!value)throw new Error("Set "+key+" outside the public repository");
+ return value;
+}
+export default defineConfig({
+ worker:{
+  name:required("WORKBENCH_WORKER_NAME"),
+  entrypoint:"./server/worker.mjs",
+  compatibilityDate:"2026-12-28",
+  domains:[required("WORKBENCH_HOST")],
+  workersDev:false,
+  previewUrls:false,
+  assets:{runWorkerFirst:true,notFoundHandling:"none"},
+  env:{
+   ASSETS:bindings.assets(),
+   DB:bindings.d1({id:required("WORKBENCH_D1_ID")}),
+   WORKBENCH_HOST:bindings.text(required("WORKBENCH_HOST")),
+   ACCESS_ISSUER:bindings.text(required("ACCESS_ISSUER")),
+   ACCESS_AUDIENCE:bindings.text(required("ACCESS_AUDIENCE")),
+   OWNER_EMAIL:bindings.text(required("OWNER_EMAIL"))
+  }
+ }
+});

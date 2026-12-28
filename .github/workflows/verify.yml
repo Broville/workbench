@@ -1,0 +1,24 @@
+name: Verify
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: node --check web/app.js
+  native:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: zsh mac/build.sh
+      - run: mac/build/Workbench.app/Contents/MacOS/Workbench --self-test
+      - run: mac/build/Workbench.app/Contents/MacOS/Workbench --access-test

@@ -1,0 +1,158 @@
+import Cocoa
+import SwiftUI
+
+@MainActor func verify(_ result:@autoclosure()->Bool,_ label:String){
+    guard result() else{fputs("FAIL: \(label)\n",stderr);exit(1)};print("PASS: \(label)")
+}
+@MainActor func render<V:View>(_ v:V,_ name:String,_ w:CGFloat,_ h:CGFloat){
+    let renderer=ImageRenderer(content:v.frame(width:w,height:h).environment(\.proofRender,true).environment(\.colorScheme,.dark));renderer.scale=1.5
+    guard let im=renderer.nsImage,let tiff=im.tiffRepresentation,let rep=NSBitmapImageRep(data:tiff),let data=rep.representation(using:.png,properties:[:]) else{fatalError("render failed")}
+    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    print("Rendered \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
+}
+@MainActor func proofs(){
+    let m=WorkbenchStore(fixture:true)
+    render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
+    m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
+    m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900)
+    m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790)
+    m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
+    m.changeSection(.reviews);render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
+    print("Generic fixture views only; no live source, write or visible native window.")
+}
+@MainActor func coreTests(){
+    let ep=try! APIEndpoint("http://127.0.0.1:8765")
+    verify(ep.endpoint("state").absoluteString=="http://127.0.0.1:8765/api/state","loopback API route")
+    verify((try? APIEndpoint("http://example.com"))==nil,"unencrypted remote not accepted")
+    verify((try? APIEndpoint("https://person:secret@example.com"))==nil,"credentials in URL rejected")
+    let c=APIClient(base:ep,token:"test-token")
+    verify(c.request(ep.endpoint("state")).value(forHTTPHeaderField:"Authorization")=="Bearer test-token","token on configured origin")
+    verify(c.request(URL(string:"https://example.com/image.png")!).value(forHTTPHeaderField:"Authorization")==nil,"no bearer on other origin")
+    let jwtClient=APIClient(base:ep,token:"dummy.header.signature")
+    let jwtRequest=jwtClient.request(ep.endpoint("state"))
+    verify(jwtRequest.value(forHTTPHeaderField:"Cf-Access-Token")=="dummy.header.signature" && jwtRequest.value(forHTTPHeaderField:"Authorization")==nil,"JWT uses Cloudflare Access header, not bearer")
+    verify(jwtClient.request(URL(string:"https://example.com/image.png")!).value(forHTTPHeaderField:"Cf-Access-Token")==nil,"Access token never crosses origin")
+    verify(ep.media("/assets/map.png")?.absoluteString=="http://127.0.0.1:8765/assets/map.png","same-origin media")
+    verify(ep.media("file:///private/file")==nil && ep.media("javascript:alert(1)")==nil,"unsafe media blocked")
+    let encoded=try! JSONEncoder().encode(Fixtures.state)
+    verify(try! JSONDecoder().decode(WorkbenchState.self,from:encoded)==Fixtures.state,"contract roundtrip")
+    let m=WorkbenchStore(fixture:true)
+    verify(m.pending.count==2 && m.running.count==0 && m.stale.count==1,"stale derived — old running not live")
+    verify(!m.writable,"fixture cannot write")
+    m.changeSection(.projects);verify(m.selected=="p1","default project selection")
+    m.selectReview("r2");verify(m.section == .reviews && m.selected=="r2","review navigation")
+    let real=WorkbenchStore();verify(real.link == .disconnected && !real.writable && real.state.projects.isEmpty,"production starts empty and disconnected")
+    print("No network, secret storage, or writes in core test.")
+}
+@MainActor func accessTests()async {
+    let dir=FileManager.default.temporaryDirectory.appendingPathComponent("workbench-access-fixture-"+UUID().uuidString)
+    do{try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}catch{fatalError("fixture directory failed")}
+    defer{try? FileManager.default.removeItem(at:dir)}
+    func program(_ name:String,_ content:String)->URL{
+        let url=dir.appendingPathComponent(name)
+        do{try ("#!/bin/sh\n"+content+"\n").write(to:url,atomically:true,encoding:.utf8);try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:url.path)}catch{fatalError("fixture executable failed")}
+        return url
+    }
+    let base="https://example.com/branch"
+    let origin=try! AccessJWT.origin(base)
+    verify(origin.absoluteString=="https://example.com","sign-in targets HTTPS origin only")
+    verify((try? AccessJWT.origin("http://127.0.0.1:8765"))==nil,"HTTP sign-in rejected")
+    verify(AccessLogin.arguments(origin:origin)==["access","login","--no-verbose","https://example.com"],"official CLI invocation passes structured arguments")
+    let marker=dir.appendingPathComponent("private-home-marker")
+    let success=program("success",#"[ "$1" = access ] && [ "$2" = login ] && [ "$3" = --no-verbose ] && [ "$4" = https://example.com ] || exit 2; mkdir -p "$HOME/.cloudflared"; printf 'synthetic-cache' > "$HOME/.cloudflared/test-token"; printf '%s' "$HOME" > "# + "'" + marker.path + "'" + #"; printf 'dummy.header.signature\n'"#)
+    do{let t=try await AccessLogin().signIn(base:base,executable:success,timeout:2);verify(t=="dummy.header.signature" && AccessJWT.looksValid(t),"fake executable returns validated JWT")}
+    catch{fatalError("successful synthetic login failed")}
+    let temporaryHome=(try? String(contentsOf:marker,encoding:.utf8)) ?? ""
+    verify(!temporaryHome.isEmpty && temporaryHome != FileManager.default.homeDirectoryForCurrentUser.path && !FileManager.default.fileExists(atPath:temporaryHome),"isolated CLI cache cleaned without touching regular home")
+    let failed=program("failure","printf 'SENSITIVE_STDERR_SENTINEL\\n' >&2; printf 'SENSITIVE_STDOUT_SENTINEL\\n'; exit 1")
+    do{_ = try await AccessLogin().signIn(base:base,executable:failed,timeout:2);verify(false,"nonzero exit must fail")}
+    catch{verify((error as? AccessLoginError) == .failed && !error.localizedDescription.contains("SENSITIVE"),"nonzero exit reports sanitized error")}
+    let invalid=program("invalid","printf 'not-a-token\\n'")
+    do{_ = try await AccessLogin().signIn(base:base,executable:invalid,timeout:2);verify(false,"invalid output must fail")}
+    catch{verify((error as? AccessLoginError) == .invalidToken,"invalid output rejected")}
+    let sleeper=program("sleep","exec /bin/sleep 5")
+    let start=ProcessInfo.processInfo.systemUptime
+    do{_ = try await AccessLogin().signIn(base:base,executable:sleeper,timeout:0.12);verify(false,"slow process must time out")}
+    catch{verify((error as? AccessLoginError) == .timeout && ProcessInfo.processInfo.systemUptime-start<2.5,"timeout terminates helper")}
+    let helper=AccessLogin()
+    let task=Task{try await helper.signIn(base:base,executable:sleeper,timeout:5)}
+    try? await Task.sleep(nanoseconds:100_000_000);task.cancel()
+    do{_ = try await task.value;verify(false,"cancelled process must fail")}
+    catch{verify((error as? AccessLoginError) == .cancelled,"task cancellation ends helper")}
+    do{_ = try await AccessLogin().signIn(base:base,executable:dir.appendingPathComponent("notfound"),timeout:2);verify(false,"missing executable must fail")}
+    catch{verify((error as? AccessLoginError) == .startFailed,"process launch failure sanitized")}
+    let normalQuit=AccessLogin()
+    let quitting=Task{try await normalQuit.signIn(base:base,executable:sleeper,timeout:5)}
+    try? await Task.sleep(nanoseconds:100_000_000);AccessLogin.cancelAllAndWait()
+    do{_ = try await quitting.value;verify(false,"normal quit must end pending sign-in")}
+    catch{verify((error as? AccessLoginError) == .cancelled,"normal app quit cancels active helper")}
+    print("Cloudflare auth tests used only temporary synthetic local executables; no real login, browser, network, credentials, or token logs.")
+}
+@MainActor func liveTest(_ base:String)async{
+    let m=WorkbenchStore()
+    await m.configure(base,"")
+    verify(m.writable && !m.state.projects.isEmpty,"actual service state GET")
+    let before=m.state.revision
+    let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
+    verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
+    guard let r=m.state.reviews.first(where:{$0.status=="pending"}),let option=r.options.first else{fatalError("pending fixture required")}
+    let second=WorkbenchStore();await second.configure(base,"")
+    let decided=await m.write("review.decide",["id":r.id,"optionId":option.id,"grade":"A-","notes":"Native integration fixture only"])
+    verify(decided && m.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","actual decision POST")
+    let conflict=await second.write("capture.create",["text":"Stale client must not save","projectId":NSNull()])
+    verify(!conflict && second.showConflict && !second.state.captures.contains{$0.text=="Stale client must not save"} && second.state.revision==m.state.revision,"409 refresh without retry or stale write")
+    let project=await m.write("project.create",["name":"Native fixture project","description":"Test","objective":"Test","sourceUrl":""])
+    verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
+    guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
+    let work=await m.write("workstream.create",["projectId":p.id,"title":"Native fixture workstream","nextStep":"Verify"])
+    verify(work && m.state.workstreams.contains{$0.title=="Native fixture workstream"},"workstream create POST")
+    guard let w=m.state.workstreams.first(where:{$0.title=="Native fixture workstream"}) else{fatalError("expected workstream")}
+    let update=await m.write("workstream.update",["id":w.id,"status":"verified","nextStep":"Done","evidenceUrl":"https://example.com/evidence"])
+    verify(update && m.state.workstreams.first{$0.id==w.id}?.status=="verified","workstream update POST")
+    let createReview=await m.write("review.create",["projectId":p.id,"title":"Native review fixture","description":"Test","options":[["id":"a","label":"A","description":"First","mediaUrl":""],["id":"b","label":"B","description":"Second","mediaUrl":""]]])
+    verify(createReview && m.state.reviews.contains{$0.title=="Native review fixture" && $0.options.count==2},"review create POST")
+    print("Actual shared-contract integration verified against isolated generic fixture service.")
+}
+@MainActor func hiddenSmoke(_ base:String)async{
+    let app=NSApplication.shared;app.setActivationPolicy(.prohibited)
+    let m=WorkbenchStore();await m.configure(base,"")
+    verify(m.link == .connected && !m.state.projects.isEmpty,"native hidden window connected to isolated real service")
+    m.changeSection(.reviews)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1360,height:900),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+    let hosting=NSHostingView(rootView:RootView(m:m));window.contentView=hosting;hosting.layoutSubtreeIfNeeded()
+    verify(!window.isVisible && hosting.bounds.width>0,"actual native hosting view layout without showing window")
+    if let o=m.state.reviews.first?.options.first, !o.mediaUrl.isEmpty {
+        do{let data=try await m.client().image(o.mediaUrl)
+            verify(NSImage(data:data) != nil,"native API candidate image fetched and decoded")
+        }catch{fatalError("media preview check: "+error.localizedDescription)}
+    }
+    window.contentView=nil;window.close()
+}
+@MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{
+    let m=WorkbenchStore(persist:true)
+    var window:NSWindow!
+    var item:NSStatusItem?
+    func applicationDidFinishLaunching(_ note:Notification){
+        window=NSWindow(contentRect:NSRect(x:0,y:0,width:1360,height:900),styleMask:[.titled,.resizable,.closable,.miniaturizable],backing:.buffered,defer:false)
+        window.title="Workbench";window.minSize=NSSize(width:1050,height:700);window.isReleasedWhenClosed=false;window.center()
+        window.contentView=NSHostingView(rootView:RootView(m:m));window.delegate=self
+        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        if let b=status.button{let image=NSImage(systemSymbolName:"wrench.adjustable.fill",accessibilityDescription:"Open Workbench");image?.isTemplate=true;b.image=image;b.imagePosition = .imageOnly;b.toolTip="Open Workbench";b.target=self;b.action=#selector(show)}
+        item=status
+        let menu=NSMenu();let app=NSMenuItem();menu.addItem(app);let sub=NSMenu();sub.addItem(withTitle:"Open Workbench",action:#selector(show),keyEquivalent:"");sub.addItem(withTitle:"Quit Workbench",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");app.submenu=sub;NSApp.mainMenu=menu
+        show();Task{await m.refresh()}
+    }
+    @objc func show(){window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
+    func applicationWillTerminate(_ note:Notification){AccessLogin.cancelAllAndWait();if let item{NSStatusBar.system.removeStatusItem(item)}}
+}
+@main struct Entry {
+    @MainActor static func main()async{
+        let args=CommandLine.arguments
+        if args.contains("--self-test"){coreTests();return}
+        if args.contains("--access-test"){await accessTests();return}
+        if let i=args.firstIndex(of:"--live-test"),args.count>i+1{await liveTest(args[i+1]);return}
+        if let i=args.firstIndex(of:"--hidden-smoke"),args.count>i+1{await hiddenSmoke(args[i+1]);return}
+        if args.contains("--render-proofs"){let a=NSApplication.shared;a.setActivationPolicy(.prohibited);proofs();return}
+        let a=NSApplication.shared;let delegate=Delegate();a.delegate=delegate;a.setActivationPolicy(.regular);a.run()
+    }
+}

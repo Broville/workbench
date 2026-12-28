@@ -1,0 +1,42 @@
+# Workbench
+
+A private decision and workstream console for people who work with agents, collaborators, and automation. An open-source product, not a public data service. The implementation is neutral toward user, agent, model, and project provider.
+
+## Why
+
+Workbench tracks the decisions that need a person, the work in motion, and the evidence behind a result. It does not replace your issue tracker, source control, documents, or chat history. It records preferences and outcomes, never treats a review selection as permission to execute a privileged action.
+
+- **Today** — decisions, blockers, live/recently reported work.
+- **Projects** — objective, linked workstreams, source links.
+- **Review Studio** — labeled visual choices, one selection, grade and notes.
+- **Activity** — revisioned audit events with source/evidence links.
+- **Capture** — quick ideas connected to a project or unassigned inbox.
+
+## Quickstart
+
+Requires Node.js 22+. No third-party runtime packages for the local service.
+```sh
+npm test
+npm run demo
+```
+Open `http://127.0.0.1:8765` for a **fictional demo**. The demo data is isolated in `.tmp/demo.json`. Start empty with `npm start`; choose an absolute private state path using `--data` or `WORKBENCH_DATA`. The loopback server is intentionally not reachable from the network. It rejects untrusted Host/Origin values and never executes commands from action payloads. Back up the state file (owner-only permissions recommended). Stop the demo before starting the empty instance on the same port.
+
+A native SwiftUI macOS client uses the same HTTP API; see [macOS client](mac/README.md). The mobile-first web client is served by the same backend, not a separate data silo.
+
+## Data and adapters
+
+[API contract](docs/api.md) is the integration boundary. Human reports, agent outputs and provider webhooks can be transformed into validated actions. `scripts/workbench.mjs state` reads the current revision; `scripts/workbench.mjs action path/to/action.json` writes only a supported action (see API docs). The CLI uses an explicit endpoint and optionally an authorization token from its environment; never put tokens in the repository.
+
+Project/workstream status is a report, not omniscient monitoring. A claimed "verified" result should include a source link. No automatic provider sync, privileged execution, remote shell, AI inference, account scraping, or broad access to existing conversations in v0.1. Provider-specific adapters are future extensions; each must be explicitly configured with least privilege and deduplicated event IDs.
+
+## Deployment
+
+Run a personal local instance or create a separately gated remote deployment. The [Cloudflare adapter](docs/deployment.md) uses a D1 compare-and-swap update and requires a cryptographically verified Access JWT with the expected hostname, audience, issuer and owner email. This first release is one owner per instance, not a hosted multi-tenant SaaS. Never put an owner's config, credentials, or project data in a source repo. Do not deploy with public bypass, aliases or unauthenticated asset routes. Use a private test instance before real data.
+
+## Roadmap
+
+Next: native sign-in via managed OAuth; private uploads; explicit agent reporting adapters; GitHub issue and release webhook ingestion; stale-work detection; per-option comparison and richer review revision history. Build these only against real end-to-end workflow tests.
+
+License: MIT. Generic sample maps and icon artwork are included solely as fictional demonstration assets; no private project data or credentials are distributed.
+
+Agent authors can adopt the optional [Workbench reporting protocol](skills/workbench/SKILL.md) with any toolchain. It is deliberately a data contract rather than a model vendor or agent runtime.

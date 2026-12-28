@@ -1,0 +1,383 @@
+import SwiftUI
+import AppKit
+
+struct RootView:View {
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.proofRender) var proof
+    var body:some View{
+        VStack(spacing:0){
+            header
+            HStack(spacing:0){
+                Sidebar(m:m).frame(width:175)
+                Rectangle().fill(P.stroke).frame(width:1)
+                MiddlePane(m:m).frame(width:255)
+                Rectangle().fill(P.stroke).frame(width:1)
+                detail.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }.frame(maxHeight:.infinity)
+            footer
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
+        .sheet(isPresented:$m.settingsOpen){ConnectionSheet(m:m)}
+        .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text("Another client changed the revision. The server state was refreshed. Review the change and decide whether to submit again.")}
+    }
+    var header:some View{
+        HStack(spacing:14){
+            HStack(spacing:8){Image(systemName:"wrench.adjustable.fill").font(.system(size:17,weight:.medium));Text("WORKBENCH").font(.system(size:15,weight:.heavy,design:.monospaced)).tracking(0.8)}
+            Text(" / ").foregroundStyle(P.dim);Text(m.section.rawValue).font(.system(size:13,weight:.medium)).foregroundStyle(P.muted)
+            Spacer()
+            if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
+            else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
+            ButtonP(title:"Refresh",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}
+            ButtonP(title:"Connection",icon:"gearshape"){m.settingsOpen=true}
+        }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
+    }
+    var footer:some View{
+        HStack(spacing:9){Circle().fill(m.link == .connected ? P.green:P.amber).frame(width:6,height:6);Text(m.message).font(.system(size:11,weight:.medium)).lineLimit(2)
+            Spacer();if let synced=m.lastSynced{Text("Last sync \(synced.formatted(date:.omitted,time:.shortened))").caption()}
+            Text(m.fixture ? "Illustrative state":m.link == .connected ? "Revision \(m.state.revision)":"No verified connection").caption()
+        }.padding(.horizontal,16).padding(.vertical,11).background(P.side).overlay(Rectangle().fill(P.stroke).frame(height:1),alignment:.top)
+    }
+    @ViewBuilder var detail:some View{
+        switch m.section {
+        case .today:TodayDetail(m:m)
+        case .projects:if let p=m.state.projects.first(where:{$0.id==m.selected}){ProjectDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"folder",title:"Select a project",detail:"Connect to a Workbench service or create a project when connected.")}
+        case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){ReviewDetail(m:m,r:r).id(r.id)}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
+        case .activity:if let e=m.state.events.first(where:{$0.id==m.selected}){EventDetail(m:m,event:e)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
+        case .capture:CaptureDetail(m:m)
+        }
+    }
+}
+struct Sidebar:View {
+    @ObservedObject var m:WorkbenchStore
+    var body:some View{
+        VStack(alignment:.leading,spacing:13){
+            LabelCaps(value:"Workspace")
+            ForEach(Section.allCases){s in
+                Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && !m.pending.isEmpty{Text("\(m.pending.count)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
+            }
+            Spacer()
+            VStack(alignment:.leading,spacing:7){LabelCaps(value:"Source");Text(m.fixture ? "Example state":m.link == .connected ? "Local service":"Disconnected").font(.system(size:12,weight:.semibold));Text("Reported status is not independent verification.").caption().fixedSize(horizontal:false,vertical:true)}.padding(9).background(P.pane,in:RoundedRectangle(cornerRadius:6))
+        }.padding(12).background(P.side)
+    }
+}
+struct MiddlePane:View{
+    @ObservedObject var m:WorkbenchStore
+    @State private var showProject=false
+    @State private var showReview=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:0){
+            HStack{VStack(alignment:.leading,spacing:4){LabelCaps(value:"Browse");Text(m.section.rawValue).font(.system(size:19,weight:.semibold))};Spacer()
+                if m.section == .projects{ButtonP(title:"New",icon:"plus",disabled:!m.writable){showProject=true}}
+                if m.section == .reviews{ButtonP(title:"New",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showReview=true}}
+            }.padding(14)
+            Rectangle().fill(P.stroke).frame(height:1)
+            FlowScroll{
+                VStack(alignment:.leading,spacing:8){
+                    switch m.section{
+                    case .today:
+                        metric("Pending reviews",m.pending.count,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        metric("Reported running",m.running.count,"play.circle",P.green){m.changeSection(.projects)}
+                        metric("Needs check",m.stale.count+m.blockers.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
+                        metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
+                    case .projects:
+                        ForEach(m.state.projects){p in row(p.name,p.objective,p.status,p.id)}
+                    case .reviews:
+                        ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
+                    case .activity:
+                        ForEach(m.state.events.sorted{$0.createdAt>$1.createdAt}){e in row(e.summary,Stamp.display(e.createdAt),nil,e.id)}
+                    case .capture:
+                        ButtonP(title:"New capture",icon:"plus"){m.selected=nil}
+                        ForEach(m.state.captures.sorted{$0.createdAt>$1.createdAt}){c in row(c.text,m.projectName(c.projectId),nil,c.id)}
+                    }
+                }.padding(11)
+            }
+            if m.link != .connected && !m.fixture{Text("No live connection. Data may be stale.").caption().padding(12)}
+        }.background(P.pane).sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}
+    }
+    func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,action:@escaping()->Void)->some View{
+        Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain)
+    }
+    func row(_ title:String,_ sub:String,_ status:String?,_ id:String)->some View{
+        Button{m.selected=id}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).accessibilityLabel(title)
+    }
+}
+struct TodayDetail:View {
+    @ObservedObject var m:WorkbenchStore
+    var body:some View{FlowScroll{
+        VStack(alignment:.leading,spacing:18){
+            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Command center / overview");Text("Today").font(.system(size:29,weight:.semibold));Text("Review decisions, check evidence, and keep work moving.").small()}
+            if m.link != .connected && !m.fixture {
+                Card{VStack(alignment:.leading,spacing:10){Text("Connect to Workbench").font(.system(size:18,weight:.semibold));Text("No source has been verified. Connect before reading or writing tasks.").small();ButtonP(title:"Configure connection",icon:"gearshape",prominent:true){m.settingsOpen=true}}.frame(maxWidth:.infinity,alignment:.leading)}
+            }
+            heading("Waiting for your decision","Pending reviews · not approvals to deploy")
+            if m.pending.isEmpty{Text("No pending reviews in the currently loaded state.").small()}
+            ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
+            heading("Needs attention","Blocked, waiting or stale reported work")
+            if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
+            ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))").caption()};Spacer();Badge(value:w.stale ? "stale":w.status);ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
+            heading("Recent activity","Latest reported events")
+            ForEach(Array(m.state.events.sorted{$0.createdAt>$1.createdAt}.prefix(3))){e in HStack{Text(e.summary).font(.system(size:13));Spacer();Text(Stamp.display(e.createdAt)).caption()}.padding(.vertical,6)}
+        }.padding(24)
+    }}
+    func heading(_ title:String,_ sub:String)->some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:18,weight:.semibold));Text(sub).caption()}}
+}
+struct MediaView:View{
+    @ObservedObject var m:WorkbenchStore
+    let option:ReviewOption
+    @State var image:NSImage?
+    @State var error=""
+    @State var allowExternal=false
+    var external:Bool{
+        guard let client=try? m.client(),let url=client.base.media(option.mediaUrl) else{return false}
+        return !client.base.sameOrigin(url)
+    }
+    var body:some View{
+        ZStack{
+            P.pane
+            if m.fixture,option.mediaUrl.contains("/assets/"){MapProof(dark:option.id=="b")}
+            else if let image{Image(nsImage:image).resizable().scaledToFit().padding(5)}
+            else if external && !allowExternal{VStack(spacing:8){Text("External preview").small();ButtonP(title:"Load image",icon:"arrow.down.circle"){allowExternal=true;Task{await load()}}}}
+            else {VStack(spacing:8){Image(systemName:"photo").font(.system(size:27,weight:.light)).foregroundStyle(P.dim);Text(option.mediaUrl.isEmpty ? "No media supplied":error.isEmpty ? "Loading preview…":error).small().multilineTextAlignment(.center)}.padding(14)}
+        }.frame(height:230).clipShape(RoundedRectangle(cornerRadius:5)).task(id:option.mediaUrl){await load()}
+    }
+    func load()async{
+        guard !m.fixture,!option.mediaUrl.isEmpty,(!external || allowExternal) else{return};image=nil;error=""
+        do{let data=try await m.client().image(option.mediaUrl);guard let img=NSImage(data:data),img.size.width>0,img.size.height>0,img.size.width<=8192,img.size.height<=8192,img.size.width*img.size.height<=32_000_000 else{throw APIError.invalidResponse};image=img}
+        catch{self.error="Preview unavailable · "+error.localizedDescription}
+    }
+}
+struct ReviewDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let r:Review
+    @Environment(\.proofRender) var proof
+    @State var chosen=""
+    @State var grade=""
+    @State var notes=""
+    @State var warning=""
+    init(m:WorkbenchStore,r:Review){
+        self.m=m;self.r=r
+        _chosen=State(initialValue:m.fixture && r.id=="r1" ? "a":r.decision?.optionId ?? "")
+        _grade=State(initialValue:m.fixture && r.id=="r1" ? "A-":"")
+        _notes=State(initialValue:m.fixture && r.id=="r1" ? "Clear route hierarchy. Keep the lighter contours.":"")
+    }
+    let grades=["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D","F"]
+    var body:some View{
+        FlowScroll{
+            VStack(alignment:.leading,spacing:16){
+                HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));Text(r.description).small().fixedSize(horizontal:false,vertical:true)};Spacer();Badge(value:r.status)}
+                HStack{LabelCaps(value:"Compare candidates");Spacer();Text("Select an option to record your decision").caption()}
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:12),GridItem(.flexible(),spacing:12)],alignment:.leading,spacing:12){ForEach(r.options){o in candidate(o)}}
+                if let decision=r.decision{Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Recorded decision");Text(r.options.first{$0.id==decision.optionId}?.label ?? decision.optionId).font(.system(size:18,weight:.semibold));Text("Grade: "+(decision.grade.isEmpty ? "Not graded":decision.grade)).small();Text(decision.notes).small();Text(Stamp.display(decision.createdAt)).caption()}.frame(maxWidth:.infinity,alignment:.leading)}}
+                else if r.status=="pending" {decisionPanel}
+                Text("Review decisions record feedback only; they do not authorize deployment or tool execution.").caption()
+            }.padding(24)
+        }.onAppear{if chosen.isEmpty{chosen=r.decision?.optionId ?? ""}}
+    }
+    func candidate(_ o:ReviewOption)->some View{
+        let selected=chosen==o.id || r.decision?.optionId==o.id
+        return Button{if r.status=="pending"{chosen=o.id}}label:{
+            VStack(alignment:.leading,spacing:9){
+                HStack{Text(o.label).font(.system(size:14,weight:.semibold));Spacer();if selected{Image(systemName:"checkmark.circle.fill").foregroundStyle(P.accentText)}else{Image(systemName:"circle").foregroundStyle(P.dim)}}
+                MediaView(m:m,option:o)
+                Text(o.description).small().lineLimit(3)
+                if selected{Badge(value:"Selected",tint:P.accentText)}
+            }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(selected ? P.accent.opacity(0.09):P.card,in:RoundedRectangle(cornerRadius:8)).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(selected ? P.accent:P.stroke,lineWidth:selected ? 2:1))
+        }.buttonStyle(.plain).accessibilityLabel(o.label+(selected ? ", selected":""))
+    }
+    var decisionPanel:some View{
+        Card{
+            VStack(alignment:.leading,spacing:12){
+                HStack{Text("Your decision").font(.system(size:17,weight:.semibold));Spacer();Text(chosen.isEmpty ? "Choose a candidate":r.options.first{$0.id==chosen}?.label ?? "").foregroundStyle(P.accentText).font(.system(size:12,weight:.semibold))}
+                LabelCaps(value:"Grade (optional)")
+                HStack(spacing:4){ForEach(grades,id:\.self){g in Button{grade=g}label:{Text(g.isEmpty ? "—":g).font(.system(size:11,weight:.semibold,design:.monospaced)).frame(maxWidth:.infinity).padding(.vertical,8).foregroundStyle(grade==g ? P.accentText:P.muted).background(grade==g ? P.accent.opacity(0.14):P.bg,in:RoundedRectangle(cornerRadius:5)).overlay(RoundedRectangle(cornerRadius:5).strokeBorder(grade==g ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).accessibilityLabel(g.isEmpty ? "No grade":g)}}
+                LabelCaps(value:"Notes")
+                if proof{Text(notes.isEmpty ? "What works? What should change?":notes).small().frame(maxWidth:.infinity,minHeight:65,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:5))}
+                else{TextEditor(text:$notes).font(.system(size:13)).scrollContentBackground(.hidden).frame(minHeight:67,maxHeight:110).padding(6).background(P.bg,in:RoundedRectangle(cornerRadius:5)).accessibilityLabel("Decision notes")}
+                HStack{Text(m.writable ? "Saves to the shared service":m.fixture ? "Fixture · writes disabled":"Disconnected · writes disabled").caption();Spacer();ButtonP(title:"Record decision",icon:"checkmark",prominent:true,disabled:chosen.isEmpty || !m.writable){Task{if await m.write("review.decide",["id":r.id,"optionId":chosen,"grade":grade,"notes":notes]){warning=""}}}}
+            }
+        }
+    }
+}
+
+struct ProjectDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let p:Project
+    @State var newWork=false
+    var body:some View{FlowScroll{
+        VStack(alignment:.leading,spacing:17){
+            HStack{VStack(alignment:.leading,spacing:6){LabelCaps(value:"Project / \(p.id)");Text(p.name).font(.system(size:29,weight:.semibold));Text(p.description).small()};Spacer();Badge(value:p.status)}
+            Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold));if !p.sourceUrl.isEmpty{ButtonP(title:"Open source",icon:"arrow.up.right.square"){m.openURL(p.sourceUrl)}}}.frame(maxWidth:.infinity,alignment:.leading)}
+            HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
+            ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}
+            Text("Reviews").font(.system(size:18,weight:.semibold))
+            ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
+            Text("Workstream statuses are reported by the service. A stale running report needs checking; links are evidence pointers, not verification.").caption()
+        }.padding(24)
+    }.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}}
+}
+struct WorkstreamCard:View{
+    @ObservedObject var m:WorkbenchStore
+    let w:Workstream
+    @State var editing=false
+    var body:some View{Card{
+        VStack(alignment:.leading,spacing:9){
+            HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:w.stale ? "stale":w.status)}
+            Text(w.nextStep).small()
+            HStack{Text("Reported \(Stamp.display(w.updatedAt))").caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable){editing=true}}
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }.sheet(isPresented:$editing){WorkEdit(m:m,w:w)}}
+}
+struct EventDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    let event:Event
+    var body:some View{VStack(alignment:.leading,spacing:18){
+        LabelCaps(value:"Activity / Reported event")
+        Text(event.summary).font(.system(size:28,weight:.semibold))
+        Text(event.type).font(.system(size:12,design:.monospaced)).foregroundStyle(P.accentText)
+        Card{VStack(alignment:.leading,spacing:12){Text(m.projectName(event.projectId)).font(.system(size:15,weight:.semibold));Text(Stamp.display(event.createdAt)).small();if !event.evidenceUrl.isEmpty{ButtonP(title:"Open evidence",icon:"arrow.up.right.square"){m.openURL(event.evidenceUrl)}}else{Text("No evidence link supplied.").caption()}}.frame(maxWidth:.infinity,alignment:.leading)}
+        Text("This is a reported event, not independent verification of completed work.").caption();Spacer()
+    }.padding(24).frame(maxWidth:.infinity,alignment:.leading)}
+}
+struct CaptureDetail:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.proofRender) var proof
+    @State var text=""
+    @State var project=""
+    var body:some View{FlowScroll{
+        VStack(alignment:.leading,spacing:18){
+            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small()}
+            Card{
+                VStack(alignment:.leading,spacing:12){
+                    LabelCaps(value:"Note")
+                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:110,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
+                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:115).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
+                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any]){text="";project="";m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}
+                }
+            }
+            if let capture=m.state.captures.first(where:{$0.id==m.selected}){Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+Stamp.display(capture.createdAt)).small()}.frame(maxWidth:.infinity,alignment:.leading)}}
+            Text("Captures are stored only after the service confirms the save.").caption()
+        }.padding(24)
+    }}
+}
+struct SheetShell<Content:View>:View{
+    let title:String;let help:String;@ViewBuilder var content:()->Content
+    var body:some View{VStack(alignment:.leading,spacing:15){Text(title).font(.system(size:24,weight:.semibold));Text(help).small().fixedSize(horizontal:false,vertical:true);content()}.padding(24).frame(width:500).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)}
+}
+struct ConnectionSheet:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.dismiss) var dismiss
+    @State var base=""
+    @State var token=""
+    @State var validation=""
+    @State var loginTask:Task<Void,Never>?
+    @State var login:AccessLogin?
+    @State var signingIn=false
+    @State var connecting=false
+    @State var initialized=false
+    @State var boundBase=""
+    var canUseCloudflare:Bool{(try? AccessJWT.origin(base)) != nil}
+    var installed:Bool{AccessLogin.installed() != nil}
+    var body:some View{SheetShell(title:"Connect to Workbench",help:"Choose your service. Cloudflare sign-in opens the official browser flow only when you click the button."){
+        TextField("Base URL",text:$base).textFieldStyle(.roundedBorder).disabled(signingIn || connecting)
+        HStack(spacing:10){
+            ButtonP(title:signingIn ? "Waiting for browser…":"Sign in with Cloudflare",icon:"lock.shield",prominent:true,disabled:!canUseCloudflare || !installed || signingIn || connecting || m.busy){signIn()}
+            if signingIn {ButtonP(title:"Cancel sign-in"){cancelLogin()}}
+        }
+        if !installed{Text("Cloudflared is optional and was not found. Use the manual token field below.").caption()}
+        else if signingIn{Text("Complete sign-in in your browser. This window will wait up to 3 minutes.").caption()}
+        else{Text("Requires an HTTPS origin. The returned token stays in this session only.").caption()}
+        Divider()
+        SecureField("Optional bearer / Access JWT",text:$token).textFieldStyle(.roundedBorder).disabled(signingIn || connecting)
+        if !validation.isEmpty{Text(validation).foregroundStyle(P.red).font(.system(size:12))}
+        Text("No token in source, URLs, logs or stored preferences. Opening Workbench refreshes the configured service; later refreshes are manual.").caption()
+        HStack{
+            ButtonP(title:"Cancel",disabled:connecting){cancelLogin();dismiss()}
+            Spacer()
+            ButtonP(title:"Connect manually",prominent:true,disabled:m.busy || signingIn || connecting){connect()}
+        }
+    }.onAppear{base=m.baseURL;boundBase=m.baseURL;token=m.token;initialized=true}
+      .onChange(of:base){old,new in
+          guard initialized else{return}
+          if let a=try? APIEndpoint(boundBase),let b=try? APIEndpoint(new),a.sameOrigin(b.url){boundBase=new;return}
+          token="";boundBase=new
+      }
+      .onDisappear{cancelLogin()}
+    }
+    func signIn(){
+        guard canUseCloudflare,installed,!signingIn,!connecting else{return}
+        let helper=AccessLogin(),destination=base
+        login=helper;signingIn=true;validation=""
+        loginTask=Task{@MainActor in
+            defer{if login === helper{signingIn=false;login=nil;loginTask=nil}}
+            do{
+                let jwt=try await helper.signIn(base:destination)
+                guard !Task.isCancelled,login === helper,base==destination else{return}
+                token=jwt;signingIn=false;connecting=true
+                await m.configure(destination,jwt)
+                connecting=false
+                if m.link == .connected {dismiss()}else{validation="Sign-in completed, but the service did not connect. Check the address and Access policy, or retry."}
+            }catch{
+                guard !Task.isCancelled,login === helper else{return}
+                validation=(error as? AccessLoginError)?.localizedDescription ?? "Cloudflare sign-in did not complete."
+            }
+        }
+    }
+    func cancelLogin(){
+        login?.cancel();loginTask?.cancel();login=nil;loginTask=nil;signingIn=false
+    }
+    func connect(){
+        do{_ = try APIEndpoint(base);connecting=true;validation=""
+            Task{@MainActor in await m.configure(base,token);connecting=false
+                if m.link == .connected{dismiss()}else{validation="Could not connect. Check the service address and token."}
+            }
+        }catch{validation=error.localizedDescription}
+    }
+}
+struct ProjectCreate:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.dismiss) var dismiss
+    @State var name="";@State var desc="";@State var objective="";@State var source=""
+    var body:some View{SheetShell(title:"New project",help:"Record a project and its objective in the shared service."){
+        TextField("Project name",text:$name);TextField("Description",text:$desc);TextField("Objective",text:$objective);TextField("Source URL (optional)",text:$source)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create project",prominent:true,disabled:!m.writable || name.isEmpty){Task{if await m.write("project.create",["name":name,"description":desc,"objective":objective,"sourceUrl":source]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder)}
+}
+struct WorkCreate:View{
+    @ObservedObject var m:WorkbenchStore
+    let project:Project
+    @Environment(\.dismiss) var dismiss
+    @State var title="";@State var next=""
+    var body:some View{SheetShell(title:"New workstream",help:"Creates a reported workstream; no work or tool execution is initiated."){
+        TextField("Workstream title",text:$title);TextField("Next step",text:$next)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create",prominent:true,disabled:!m.writable || title.isEmpty){Task{if await m.write("workstream.create",["projectId":project.id,"title":title,"nextStep":next]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder)}
+}
+struct WorkEdit:View{
+    @ObservedObject var m:WorkbenchStore
+    let w:Workstream
+    @Environment(\.dismiss) var dismiss
+    @State var status="queued";@State var next="";@State var evidence=""
+    var body:some View{SheetShell(title:"Update workstream",help:"Report the current status and evidence pointer. No independent verification is implied."){
+        Picker("Reported status",selection:$status){ForEach(["queued","running","waiting","blocked","verified","paused"],id:\.self){Text($0.capitalized).tag($0)}}
+        TextField("Next step",text:$next);TextField("Evidence URL (optional)",text:$evidence)
+        Text("A link is an evidence pointer, not proof by itself.").caption()
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save update",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.update",["id":w.id,"status":status,"nextStep":next,"evidenceUrl":evidence]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder).onAppear{status=w.status;next=w.nextStep;evidence=w.evidenceUrl}}
+}
+
+
+struct ReviewCreate:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.dismiss) var dismiss
+    @State var project="";@State var title="";@State var description=""
+    @State var a="";@State var ad="";@State var am=""
+    @State var b="";@State var bd="";@State var bm=""
+    var body:some View{SheetShell(title:"New comparison",help:"Create a two-option review with labels, notes and optional image links. This does not execute a task."){
+        Picker("Project",selection:$project){ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}
+        TextField("Review title",text:$title);TextField("Description",text:$description)
+        LabelCaps(value:"Candidate A");TextField("Label",text:$a);TextField("Description",text:$ad);TextField("Media URL (optional)",text:$am)
+        LabelCaps(value:"Candidate B");TextField("Label",text:$b);TextField("Description",text:$bd);TextField("Media URL (optional)",text:$bm)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create review",prominent:true,disabled:!m.writable || project.isEmpty || title.isEmpty || a.isEmpty || b.isEmpty){Task{
+            if await m.write("review.create",["projectId":project,"title":title,"description":description,"options":[["id":"a","label":a,"description":ad,"mediaUrl":am],["id":"b","label":b,"description":bd,"mediaUrl":bm]]]){dismiss()}
+        }}}
+    }.textFieldStyle(.roundedBorder).onAppear{project=m.state.projects.first?.id ?? ""}}
+}

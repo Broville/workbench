@@ -1,0 +1,49 @@
+import http from "node:http";
+import { mkdir,readFile,writeFile,rename,stat } from "node:fs/promises";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {applyAction,emptyState,demoState,APIError} from "../core/state.mjs";
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const args=process.argv.slice(2);
+const opt=(key,fallback)=>args.includes(key)?args[args.indexOf(key)+1]:fallback;
+const port=Number(opt("--port",process.env.WORKBENCH_PORT||"8765"));
+const data=path.resolve(opt("--data",process.env.WORKBENCH_DATA||path.join(root,"private","state.json")));
+if(!Number.isInteger(port)||port<1||port>65535)throw Error("Invalid port");
+await mkdir(path.dirname(data),{recursive:true,mode:0o700});
+let state;
+try{ state=JSON.parse(await readFile(data,"utf8"));if(state.schemaVersion!==1||!Number.isSafeInteger(state.revision))throw Error("Unsupported state schema"); }
+catch(e){if(e.code!=="ENOENT")throw e;state=args.includes("--demo")?demoState():emptyState();await persist(state);}
+async function persist(value){let temp=data+".tmp";await writeFile(temp,JSON.stringify(value,null,2)+"\n",{mode:0o600});await rename(temp,data);}
+let chain=Promise.resolve();
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' https:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
+function respond(res,status,body,contentType="application/json; charset=utf-8"){
+  res.writeHead(status,{...headers,"Content-Type":contentType});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
+}
+async function readJSON(req){
+  if(!(req.headers["content-type"]||"").startsWith("application/json"))throw new APIError("Expected application/json",415);
+  let size=0,parts=[];for await(const part of req){size+=part.length;if(size>65536)throw new APIError("Request too large",413);parts.push(part);}
+  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{throw new APIError("Invalid JSON");}
+}
+const mime={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".mp4":"video/mp4",".ico":"image/x-icon",".json":"application/json; charset=utf-8"};
+const endpoint=http.createServer(async(req,res)=>{
+  try{
+    // Loopback server must never accept a browser's cross-origin mutation or DNS-rebinding host.
+    const host=req.headers.host;
+    if(!["127.0.0.1:"+port,"localhost:"+port].includes(host))return respond(res,403,{error:"Forbidden host"});
+    const origin=req.headers.origin;
+    if(origin&&!["http://127.0.0.1:"+port,"http://localhost:"+port].includes(origin))return respond(res,403,{error:"Forbidden origin"});
+    const u=new URL(req.url,"http://127.0.0.1:"+port);
+    if(u.pathname==="/api/state"&&req.method==="GET")return respond(res,200,state);
+    if(u.pathname==="/api/actions"&&req.method==="POST"){
+      const action=await readJSON(req);
+      const next=chain.then(async()=>{const update=applyAction(state,action);await persist(update);state=update;return update;});
+      chain=next.catch(()=>{});return respond(res,200,await next);
+    }
+    if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});
+    if(req.method!=="GET"&&req.method!=="HEAD")return respond(res,405,{error:"Method not allowed"});
+    const file=path.resolve(root,"web","."+ (u.pathname==="/"?"/index.html":decodeURIComponent(u.pathname)));
+    if(!file.startsWith(path.join(root,"web")+path.sep))return respond(res,403,{error:"Forbidden path"});
+    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext]);}catch{return respond(res,404,{error:"Not found"});}
+  }catch(e){return respond(res,e instanceof APIError?e.status:500,{error:e instanceof APIError?e.message:"Internal error",...(e.details||{})});}
+});
+endpoint.listen(port,"127.0.0.1",()=>console.log("Workbench listening at http://127.0.0.1:"+port+" (local only)"));
