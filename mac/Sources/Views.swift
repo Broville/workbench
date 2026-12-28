@@ -42,7 +42,7 @@ struct RootView:View {
         switch m.section {
         case .today:TodayDetail(m:m)
         case .projects:if let p=m.state.projects.first(where:{$0.id==m.selected}){ProjectDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"folder",title:"Select a project",detail:"Connect to a Workbench service or create a project when connected.")}
-        case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){ReviewDetail(m:m,r:r).id(r.id)}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
+        case .reviews:if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
@@ -66,11 +66,12 @@ struct MiddlePane:View{
     @ObservedObject var m:WorkbenchStore
     @State private var showProject=false
     @State private var showReview=false
+    @State private var showWorkshop=false
     var body:some View{
         VStack(alignment:.leading,spacing:0){
             HStack{VStack(alignment:.leading,spacing:4){LabelCaps(value:"Browse");Text(m.section.rawValue).font(.system(size:19,weight:.semibold))};Spacer()
                 if m.section == .projects{ButtonP(title:"New",icon:"plus",disabled:!m.writable){showProject=true}}
-                if m.section == .reviews{ButtonP(title:"New",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showReview=true}}
+                if m.section == .reviews{ButtonP(title:"Workshop",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showWorkshop=true};ButtonP(title:"New",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showReview=true}}
             }.padding(14)
             Rectangle().fill(P.stroke).frame(height:1)
             if m.section == .activity{ActivityControls(m:m).padding(.horizontal,12).padding(.vertical,10);Rectangle().fill(P.stroke).frame(height:1)}
@@ -98,7 +99,7 @@ struct MiddlePane:View{
                 }.padding(11)
             }
             if m.link != .connected && !m.fixture{Text("No live connection. Data may be stale.").caption().padding(12)}
-        }.background(P.pane).sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}
+        }.background(P.pane).sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
     }
     func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,action:@escaping()->Void)->some View{
         Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain)

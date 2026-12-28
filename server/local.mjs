@@ -5,6 +5,7 @@ import {fileURLToPath} from "node:url";
 import {applyAction,emptyState,demoState,APIError} from "../core/state.mjs";
 import {localStore} from "./local-store.mjs";
 import {actionSelectors,assertSnapshotSize} from "./store.mjs";
+import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
 import {presentState} from "../core/status.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const args=process.argv.slice(2);
@@ -27,7 +28,7 @@ await chmod(data+".sqlite",0o600);
 await store.migrate();
 const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
 let chain=Promise.resolve();
-const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 function respond(res,status,body,contentType="application/json; charset=utf-8"){
   res.writeHead(status,{...headers,"Content-Type":contentType});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
 }
@@ -45,6 +46,7 @@ const endpoint=http.createServer(async(req,res)=>{
     const origin=req.headers.origin;
     if(origin&&!["http://127.0.0.1:"+port,"http://localhost:"+port].includes(origin))return respond(res,403,{error:"Forbidden origin"});
     const u=new URL(req.url,"http://127.0.0.1:"+port);
+    if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const view=presentState(await store.readSnapshot());assertSnapshotSize(view);return respond(res,200,view);}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){

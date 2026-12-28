@@ -60,3 +60,20 @@ Activity combines closely related updates for the same workstream or review into
 ### Unified issue intake and managed queue (v0.7)
 
 [Issue Draft Approval, durable source receipts, scoped one-attempt provider reconciliation and managed queue](docs/pipeline.md) extend the existing status and native/web clients. Run the fictional pipeline fixture for isolated review. No provider execution, external credential changes, or private byte uploads are included.
+
+### Phase 4: Private Attachments And Design Workshop
+
+Open **Request Issue** or draft feedback/revision and choose, drop, or paste local files. Remove selections before submitting. The service validates bounded file count (5), per-file size (5 MiB), total size (20 MiB), extension/MIME, SHA-256, canonical chunk bytes, and actual decoded JPEG/PNG raster. Uploads retry the same manifest and missing chunks; no source reference is committed until the complete set is sealed. Verified original images support full-size zoom and download. Plain text, Markdown, CSV and conservatively validated passive classic-xref PDFs are download-only. PDF encryption, opaque/active objects, annotations and names requiring escaping are rejected rather than rendered or executed. Private bytes stay inside the configured authenticated owner instance; reporter and decision-reader roles cannot retrieve them. Existing metadata-only artifact references remain readable without pretending their bytes are available.
+
+Choose **Review Studio → New Workshop** to create a resumable draft. Add two to five distinct verified image options and optional supporting files, save, then publish the saved exact revision. Immutable global visual IDs distinguish every iteration. Grade each option independently, save optional ratings/notes, choose any design direction, and retain the prior review/decision when creating the next iteration. Visual direction is feedback only, not approval to execute or release. The separate formal PM Testing gate is not added here. Existing legacy two-option reviews retain their behavior.
+
+To try a disposable **fictional** preview (no actual provider execution, real data, or production changes):
+```sh
+npm ci --ignore-scripts
+npm test
+node scripts/workshop-fixture.mjs .tmp/phase4-fictional.json
+node server/local.mjs --port 8771 --data .tmp/phase4-fictional.json
+```
+Open `http://127.0.0.1:8771/#reviews` or connect the native development build to that isolated local instance. Choose Workshop Fixture in Issue Library. The fixture path must be new; use a different path for another run. The preserved native acceptance suite additionally exercises authenticated private original download, selected file decode, isolated pasteboard and item provider, upload/seal, issue binding and independent design decisions.
+
+**Temporary consolidation test policy:** Only the named same-repository Phase 4–6 PR branches and corresponding normal merge pushes (standard `Merge pull request #... from Broville/<exact phase branch>` titles) skip both hosted jobs. Run the portable and browser suites locally for every intermediate phase; native executable checks remain pending until final Phase 7. Phase 7 must remove both job conditions and complete the full Linux/macOS suite before PM testing. Other PR branches and unrelated main commits keep normal CI. This exception does not change repository permissions or disable Actions globally.

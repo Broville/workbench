@@ -33,3 +33,24 @@ CREATE TABLE IF NOT EXISTS workbench_pipeline_records (
 CREATE INDEX IF NOT EXISTS workbench_pipeline_project ON workbench_pipeline_records(kind,json_extract(record,'$.projectId'));
 CREATE UNIQUE INDEX IF NOT EXISTS workbench_external_issue_identity ON workbench_pipeline_records(json_extract(record,'$.external.provider'),CASE WHEN json_extract(record,'$.external.provider')='github' THEN '' ELSE COALESCE(json_extract(record,'$.external.repositoryId'),json_extract(record,'$.target.identity.externalId')) END,json_extract(record,'$.external.externalId')) WHERE kind='issues' AND json_extract(record,'$.external.externalId') IS NOT NULL;
 CREATE VIEW IF NOT EXISTS workbench_all_records AS SELECT kind,id,ordinal,record FROM workbench_records UNION ALL SELECT kind,id,ordinal,record FROM workbench_pipeline_records;
+
+-- Phase 4 additive private owner-only attachment data; raw chunks never join workspace snapshots.
+CREATE TABLE IF NOT EXISTS workbench_attachment_records (
+ kind TEXT NOT NULL CHECK(kind IN ('attachmentSets','artifactBindings','visualOptions')),
+ id TEXT NOT NULL,ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ record TEXT NOT NULL CHECK(json_valid(record) AND length(CAST(record AS BLOB))<=65536),
+ PRIMARY KEY(kind,id), UNIQUE(kind,ordinal)
+) STRICT;
+CREATE VIEW IF NOT EXISTS workbench_all_records_v4 AS SELECT kind,id,ordinal,record FROM workbench_all_records UNION ALL SELECT kind,id,ordinal,record FROM workbench_attachment_records;
+CREATE TABLE IF NOT EXISTS workbench_upload_sets (
+ id TEXT PRIMARY KEY, request_key TEXT NOT NULL UNIQUE, manifest TEXT NOT NULL CHECK(json_valid(manifest)), digest TEXT NOT NULL,
+ created_at TEXT NOT NULL, abandoned INTEGER NOT NULL DEFAULT 0 CHECK(abandoned IN (0,1))
+) STRICT;
+CREATE TABLE IF NOT EXISTS workbench_upload_chunks (
+ set_id TEXT NOT NULL, file_id TEXT NOT NULL, part INTEGER NOT NULL CHECK(part>=0),
+ data TEXT NOT NULL CHECK(length(data)<=65536), PRIMARY KEY(set_id,file_id,part)
+) STRICT;
+CREATE TABLE IF NOT EXISTS workbench_upload_verified (
+ set_id TEXT NOT NULL,file_id TEXT NOT NULL, dimensions TEXT NOT NULL CHECK(json_valid(dimensions)),
+ PRIMARY KEY(set_id,file_id)
+) STRICT;

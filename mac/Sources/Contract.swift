@@ -22,7 +22,7 @@ struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:
 struct IssueApproval:Codable,Equatable {let draftRevision:Int;let approvedAt:String}
 struct IssueReceipt:Codable,Equatable {let observedAt:String;let source:String;let evidenceUrl:String?}
 struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil
@@ -46,13 +46,16 @@ struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:St
     var stale:Bool {effectiveStatus(at:Date())=="stale"}
     var displayStatus:String {let s=effectiveStatus(at:Date());return s=="running" || s=="verified" ? s+" (reported)" : s}
 }
-struct ReviewOption:Codable,Identifiable,Equatable {let id:String;let label:String;let description:String;let mediaUrl:String}
-struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String}
-struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil}
+struct ReviewOption:Codable,Identifiable,Equatable {let id:String;let label:String;let description:String;let mediaUrl:String;var visualId:String?=nil;var artifactId:String?=nil;var width:Int?=nil;var height:Int?=nil}
+struct VisualRating:Codable,Equatable {let optionId:String;var grade:String;var notes:String}
+struct RatingDraft:Codable,Equatable {let ratings:[VisualRating];let optionId:String;let notes:String;let savedAt:String}
+struct PrivateArtifactBinding:Codable,Equatable,Identifiable {let id:String;let name:String;let mime:String;let size:Int;let sha256:String;let width:Int?;let height:Int?;let verified:Bool}
+struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String;var ratings:[VisualRating]?=nil}
+struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {

@@ -1,5 +1,6 @@
 import Cocoa
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor func verify(_ result:@autoclosure()->Bool,_ label:String){
     guard result() else{fputs("FAIL: \(label)\n",stderr);exit(1)};print("PASS: \(label)")
@@ -104,7 +105,7 @@ import SwiftUI
     let before=m.state.revision
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
-    guard let r=m.state.reviews.first(where:{$0.status=="pending"}),let option=r.options.first else{fatalError("pending fixture required")}
+    guard let r=m.state.reviews.first(where:{$0.status=="pending" && $0.mode != "workshop"}),let option=r.options.first else{fatalError("pending fixture required")}
     let second=WorkbenchStore();await second.configure(base,"")
     let decided=await m.write("review.decide",["id":r.id,"optionId":option.id,"grade":"A-","notes":"Native integration fixture only"])
     verify(decided && m.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","actual decision POST")
@@ -162,6 +163,32 @@ import SwiftUI
         verify(select && m.state.projects.first{$0.id==pi}?.queueControl?.activeIssueId==i.id && m.state.projects.first{$0.id==pi}?.activeWorker()==false,"native Start reserves root without inventing worker")
         verify((m.state.issues ?? []).contains{$0.status=="verification_pending"},"native unknown adapter outcome remains Verification Pending")
     }
+    if let p=m.state.projects.first(where:{$0.name=="Workshop Fixture"}),let review=m.state.reviews.first(where:{$0.mode=="workshop"}),let option=review.options.first,let meta=m.state.artifactBindings?.first(where:{$0.id==option.artifactId}){
+        do{
+            let client=try m.client(),bytes=try await client.privateArtifact(meta,download:true)
+            verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil,"native sealed private image exact download")
+            let scratch=FileManager.default.temporaryDirectory.appendingPathComponent("fictional-picker-"+UUID().uuidString,isDirectory:true)
+            try FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:false);defer{try? FileManager.default.removeItem(at:scratch)}
+            let url=scratch.appendingPathComponent("FictionalPicker.jpg");try bytes.write(to:url,options:.atomic)
+            let file=try nativeFileURL(url,imagesOnly:true)
+            verify(file.image != nil && file.digest==meta.sha256,"native file-picker selected URL actual raster decode")
+            let board=NSPasteboard(name:.init("fictional-workbench-"+UUID().uuidString));board.clearContents();board.setData(bytes,forType:.init("public.jpeg"))
+            let paste=try nativePasteFiles(board,imagesOnly:true);verify(paste.count==1 && paste[0].digest==meta.sha256,"native isolated pasteboard JPEG")
+            let provider=NSItemProvider(item:bytes as NSData,typeIdentifier:UTType.jpeg.identifier),drop=try await nativeDropFile(provider,imagesOnly:true)
+            verify(drop.digest==meta.sha256,"native image drop provider bytes")
+            let d=NativeAttachmentDraft();d.add([file,drop]);d.remove(drop.id);verify(d.files.count==1,"native remove before upload")
+            let key="native-private-"+UUID().uuidString
+            guard let uploaded=await m.upload(d,scope:UploadScope(projectId:p.id,kind:"request",sourceId:"workbench:"+key)),let item=uploaded.first else{fatalError("native upload")}
+            verify(item.verified && item.sha256==meta.sha256,"native scoped chunk finish and seal")
+            let attached=await m.write("intake.request",["projectId":p.id,"channel":"workbench","sourceId":key,"text":"Fictional native attachment request","artifactIds":[item.id]])
+            verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
+            let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]
+            let rated=await m.write("review.workshop_rate",["id":review.id,"draftRevision":review.draftRevision ?? 0,"ratingRevision":0,"optionId":choice,"notes":"Fictional draft","ratings":grades])
+            verify(rated && m.state.reviews.first(where:{$0.id==review.id})?.ratingDraft?.optionId==choice,"native persisted ratings draft")
+            let selected=await m.write("review.workshop_decide",["id":review.id,"draftRevision":review.draftRevision ?? 0,"ratingRevision":1,"optionId":choice,"notes":"Fictional direction","ratings":grades])
+            verify(selected && m.state.reviews.first(where:{$0.id==review.id})?.decision?.grade=="F","native direction independent of grade")
+        }catch{fatalError("native attachments: "+error.localizedDescription)}
+    }else{fatalError("native workshop fixture missing")}
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{
@@ -182,6 +209,7 @@ import SwiftUI
         verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id,"actual native hidden worker project layout and identity")
     }
     if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
+    if let r=m.state.reviews.first(where:{$0.mode=="workshop"}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}
     window.contentView=nil;window.close()
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{
