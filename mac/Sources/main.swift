@@ -150,7 +150,7 @@ import UniformTypeIdentifiers
     if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
-    if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640)}
+    if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -182,6 +182,12 @@ import UniformTypeIdentifiers
         let unavailable=try await c.guide(p.id);verify(unavailable.mode=="unavailable" && unavailable.availability["Production"]?.status=="historical" && unavailable.archives.filter{$0.complete}.count==2,"Native unavailable current preserves archives")
         nativeFixtureStep("guide-recovery",project:p.id);await m.refresh();let recovered=try await c.guide(p.id);verify(recovered.mode=="current" && recovered.index?.guideVersion=="0.1.2" && recovered.archives.filter{$0.complete}.count==3,"Native actual recovered complete Guide and historical continuity")
         verify(m.state.projects.first(where:{$0.id==p.id})?.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.effectiveStatus=="verified"})==true,"Fresh exact native evidence restores Verified")
+        nativeFixtureStep("guide-multi",project:p.id);await m.refresh();let multi=try await c.guide(p.id)
+        verify(multi.mode=="current" && multi.index?.currentSets.count==2 && multi.archives.filter{$0.complete}.count==4,"Native one Guide contains both current environments and immutable history")
+        if let x=multi.index,let rr=x.sets.first(where:{x.currentSets.contains($0.id)}),let sid=rr.captures.keys.first,let id=rr.captures[sid],let cap=x.captures[id],let assetID=multi.assets?[cap.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}),let image=NSImage(data:try await c.privateArtifact(binding)){
+            await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:multi,initialImage:image,initialScreen:sid),"Field-Guide-Multi-Environment",1000,850)
+        }else{fatalError("Missing native multi-environment Guide proof")}
+
     }catch{fatalError("Native guide integration failed: "+String(describing:error))}
 }
 @MainActor func liveTest(_ base:String)async{

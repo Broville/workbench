@@ -6,7 +6,8 @@ test("owner web and native Settings omit reconciliation configuration, retain ac
  const web=source("../web/app.js"),native=source("../mac/Sources/Views.swift");
  for(const ui of [web,native]){
   assert.doesNotMatch(ui,/Evidence Settings|Evidence Reconciliation|adapter\.configure|Deployment Evidence Environments|Interval Minutes/);
-  assert.match(ui,/Configure Field Guide/);
+  assert.doesNotMatch(ui,/Configure Field Guide|Expected Current Environments|guide\.configure/);
+  assert.match(ui,/Development Field Guide/);
   assert.match(ui,/Queue Settings/);
   assert.match(ui,/Agent Access/);
   assert.match(ui,/reconciliation/);

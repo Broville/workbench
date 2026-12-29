@@ -11,3 +11,5 @@ test "$(git hash-object "$work/release_coverage.py")" = aff96e7fae20eb62b3b78255
 python3 "$work/validate_catalog.py" "$proof/release-1/reference-catalog.json" "$proof/release-1/guide.json"
 python3 "$work/validate_catalog.py" "$proof/current-with-preview/reference-catalog.json" "$proof/current-with-preview/guide.json" --previous-catalog "$proof/release-1/reference-catalog.json" --previous-index "$proof/release-1/guide.json"
 python3 "$work/validate_catalog.py" "$proof/recovered/reference-catalog.json" "$proof/recovered/guide.json" --previous-catalog "$proof/current-with-preview/reference-catalog.json" --previous-index "$proof/current-with-preview/guide.json"
+
+python3 "$work/validate_catalog.py" "$proof/multi-current/reference-catalog.json" "$proof/multi-current/guide.json" --previous-catalog "$proof/recovered/reference-catalog.json" --previous-index "$proof/recovered/guide.json"

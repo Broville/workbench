@@ -42,6 +42,7 @@ struct FieldGuideSheet:View {
     @Environment(\.dismiss) var dismiss
     @State private var projection:GuideProjection?
     @State private var archive=""
+    @State private var currentRelease=""
     @State private var screen=""
     @State private var mode="Full"
     @State private var orientation="landscape"
@@ -56,11 +57,12 @@ struct FieldGuideSheet:View {
     private let preloadedProof:Bool
     init(m:WorkbenchStore,p:Project,initialProjection:GuideProjection?=nil,initialImage:NSImage?=nil,initialScreen:String?=nil){
         let preloaded=initialProjection != nil && initialImage != nil
-        self.m=m;self.p=p;preloadedProof=preloaded;_message=State(initialValue:preloaded ? "" : "Loading Guide…");_projection=State(initialValue:initialProjection);_image=State(initialValue:initialImage);_screen=State(initialValue:initialScreen ?? "");_archive=State(initialValue:initialProjection?.selectedArchive ?? "")
+        self.m=m;self.p=p;preloadedProof=preloaded;_message=State(initialValue:preloaded ? "" : "Loading Guide…");_projection=State(initialValue:initialProjection);_image=State(initialValue:initialImage);_screen=State(initialValue:initialScreen ?? "");_archive=State(initialValue:initialProjection?.selectedArchive ?? "");_currentRelease=State(initialValue:initialProjection?.index?.defaultSet ?? "")
     }
     var release:GuideRelease? {
         guard let x=projection?.index else{return nil}
-        return x.sets.first(where:{$0.id==(projection?.selectedArchive ?? x.defaultSet ?? x.currentSets.first ?? "")})
+        let id=projection?.selectedArchive ?? (x.currentSets.contains(currentRelease) ? currentRelease : (x.defaultSet ?? x.currentSets.first ?? ""))
+        return x.sets.first(where:{$0.id==id})
     }
     var pages:[GuidePage]{release?.pages(screen:screen,mode:mode,orientation:orientation) ?? []}
     var active:GuidePage?{pages.indices.contains(page) ? pages[page]:nil}
@@ -79,8 +81,9 @@ struct FieldGuideSheet:View {
             HStack{Text("Development Field Guide").font(.title2.bold());Spacer();ButtonP(title:"Close"){dismiss()}}
             if let pr=projection {
                 Text(pr.mode=="current" ? "Verified Current Guide":pr.mode=="preview" ? "Limited QA Preview":pr.mode=="historical" ? "Historical Archive · No Deployment Change":"Current Guide Unavailable").font(.headline)
-                ForEach(pr.availability.keys.sorted(),id:\.self){k in if let a=pr.availability[k],a.status != "verified"{Text(k+": "+(a.reason ?? a.status)).caption()}}
+                ForEach(pr.availability.keys.sorted(),id:\.self){k in if let a=pr.availability[k]{Text(k+": "+(a.status=="verified" ? "Verified Current Guide":(a.reason ?? a.status))).caption()}}
                 Picker("Release",selection:$archive){Text("Current Release").tag("");ForEach(pr.archives){a in Text(a.environment+" "+a.version+(a.complete ? " · Archive":" · Preview")).tag(a.id)}}.onChange(of:archive){_,_ in Task{await load()}}
+                if let x=pr.index,pr.mode=="current",x.currentSets.count>1{Picker("Current Environment",selection:$currentRelease){ForEach(x.sets.filter{x.currentSets.contains($0.id)},id:\.id){r in Text(r.environment+" "+r.version).tag(r.id)}}.onChange(of:currentRelease){_,_ in screen=release?.captures.keys.sorted().first ?? "";reset()}}
                 if let r=release {
                     Picker("Screen",selection:$screen){ForEach(r.captures.keys.sorted(),id:\.self){k in Text(pr.catalog?.screens[k]?.name ?? k).tag(k)}}.onChange(of:screen){_,_ in reset()}
                     Picker("View",selection:$mode){ForEach(["Full","Tablet","Mobile"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented).onChange(of:mode){_,_ in reset()}
@@ -118,6 +121,6 @@ struct FieldGuideSheet:View {
         .task{if !preloadedProof{await load()}}.task(id:active?.id){if !preloadedProof{await loadImage()}}
     }
     func reset(){page=0;selected.removeAll();image=nil}
-    func load()async{do{projection=try await m.client().guide(p.id,archive:archive.isEmpty ? nil:archive);screen=release?.captures.keys.sorted().first ?? "";reset();message=""}catch{message=error.localizedDescription}}
+    func load()async{do{projection=try await m.client().guide(p.id,archive:archive.isEmpty ? nil:archive);if let x=projection?.index,!x.currentSets.contains(currentRelease){currentRelease=x.defaultSet ?? x.currentSets.first ?? ""};screen=release?.captures.keys.sorted().first ?? "";reset();message=""}catch{message=error.localizedDescription}}
     func loadImage()async{image=nil;guard let id=capture.flatMap({projection?.assets?[$0.asset.file]}),let a=m.state.artifactBindings?.first(where:{$0.id==id && $0.verified}) else{return};do{let bytes=try await m.client().privateArtifact(a);image=NSImage(data:bytes)}catch{message=error.localizedDescription}}
 }

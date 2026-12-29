@@ -265,8 +265,6 @@ struct ProjectDetail:View{
     let p:Project
     @State var newWork=false
     @State var showGuide=false
-    @State var configureGuide=false
-    @State var guideEnvironment="Production"
     @State var editProject=false
     @State var operation:ProjectOperation?
     var body:some View{FlowScroll{
@@ -297,7 +295,7 @@ struct ProjectDetail:View{
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$configureGuide){VStack{Text("Expected Current Environments").font(.headline);TextField("Production, Canary",text:$guideEnvironment);ButtonP(title:"Configure",disabled:!m.writable){Task{let env=guideEnvironment.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)};if await m.write("guide.configure",["projectId":p.id,"environments":env]){configureGuide=false}}};ButtonP(title:"Cancel"){configureGuide=false}}.padding(24).frame(width:400).background(P.side)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
@@ -478,7 +476,7 @@ struct WorkbenchSettingsSheet:View{
     @State var projectId=""
     @State var autoImplementation=true
     @State var autoOrder=true
-    @State var environments="Production"
+    init(m:WorkbenchStore,initialProjectId:String=""){self.m=m;_projectId=State(initialValue:initialProjectId);let p=m.state.projects.first{$0.id==initialProjectId};_autoImplementation=State(initialValue:p?.queueControl?.autoImplementation ?? true);_autoOrder=State(initialValue:p?.queueControl?.autoOrder ?? true)}
     var project:Project?{m.state.projects.first{$0.id==projectId}}
     var body:some View{
         if connection{ConnectionSheet(m:m)}
@@ -491,7 +489,6 @@ struct WorkbenchSettingsSheet:View{
             if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder)
                 ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder])}}
                 ButtonP(title:"CI Settings",disabled:!m.writable){configuringCI=true}
-                if p.guide==nil{TextField("Expected Current Environments",text:$environments);ButtonP(title:"Configure Field Guide",disabled:!m.writable){Task{_ = await m.write("guide.configure",["projectId":p.id,"environments":environments.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)}])}}}
             };Text(m.message).caption();ButtonP(title:"Close"){dismiss()}
         }.onChange(of:projectId){_ in autoImplementation=project?.queueControl?.autoImplementation ?? true;autoOrder=project?.queueControl?.autoOrder ?? true}}
     }
