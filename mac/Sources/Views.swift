@@ -37,7 +37,7 @@ struct RootView:View {
     }
     var header:some View{
         HStack(spacing:14){
-            HStack(spacing:8){Image(systemName:"wrench.adjustable.fill").font(.system(size:17,weight:.medium));Text("WORKBENCH").font(.system(size:15,weight:.heavy,design:.monospaced)).tracking(0.8)}
+            HStack(spacing:8){Image(systemName:"wrench.adjustable.fill").font(.system(size:17,weight:.medium));Text("Workbench").font(.system(size:16,weight:.semibold)).tracking(0.1)}
             Text(" / ").foregroundStyle(P.dim);Text(m.section.rawValue).font(.system(size:13,weight:.medium)).foregroundStyle(P.muted)
             Spacer()
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
