@@ -11,6 +11,31 @@ import UniformTypeIdentifiers
     try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
     print("Rendered \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
 }
+// Capture the actual AppKit-hosted SwiftUI controls and ScrollView, not ImageRenderer placeholders.
+@MainActor func renderHosted<V:View>(_ v:V,_ name:String,_ w:CGFloat,_ h:CGFloat)async{
+    let app=NSApplication.shared;app.setActivationPolicy(.accessory)
+    let bounds=NSRect(x:0,y:0,width:w,height:h)
+    let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+    window.isReleasedWhenClosed=false
+    let hosting=NSHostingView(rootView:v.frame(width:w,height:h).environment(\.colorScheme,.dark))
+    window.contentView=hosting;window.setContentSize(bounds.size);window.orderFrontRegardless()
+    hosting.layoutSubtreeIfNeeded();window.displayIfNeeded()
+    try? await Task.sleep(nanoseconds:400_000_000)
+    hosting.layoutSubtreeIfNeeded();hosting.displayIfNeeded()
+    guard let rep=hosting.bitmapImageRepForCachingDisplay(in:hosting.bounds) else{fatalError("Native hosting view bitmap unavailable")}
+    hosting.cacheDisplay(in:hosting.bounds,to:rep)
+    guard let data=rep.representation(using:.png,properties:[:]),rep.pixelsWide>=Int(w),rep.pixelsHigh>=Int(h) else{fatalError("Native hosting proof raster invalid")}
+    var sampled=Set<String>()
+    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/30)){
+        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/30)){
+            if let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){sampled.insert("\(Int(c.redComponent*31)),\(Int(c.greenComponent*31)),\(Int(c.blueComponent*31))")}
+        }
+    }
+    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
+    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
+    window.orderOut(nil);window.contentView=nil;window.close()
+}
 @MainActor func proofs(){
     let m=WorkbenchStore(fixture:true)
     render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
@@ -130,7 +155,7 @@ import UniformTypeIdentifiers
         }
         if let capId=r.pages(screen:screen,mode:"Full",orientation:"landscape").first?.id,let capture=index.captures[capId],let assetID=g.assets?[capture.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}),let image=NSImage(data:try await c.privateArtifact(binding)){
             try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
-            render(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
+            await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
         }
         guard let old=g.archives.first(where:{$0.complete && $0.id != r.id}) else{fatalError("Missing archived release")}
         let saved=try await c.guide(p.id,archive:old.id);verify(saved.mode=="historical" && saved.selectedArchive==old.id,"Native historical archive distinct from current")

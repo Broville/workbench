@@ -53,8 +53,10 @@ struct FieldGuideSheet:View {
     @State private var image:NSImage?
     @State private var message="Loading Guide…"
     @State private var rollbackReason=""
+    private let preloadedProof:Bool
     init(m:WorkbenchStore,p:Project,initialProjection:GuideProjection?=nil,initialImage:NSImage?=nil,initialScreen:String?=nil){
-        self.m=m;self.p=p;_projection=State(initialValue:initialProjection);_image=State(initialValue:initialImage);_screen=State(initialValue:initialScreen ?? "");_archive=State(initialValue:initialProjection?.selectedArchive ?? "")
+        let preloaded=initialProjection != nil && initialImage != nil
+        self.m=m;self.p=p;preloadedProof=preloaded;_message=State(initialValue:preloaded ? "" : "Loading Guide…");_projection=State(initialValue:initialProjection);_image=State(initialValue:initialImage);_screen=State(initialValue:initialScreen ?? "");_archive=State(initialValue:initialProjection?.selectedArchive ?? "")
     }
     var release:GuideRelease? {
         guard let x=projection?.index else{return nil}
@@ -113,7 +115,7 @@ struct FieldGuideSheet:View {
             }
             Text(message).caption()
         }.padding(20).frame(minWidth:750,minHeight:740).background(P.side)
-        .task{await load()}.task(id:active?.id){await loadImage()}
+        .task{if !preloadedProof{await load()}}.task(id:active?.id){if !preloadedProof{await loadImage()}}
     }
     func reset(){page=0;selected.removeAll();image=nil}
     func load()async{do{projection=try await m.client().guide(p.id,archive:archive.isEmpty ? nil:archive);screen=release?.captures.keys.sorted().first ?? "";reset();message=""}catch{message=error.localizedDescription}}
