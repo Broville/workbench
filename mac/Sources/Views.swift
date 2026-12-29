@@ -44,7 +44,7 @@ struct RootView:View {
         .sheet(isPresented:$captureOpen){SheetShell(title:"Capture",help:""){CaptureDetail(m:m)}}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
-        .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
+        .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
     }
     var header:some View{
         HStack(spacing:14){
@@ -54,7 +54,7 @@ struct RootView:View {
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
             ButtonP(title:"Capture",icon:"plus"){captureOpen=true}
-            ButtonP(title:"Refresh",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}
+            if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
 
         }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
     }

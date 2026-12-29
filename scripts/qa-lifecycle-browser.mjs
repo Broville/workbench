@@ -39,7 +39,7 @@ try{
     const before=await store.readMutation(reportSelectors(report,fixtureGrant)),result=await applyReport(before,report,fixtureGrant,{now});
     assert.equal(await store.commit(before,result.state),true);
    }finally{db.close()}
-   await closeLayer();await page.locator("#refresh").click();await page.locator("#refresh").waitFor({state:"visible"});
+   await closeLayer();await page.waitForTimeout(8500);assert.equal(await page.locator("#refresh").count(),0);
   }
   async function proof(file,locator){if(locator)await locator.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,name+"-"+file+".png")});}
   async function checkWidth(){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" global overflow");}
