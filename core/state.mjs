@@ -4,6 +4,7 @@ import {isStructuredAction,structuredAction,reconcileQuestions} from "./pm-revie
 import {registerSource} from "./projects.mjs";
 import {boundArtifacts,isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
+import {configureCI} from "./ci-policy.mjs";
 import {controlWorker,shelfProject} from "./lifecycle.mjs";
 const statuses = new Set(["queued","running","waiting","blocked","verified","paused"]);
 const grades = new Set(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D","F"]);
@@ -47,6 +48,9 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     state.events.push({id:uuid(),projectId:p.projectId,type:action.type,summary:result.summary,createdAt:now,evidenceUrl:"",...result.context});state.revision++;return state;
   }
   switch(action.type){
+    case "ci.configure":{
+      const x=find(state.projects,p.projectId,"Project");projectId=x.id;configureCI(x,p,now);summary="Updated CI runner policy: "+x.name;context={entityId:x.id,title:x.name,status:"reported"};break;
+    }
     case "project.create":{
       const x={id:uuid(),name:text(p.name,"name",120,true),description:text(p.description,"description",2000),status:"active",objective:text(p.objective,"objective",1000),sourceUrl:url(p.sourceUrl,"sourceUrl")};
       registerSource(x,p,state.projects,now);x.queueControl={revision:0,autoImplementation:true,autoOrder:true,activeIssueId:null};state.projects.push(x);projectId=x.id;summary="Created project: "+x.name;context={entityId:x.id,title:x.name,status:"created"};break;

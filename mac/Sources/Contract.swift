@@ -32,9 +32,18 @@ struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:Str
 struct RetirementReplacement:Codable,Equatable {let issueId:String;let title:String;let externalId:String?;let url:String?}
 struct IssueRetirement:Codable,Equatable {let id:String;let status:String;let reason:String;let approvedAt:String;let replacement:RetirementReplacement?}
 struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil}
+struct CIRunnerRoute:Codable,Equatable {
+    var github:Bool=true;var local:Bool=true;var priority:String="github";var required:Bool?=nil
+    var payload:[String:Any]{var result:[String:Any]=["github":github,"local":local,"priority":priority];if let required{result["required"]=required};return result}
+}
+struct CICompatibility:Codable,Equatable {
+    var linux=CIRunnerRoute(required:false);var macos=CIRunnerRoute(required:false);var windows=CIRunnerRoute(required:false)
+    var payload:[String:Any]{["linux":linux.payload,"macos":macos.payload,"windows":windows.payload]}
+}
+struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=CIRunnerRoute();var compatibility=CICompatibility()}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }

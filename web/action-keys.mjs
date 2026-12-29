@@ -3,6 +3,7 @@ export function actionKey(type,p,guards={}){
  if(type==='project.create')return 'create';
  if(type==='project.update')return 'project-edit:'+p.id;
  if(['project.shelf','project.unshelf','worker.control'].includes(type))return 'project-life:'+(p.id||p.projectId);
+ if(type==='ci.configure')return 'ci:'+p.projectId;
  if(type.startsWith('queue.'))return 'queue:'+p.projectId;
  if(type==='issue.retire')return 'retirement:'+p.issueId;
  if(type.startsWith('issue.')&&type!=='issue.adopt_request')return 'issue:'+p.issueId;
