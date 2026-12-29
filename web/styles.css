@@ -79,3 +79,6 @@ body:has(dialog[open]){overflow:hidden}
 :root[data-accent=blue]{--brand-fallback:url('/assets/workbench-icon-blue.png')}
 :root[data-accent=sage]{--brand-fallback:url('/assets/workbench-icon-sage.png')}
 :root[data-accent=amber]{--brand-fallback:url('/assets/workbench-icon-amber.png')}
+
+/* Keep remaining Settings and navigation reachable on short landscape displays. */
+@media(min-width:781px) and (max-height:680px){.sidebar{overflow-y:auto;overscroll-behavior:contain}.sidebar>*{flex-shrink:0}}
