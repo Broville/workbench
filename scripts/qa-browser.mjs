@@ -41,7 +41,7 @@ try{
    await page.locator('a[href="#projects"]:visible').first().click();await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
    assert.ok(await page.getByText("Atlas",{exact:true}).count()>0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Projects overflow");
-   await page.goto(base+"/#reviews/style");await page.getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();
+   await page.goto(base+"/#reviews/style");await page.locator("#detail-layer").getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();
    await page.getByRole("radio",{name:"B — Night"}).check();
    await page.getByLabel("Grade (optional)",{exact:true}).selectOption("A+");
    await page.getByLabel("Notes",{exact:true}).fill("Fictional browser feedback");
@@ -49,7 +49,7 @@ try{
    await page.screenshot({path:path.join(output,name+"-review.png")});
    await page.getByRole("button",{name:"Record preference",exact:true}).click();
    await page.getByText("Recorded preference: B — Night · A+",{exact:true}).waitFor();
-   await page.goto(base+"/#reviews/external-fixture");await page.getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
+   await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
    await page.getByRole("link",{name:"Open External Preview",exact:true}).waitFor();
    assert.equal(remote.length,0);
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();

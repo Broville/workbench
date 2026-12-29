@@ -154,14 +154,14 @@ struct TodayDetail:View {
     @ObservedObject var m:WorkbenchStore
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Command Deck");Text("Command Deck").font(.system(size:29,weight:.semibold))}
+            Text("Command Deck").font(.system(size:29,weight:.semibold))
             if m.link != .connected && !m.fixture {
                 Card{VStack(alignment:.leading,spacing:10){Text("Connect to Workbench").font(.system(size:18,weight:.semibold));Text("No source has been verified. Connect before reading or writing tasks.").small();ButtonP(title:"Configure connection",icon:"gearshape",prominent:true){m.settingsOpen=true}}.frame(maxWidth:.infinity,alignment:.leading)}
             }
-            heading("Needs Review","Review Desk")
+            heading("Needs Review","")
             if m.attention.isEmpty{Text("No Requests Need Your Attention").small()}
-            ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}}}}
-            if m.attention.count>3{ButtonP(title:"Open Review Desk · "+String(m.attention.count)+" Requests"){m.changeSection(.reviews)}}
+            ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();if let id=a.displayId{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}}}}
+            if m.attention.count>3{ButtonP(title:"Open Review Studio · "+String(m.attention.count)+" Requests"){m.changeSection(.reviews)}}
             heading("Worker Status","Attributed lease and recovery evidence")
             if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
             ForEach(m.activelyWorkingProjects+m.verificationPendingProjects){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(m.projectReason(p)).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)));ButtonP(title:"Open"){m.selectProject(p.id)}}}}
@@ -172,7 +172,7 @@ struct TodayDetail:View {
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
     }}
-    func heading(_ title:String,_ sub:String)->some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:18,weight:.semibold));Text(sub).caption()}}
+    func heading(_ title:String,_ sub:String)->some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:18,weight:.semibold));if !sub.isEmpty{Text(sub).caption()}}}
 }
 struct MediaView:View{
     @ObservedObject var m:WorkbenchStore
