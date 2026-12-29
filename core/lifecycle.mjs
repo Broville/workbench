@@ -129,6 +129,7 @@ export function projectObservation(project,hasPendingReview,now){
  else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
  else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
  else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}
+ else if(!ownsRun(w)&&project.adoptedTerminal&&(!w?.terminal?.recordedAt||Date.parse(project.adoptedTerminal.observedAt)>=Date.parse(w.terminal.recordedAt))){lane="completed";reason="Adopted exact candidate closed using attributed prior qualification; no fabricated worker run";}
  else if(w?.phase==="succeeded"){lane="completed";reason="Latest task has an attributed terminal success receipt";}
  else if(w?.phase==="failed"){reason="Latest task reported failure";}
  else if(w?.phase==="cancelled"){reason="Latest task cancellation acknowledged";}

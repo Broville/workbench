@@ -2,12 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
-func issueStatus(_ s:String)->String{switch s{case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";default:return "Superseded"}}
+func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";default:return "Superseded"}}
 struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
 struct IssueLibraryDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
     @State var request=false
+    @State var adopt=false
     @State var settings=false
     @State var operation:IssueOperation?
     var all:[ManagedIssue]{(m.state.issues ?? []).filter{$0.projectId==p.id}}
@@ -19,6 +20,7 @@ struct IssueLibraryDetail:View{
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:16){
             HStack{VStack(alignment:.leading,spacing:4){Text("Issue Library").font(.system(size:27,weight:.semibold));Text(p.name).small()};Spacer();ButtonP(title:"Request Issue",icon:"plus",prominent:true,disabled:!m.writable){request=true}}
+            if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || !canStart){adopt=true}}
             HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer();ButtonP(title:"Queue Settings",disabled:!m.writable){settings=true}}
             if !drafts.isEmpty{Text("Issue Draft Approval").font(.system(size:19,weight:.semibold));ForEach(drafts){i in card(i)}}
             if let i=selected{Text("Selected Root").font(.system(size:19,weight:.semibold));card(i)}
@@ -34,6 +36,7 @@ struct IssueLibraryDetail:View{
             if !rest.isEmpty{Text("Issue Records").font(.system(size:19,weight:.semibold));ForEach(rest){i in card(i)}}
         }.padding(24)
     }.sheet(isPresented:$request){IssueRequestSheet(m:m,projectId:p.id)}
+     .sheet(isPresented:$adopt){AdoptIssueSheet(m:m,p:p)}
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
      .sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
@@ -42,11 +45,12 @@ struct IssueLibraryDetail:View{
         HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:p.queueControl?.activeIssueId==i.id ? "Selected Root":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
+        if let a=i.adoption{AdoptionSummary(m:m,a:a)}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
         if ["draft","changes_requested"].contains(i.status){DraftText(bodyText:i.body)
-            HStack{if i.status=="draft"{ButtonP(title:"Approve Draft",prominent:true,disabled:!m.writable){op(i,"approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op(i,"feedback")};ButtonP(title:"Revise Draft",disabled:!m.writable){op(i,"revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op(i,"split")}}
+            HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op(i,"approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op(i,"feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op(i,"revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op(i,"split")}}}
         }
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
@@ -71,6 +75,17 @@ struct IssueLibraryDetail:View{
             if let u=i.external?.receipt.evidenceUrl{ButtonP(title:"Verified Receipt"){m.openURL(u)}}
         }}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
+struct AdoptionSummary:View{
+    @ObservedObject var m:WorkbenchStore;let a:AdoptionEvidence
+    var body:some View{VStack(alignment:.leading,spacing:6){Text("Existing Issue · Receipt Only").font(.system(size:14,weight:.semibold));Text(a.handoffNote).small();ButtonP(title:"Handoff Evidence"){m.openURL(a.handoffUrl)};if let e=a.external{Text("GitHub Issue #"+String(e.number ?? a.number)+" · "+e.externalId).caption();if let u=e.url{ButtonP(title:"Existing GitHub Issue"){m.openURL(u)}};if let u=e.prUrl{ButtonP(title:"Designated Pull Request"){m.openURL(u)}};if let h=e.prHead{Text(h).caption().textSelection(.enabled)};if let u=e.checksUrl{ButtonP(title:"Exact Checks"){m.openURL(u)}}};if let w=a.priorWork{Text("Prior work (not a new worker lease): "+w.summary).small();ButtonP(title:"Prior Work Evidence"){m.openURL(w.evidenceUrl)}};if let r=a.priorReview{Text("Prior pending review (not approval): "+r.title+" · "+r.summary).small();ButtonP(title:"Prior Review Evidence"){m.openURL(r.evidenceUrl)}};ForEach(a.priorChecks ?? [],id:\.label){c in ButtonP(title:c.label+" · "+c.status){m.openURL(c.evidenceUrl)}}}}
+}
+struct AdoptIssueSheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;@Environment(\.dismiss) var dismiss
+    @State var number="";@State var url="";@State var note="";@State var stopped=false
+    var body:some View{SheetShell(title:"Adopt Existing GitHub Issue",help:"Receipt-only: a scoped agent verifies the exact issue and PR; nothing is created in GitHub."){
+        TextField("Existing GitHub Issue Number",text:$number);TextField("Handoff Evidence URL",text:$url);LabelCaps(value:"Handoff Note");TextEditor(text:$note).frame(height:100);Toggle("I confirm prior dispatch is stopped and no overlapping owner exists",isOn:$stopped);Text(m.message).caption();HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Request Adoption",prominent:true,disabled:!m.writable || !stopped || (Int(number) ?? 0)<1 || url.isEmpty || note.isEmpty){Task{if await m.write("issue.adopt_request",["projectId":p.id,"number":Int(number) ?? 0,"handoffUrl":url,"handoffNote":note,"confirmStopped":stopped]){dismiss()}}}}
+    }}
 }
 struct IssueRequestSheet:View{
     @ObservedObject var m:WorkbenchStore
@@ -110,25 +125,26 @@ struct ManagedIssueSheet:View{
     @Environment(\.dismiss) var dismiss
     @State var title:String
     @State var content:String
+    @State var confirmHandoff=false
     @StateObject var attachments=NativeAttachmentDraft()
     var i:ManagedIssue{op.issue}
     init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
-    var label:String{switch op.mode{case "approve":return "Approve Draft";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
+    var label:String{switch op.mode{case "approve":return i.adoption==nil ? "Approve Draft":"Approve Adoption";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
     var body:some View{SheetShell(title:op.mode=="approve" ? "Confirm?":label,help:p.name+" · "+i.title){
-        if op.mode=="approve"{ScrollView{DraftText(bodyText:i.body)}.frame(maxHeight:250);Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}
+        if op.mode=="approve"{ScrollView{VStack(alignment:.leading){if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)}}.frame(maxHeight:250);if i.adoption != nil{Text("Receipt-only. No provider creation or transferred PM approval.").small();Toggle("I confirm old dispatch is stopped and approve this exact handoff",isOn:$confirmHandoff)}else{Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}}
         else if op.mode=="revise"{TextField("Title",text:$title);TextEditor(text:$content).frame(height:160)}
         else if ["feedback","split"].contains(op.mode){Text(op.mode=="split" ? "One distinct scope per line (2–8)":"Describe what should change.").small();TextEditor(text:$content).frame(height:120)}
         else{Text(op.mode=="queue.start" ? "Select this root; actual worker start remains separately verified.":"Retain issue history and apply the scoped queue action.").small()}
         if ["feedback","revise"].contains(op.mode){ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
         if op.mode=="approve"{PrivateAttachmentList(m:m,ids:(m.state.intakes?.first(where:{$0.id==i.requestId})?.input.artifactIds ?? [])+(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))}
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable){Task{if await save(){dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable || (op.mode=="approve" && i.adoption != nil && !confirmHandoff)){Task{if await save(){dismiss()}}}}
     }}
     func save()async->Bool{
         var data:[String:Any]=["projectId":p.id,"issueId":i.id]
         var type:String
         if ["approve","feedback","split","revise"].contains(op.mode){data["draftRevision"]=i.draftRevision
-            switch op.mode{case "approve":type="issue.approve";data["title"]=i.title;data["body"]=i.body
+            switch op.mode{case "approve":type="issue.approve";data["title"]=i.title;data["body"]=i.body;if i.adoption != nil{data["confirmHandoff"]=confirmHandoff}
             case "revise":type="issue.revise";data["title"]=title;data["body"]=content
             case "feedback":type="issue.feedback";data["feedback"]=content
             default:type="intake.split";data["scopes"]=content.components(separatedBy:"\n").map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}.map{["title":String($0.prefix(160)),"body":$0]}}

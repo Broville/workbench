@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
-          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-pm-browser qa-command-deck-browser; do
+          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser; do
             WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs"
           done
           node scripts/guide-fixture.mjs .tmp/guide-ci/state.json .tmp/proofs/guide
