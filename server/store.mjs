@@ -107,7 +107,7 @@ export class SqlStore {
  async readMutation(selectors){
    await this.migrate();
    for(const [kind,id] of selectors)if(kind==="projectGuide"){const q=await stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?",id).first();if(q.bytes>3145728)throw new APIError("Guide archive exceeds bounded project reader",413)}
-   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="projectPipeline"?
+   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="projectWorkstreams"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? ORDER BY ordinal",id):kind==="projectPipeline"?
      stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
      kind==="externalIdentity"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.external.provider')=? AND json_extract(record,'$.external.externalId')=?",...JSON.parse(id)):
      kind==="identity"?
@@ -177,7 +177,7 @@ export function actionSelectors(action){
   return rows;
  }
  if(isPipelineAction(action?.type)){
-  const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId]];
+  const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId],["projectWorkstreams",p.projectId]];
   if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;
  }
@@ -192,7 +192,7 @@ export function reportSelectors(p,grant){
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
  if(isGuideReport(p?.type)||isAdapterReport(p?.type)){const rows=[["projects",project],["projectGuide",project],["projectPipeline",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];if(typeof p.record?.artifactId==="string")rows.push(["artifacts",p.record.artifactId],["artifactBindings",p.record.artifactId]);return rows;}
  if(isPipelineReport(p?.type)||isStructuredReport(p?.type)){
-  const rows=[["projects",project],["projectPipeline",project],["projectStructured",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
+  const rows=[["projects",project],["projectPipeline",project],["projectStructured",project],["projectWorkstreams",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
   if(Array.isArray(p?.artifactIds))for(const ref of p.artifactIds.slice(0,5))rows.push(["artifacts",ref],["artifactBindings",ref]);
   if(typeof p?.receipt?.externalId==="string"&&typeof p?.receipt?.provider==="string")rows.push(["externalIdentity",JSON.stringify([p.receipt.provider,p.receipt.externalId])]);
   return rows;
