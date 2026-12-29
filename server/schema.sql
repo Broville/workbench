@@ -64,3 +64,12 @@ CREATE TABLE IF NOT EXISTS workbench_structured_review_records (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS workbench_structured_review_project ON workbench_structured_review_records(kind,json_extract(record,'$.projectId'));
 CREATE VIEW IF NOT EXISTS workbench_all_records_v5 AS SELECT kind,id,ordinal,record FROM workbench_all_records_v4 UNION ALL SELECT kind,id,ordinal,record FROM workbench_structured_review_records;
+
+-- Phase 6: immutable guide manifest, catalog, capture and adapter event receipts.
+CREATE TABLE IF NOT EXISTS workbench_guide_records (
+ kind TEXT NOT NULL CHECK(kind IN ('guideRecords','adapterEvents')),
+ id TEXT NOT NULL, ordinal INTEGER NOT NULL CHECK(ordinal>=0), record TEXT NOT NULL CHECK(json_valid(record) AND length(CAST(record AS BLOB))<=65536),
+ PRIMARY KEY(kind,id), UNIQUE(kind,ordinal)
+) STRICT;
+CREATE INDEX IF NOT EXISTS workbench_guide_project ON workbench_guide_records(kind,json_extract(record,'$.projectId'));
+CREATE VIEW IF NOT EXISTS workbench_all_records_v6 AS SELECT kind,id,ordinal,record FROM workbench_all_records_v5 UNION ALL SELECT kind,id,ordinal,record FROM workbench_guide_records;

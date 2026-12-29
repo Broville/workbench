@@ -20,7 +20,7 @@ struct ActivityMilestone:Identifiable {
 }
 enum ActivityProjection {
     static let workTypes=Set(["workstream.create","workstream.update","agent.progress"])
-    static let statuses=Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","reported","captured","stale"])
+    static let statuses=Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","reported","captured","stale","unavailable","verification_pending"])
     static let palette:[Color]=[
         Color(red:0.66,green:0.73,blue:0.96),Color(red:0.89,green:0.65,blue:0.75),Color(red:0.51,green:0.79,blue:0.81),Color(red:0.72,green:0.64,blue:0.91),
         Color(red:0.85,green:0.77,blue:0.63),Color(red:0.56,green:0.76,blue:0.66),Color(red:0.68,green:0.72,blue:0.80),Color(red:0.83,green:0.66,blue:0.62)]

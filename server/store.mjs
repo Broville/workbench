@@ -1,3 +1,5 @@
+import {isGuideAction,isGuideReport,guideProjection} from "../core/field-guide.mjs";
+import {isAdapterAction,isAdapterReport} from "../core/reconciliation.mjs";
 import {isStructuredAction,isStructuredReport} from "../core/pm-review.mjs";
 import {APIError, emptyState} from "../core/state.mjs";
 import {artifactMetadata} from "../core/artifacts.mjs";
@@ -11,7 +13,8 @@ export const REQUIRED = ["projects","workstreams","reviews","captures","events"]
 export const PIPELINE_KINDS=["intakes","issues"];
 export const ATTACHMENT_KINDS=["attachmentSets","artifactBindings","visualOptions"];
 export const STRUCTURED_KINDS=["pmReviews","questions"];
-export const KINDS = [...REQUIRED,"reportReceipts","artifacts",...PIPELINE_KINDS,...ATTACHMENT_KINDS,...STRUCTURED_KINDS];
+export const GUIDE_KINDS=["guideRecords","adapterEvents"];
+export const KINDS = [...REQUIRED,"reportReceipts","artifacts",...PIPELINE_KINDS,...ATTACHMENT_KINDS,...STRUCTURED_KINDS,...GUIDE_KINDS];
 const bytes = v => new TextEncoder().encode(JSON.stringify(v)).length;
 export const SNAPSHOT_MAX = 7 * 1024 * 1024;
 export const recordId = (kind, r) => kind === "reportReceipts" ? JSON.stringify([r.reporterId,r.reportId]) : r.id;
@@ -27,7 +30,7 @@ function rows(state) {
 }
 export function validateLegacy(state) {
   if(!state || state.schemaVersion!==1 || !Number.isSafeInteger(state.revision) || state.revision<0 ||
-     Object.keys(state).some(k=>!["schemaVersion","revision",...KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k)&&!ATTACHMENT_KINDS.includes(k)&&!STRUCTURED_KINDS.includes(k))].includes(k)) ||
+     Object.keys(state).some(k=>!["schemaVersion","revision",...KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k)&&!ATTACHMENT_KINDS.includes(k)&&!STRUCTURED_KINDS.includes(k)&&!GUIDE_KINDS.includes(k))].includes(k)) ||
      REQUIRED.some(k=>!Array.isArray(state[k])) || (state.reportReceipts!==undefined&&!Array.isArray(state.reportReceipts))) fail("Unsupported legacy schema");
   const records=rows(state);
   if(new Set(records.map(r=>JSON.stringify([r.kind,r.id]))).size!==records.length) fail("Duplicate retained record identity");
@@ -65,7 +68,7 @@ export class SqlStore {
    const old=await this.readLegacy(), revision=old?.revision??0;
    // Batch inserts each record directly from the frozen legacy row. Never rewrite it.
    const guard="NOT EXISTS (SELECT 1 FROM workbench_meta WHERE id=1)";
-   const plan=KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k)&&!ATTACHMENT_KINDS.includes(k)&&!STRUCTURED_KINDS.includes(k)).map(kind=>
+   const plan=KINDS.filter(k=>k!=="artifacts"&&!PIPELINE_KINDS.includes(k)&&!ATTACHMENT_KINDS.includes(k)&&!STRUCTURED_KINDS.includes(k)&&!GUIDE_KINDS.includes(k)).map(kind=>
      stmt(this.db,`INSERT INTO workbench_records(kind,id,ordinal,record)
         SELECT ?, ${kind==="reportReceipts"?"json_array(json_extract(j.value,'$.reporterId'),json_extract(j.value,'$.reportId'))":"json_extract(j.value,'$.id')"}, CAST(j.key AS INTEGER), j.value
         FROM workbench_state s, json_each(s.state,?) j WHERE s.id=1 AND s.revision=? AND ${guard}`,kind,"$."+kind,revision));
@@ -103,19 +106,22 @@ export class SqlStore {
  // Read only the entities a reducer can touch; receipt and event insertion remain atomic.
  async readMutation(selectors){
    await this.migrate();
-   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="projectPipeline"?
+   for(const [kind,id] of selectors)if(kind==="projectGuide"){const q=await stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?",id).first();if(q.bytes>3145728)throw new APIError("Guide archive exceeds bounded project reader",413)}
+   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="projectPipeline"?
      stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
      kind==="externalIdentity"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.external.provider')=? AND json_extract(record,'$.external.externalId')=?",...JSON.parse(id)):
      kind==="identity"?
      stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND json_extract(record,'$.identity.provider')=? AND json_extract(record,'$.identity.externalId')=?",...JSON.parse(id)):
-     stmt(this.db,"SELECT kind,record FROM workbench_all_records_v5 WHERE kind=? AND id=?",kind,id));
+     stmt(this.db,"SELECT kind,record FROM workbench_all_records_v6 WHERE kind=? AND id=?",kind,id));
    const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...queries]);
    const unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
    return restore(checkMeta(results(m)[0]),[...unique.values()]);
  }
+ async guideProject(projectId,archive){const s=await this.readMutation([["projects",projectId],["projectGuide",projectId]]);return guideProjection(s,{projectId},archive)}
  async rollbackSnapshot(){
    // Export a new v1-compatible snapshot only when there is no v2-only artifact data.
    const snapshot=await this.readSnapshot();
+   if(snapshot.projects.some(p=>p.guide||p.adapter))throw new APIError("Cannot downgrade guide or adapter records",409);
    if(snapshot.pmReviews?.length||snapshot.questions?.length)throw new APIError("Cannot downgrade structured PM reviews",409);
    if(snapshot.attachmentSets?.length||snapshot.artifactBindings?.length||snapshot.visualOptions?.length)throw new APIError("Cannot downgrade private attachment or workshop state",409);
    if(snapshot.intakes?.length||snapshot.issues?.length)throw new APIError("Cannot downgrade managed issue pipeline",409);
@@ -140,9 +146,9 @@ export class SqlStore {
    const changed=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
    if(changed.length>50)fail("Mutation too large");
    const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"");
-   const plan=changed.map(r=>{const table=PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
+   const plan=changed.map(r=>{const table=GUIDE_KINDS.includes(r.kind)?"workbench_guide_records":PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
        SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
-       ${ATTACHMENT_KINDS.includes(r.kind)?"":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[]);});
+       ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind))?"":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[]);});
    plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[]));
    const result=await this.db.batch(plan);
    return result.at(-1).meta.changes===1;
@@ -150,7 +156,7 @@ export class SqlStore {
  async page(url){
    await this.migrate();
    const q=url.searchParams,kind=q.get("kind"),after=q.get("after")??"-1",limit=q.get("limit")??"50",revision=q.get("revision");
-   if([...q.keys()].some(k=>!["kind","after","limit","revision"].includes(k)) || !KINDS.includes(kind) || kind==="reportReceipts" ||
+   if([...q.keys()].some(k=>!["kind","after","limit","revision"].includes(k)) || !KINDS.includes(kind) || GUIDE_KINDS.includes(kind) || kind==="reportReceipts" ||
        !/^(?:-1|0|[1-9][0-9]*)$/.test(after)||!Number.isSafeInteger(Number(after))||
        !/^[1-9][0-9]{0,2}$/.test(limit)||Number(limit)>100 ||
        (revision!==null&&(!/^\d+$/.test(revision)||!Number.isSafeInteger(Number(revision)))) || (Number(after)>=0&&revision===null))throw new APIError("Invalid page cursor");
@@ -163,6 +169,7 @@ export class SqlStore {
 export function actionSelectors(action){
  const p=action?.payload??{};
  const refs=(rows,ids)=>{if(Array.isArray(ids))for(const id of ids.slice(0,10)){rows.push(["artifacts",id],["artifactBindings",id])}};
+ if(isGuideAction(action?.type)||isAdapterAction(action?.type))return [["projects",p.projectId],["projectGuide",p.projectId]];
  if(isStructuredAction(action?.type)){const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId]];refs(rows,p.artifactIds);return rows;}
  if(isWorkshopAction(action?.type)){
   const rows=action.type==="review.workshop_save"?[["projects",p.projectId],["reviews","workshop:"+p.draftId],["reviews",p.previousReviewId]]:[["reviews",p.id]];
@@ -183,6 +190,7 @@ export function actionSelectors(action){
 export function reportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
+ if(isGuideReport(p?.type)||isAdapterReport(p?.type)){const rows=[["projects",project],["projectGuide",project],["projectPipeline",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];if(typeof p.record?.artifactId==="string")rows.push(["artifacts",p.record.artifactId],["artifactBindings",p.record.artifactId]);return rows;}
  if(isPipelineReport(p?.type)||isStructuredReport(p?.type)){
   const rows=[["projects",project],["projectPipeline",project],["projectStructured",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
   if(Array.isArray(p?.artifactIds))for(const ref of p.artifactIds.slice(0,5))rows.push(["artifacts",ref],["artifactBindings",ref]);

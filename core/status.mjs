@@ -1,3 +1,4 @@
+import {reconcileStatus} from "./reconciliation.mjs";
 import {projectObservation} from "./lifecycle.mjs";
 // One server decision, shared by web and native clients. A report is not a live lease.
 export const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -17,7 +18,7 @@ export function observation(workstream, now = new Date().toISOString()) {
   };
 }
 export function presentRecord(kind, value, now, hasPendingReview=false) {
-  if(kind === "projects")return {...value,lifecycle:projectObservation(value,hasPendingReview,now)};
+  if(kind === "projects")return {...value,reconciliation:reconcileStatus(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {
