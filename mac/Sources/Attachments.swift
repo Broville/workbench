@@ -177,5 +177,5 @@ struct AttachmentPreviewSheet:View{
         Text(message).caption()
         ButtonP(title:"Download",icon:"arrow.down.to.line",disabled:m.link != .connected){Task{await download()}}
     }.padding(22).frame(width:720).background(P.side).task{if nativeRaster(meta.mime){do{image=NSImage(data:try await m.client().privateArtifact(meta))}catch{message=error.localizedDescription}}}}
-    func download()async{do{let data=try await m.client().privateArtifact(meta,download:true),panel=NSSavePanel();panel.nameFieldStringValue=meta.name;panel.canCreateDirectories=true;if panel.runModal()==.OK,let url=panel.url{try data.write(to:url,options:.atomic);message="Downloaded"}}catch{message=error.localizedDescription}}
+    func download()async{do{let data=try await m.client().privateArtifact(meta,download:true),panel=NSSavePanel();panel.nameFieldStringValue=meta.name;panel.canCreateDirectories=true;if panel.runModal() == .OK,let url=panel.url{try data.write(to:url,options:.atomic);message="Downloaded"}}catch{message=error.localizedDescription}}
 }
