@@ -5,20 +5,59 @@ on:
   pull_request:
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 jobs:
-  portable:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      portable: ${{ steps.exact.outputs.portable }}
+      native: ${{ steps.exact.outputs.native }}
+      base: ${{ steps.exact.outputs.base }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: node --check web/app.js
-      - run: node scripts/migration-fixture.mjs .tmp/migration-verification
-      - run: npx playwright install --with-deps chromium
+      - id: exact
+        name: Exact checked-tree verification plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-plan.mjs
+  portable:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.plan.outputs.portable != 'reuse'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        if: needs.plan.outputs.portable != 'reuse'
+        with:
+          node-version: 22
+      - name: Validate changed documentation
+        if: needs.plan.outputs.portable == 'docs'
+        env:
+          VERIFY_BASE: ${{ needs.plan.outputs.base }}
+        run: node scripts/verify-plan.mjs docs
+      - name: Reuse exact hosted portable qualification
+        if: needs.plan.outputs.portable == 'reuse'
+        run: echo "Exact successful hosted proof was verified by the plan job; no full suite ran in this job."
+      - if: needs.plan.outputs.portable == 'full'
+        run: npm ci --ignore-scripts
+      - if: needs.plan.outputs.portable == 'full'
+        run: npm test
+      - if: needs.plan.outputs.portable == 'full'
+        run: node --check web/app.js
+      - if: needs.plan.outputs.portable == 'full'
+        run: node scripts/migration-fixture.mjs .tmp/migration-verification
+      - if: needs.plan.outputs.portable == 'full'
+        run: npx playwright install --with-deps chromium
       - name: Full browser and Guide parity
+        if: needs.plan.outputs.portable == 'full'
         shell: bash
         run: |
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
@@ -31,13 +70,27 @@ jobs:
           bash scripts/verify-canonical-guide.sh .tmp/proofs/guide || failed=1
           exit "$failed"
       - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.portable == 'full'
         with:
           name: phase7-synthetic-browser-and-migration
           path: |
             .tmp/proofs/
             .tmp/migration-verification/report.json
           retention-days: 7
+      - name: Seal full qualification provenance
+        if: needs.plan.outputs.portable == 'full'
+        run: node scripts/verify-plan.mjs seal portable
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.portable == 'full'
+        with:
+          name: qualified-portable
+          path: .tmp/qualification/qualification.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
   native:
+    needs: plan
+    if: needs.plan.outputs.native == 'full'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,5 +136,14 @@ jobs:
         with:
           name: phase7-actual-macos-synthetic-screens
           path: proofs/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Seal full qualification provenance
+        run: node scripts/verify-plan.mjs seal native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-native
+          path: .tmp/qualification/qualification.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
