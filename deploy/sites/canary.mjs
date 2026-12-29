@@ -1,5 +1,5 @@
 // Only an explicitly configured disposable Site may seed/reset. Never infer from URL.
-import {SqlStore,actionSelectors,reportSelectors} from "../../server/store.mjs";
+import {SqlStore,reportSelectors} from "../../server/store.mjs";
 import {AttachmentStore} from "../../server/attachments.mjs";
 import {sha256} from "../../core/attachment-validation.mjs";
 import {applyAction,APIError} from "../../core/state.mjs";
@@ -11,8 +11,12 @@ const privateTables=["workbench_records","workbench_pipeline_records","workbench
 // Distinct authored small PNGs, verified by the same production upload processor.
 const PNGS=["iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGMwTZ9OU8QwasGoBaMWjFowasGoBaMWjFowNCwAAIRtmS6yh4zQAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGOIaEmlKWIYtWDUglELRi0YtWDUglELRi0YGhYAAIatwy4CmmgXAAAAAElFTkSuQmCC"];
 async function fixture(db,sourceCommit){
- const store=new SqlStore(db),a=new AttachmentStore(db);let counter=0;const uuid=()=>("canary-"+String(++counter).padStart(5,"0"));
- async function act(type,payload){const action={type,payload},before=await store.readMutation(actionSelectors(action)),next=applyAction(before,{...action,revision:before.revision},{uuid});if(next!==before&&!await store.commit(before,next))fail("Synthetic fixture conflict");return store.readSnapshot()}
+ const store=new SqlStore(db),a=new AttachmentStore(db);let state=await store.readSnapshot(),counter=0;const uuid=()=>("canary-"+String(++counter).padStart(5,"0"));
+ // A claimed disposable seed has a single writer. Reuse its complete verified
+ // snapshot for deterministic reducer steps instead of rereading D1 for each action.
+ // Each commit still uses the canonical revision guard; private uploads independently
+ // seal their actual bytes, then refresh the snapshot before binding them.
+ async function act(type,payload){const before=state,next=applyAction(before,{type,payload,revision:before.revision},{uuid});if(next!==before&&!await store.commit(before,next))fail("Synthetic fixture conflict");state=next;return state}
  const ids={};
  for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"]]){
   const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
@@ -22,7 +26,7 @@ async function fixture(db,sourceCommit){
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
  const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt"],workstreams:[]};
- async function report(payload,when=now){const p={observedAt:when,...payload},before=await store.readMutation(reportSelectors(p,grant)),r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!await store.commit(before,r.state))fail("Synthetic report conflict")}
+ async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"]){
   let state=await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"}),i=state.issues.find(x=>x.projectId===ids[name]);
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);
@@ -47,30 +51,30 @@ async function fixture(db,sourceCommit){
 
  const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
  await existingScope("Evidence Only","Fictional follow-up");
- let auditState=await store.readSnapshot(),auditIssue=auditState.issues.find(i=>i.id===audit.issueId),auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ let auditState=state,auditIssue=auditState.issues.find(i=>i.id===audit.issueId),auditProject=auditState.projects.find(p=>p.id===audit.pid);
  const auditEvidence="https://example.test/fictional-audit",auditWork={type:"worker.lifecycle",projectId:audit.pid,workstreamId:"issue:"+audit.issueId,taskId:audit.issueId,runId:"canary-audit-"+audit.issueId,generation:1,summary:"Synthetic no-code audit"};
  grant.workstreams.push(auditWork.workstreamId);
  await report({...auditWork,reportId:"seed-audit-start",op:"start",seq:0});
  await report({...auditWork,reportId:"seed-audit-success",op:"success",seq:1,evidenceUrl:auditEvidence});
  const source="a".repeat(40),marker="<!-- workbench-request:"+auditIssue.id+" -->";
  await report({type:"issue.adapter",reportId:"seed-audit-source",projectId:audit.pid,issueId:audit.issueId,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:auditProject.identity.externalId,externalId:auditIssue.external.externalId,number:auditIssue.external.number,url:auditIssue.external.url,state:"open",title:auditIssue.approval.title,body:auditIssue.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:auditIssue.external.url,noCode:{startRevision:source,sourceRevision:source,sourceUrl:auditProject.sourceUrl+"/commit/"+source,noSourceChanges:true}}});
- auditState=await store.readSnapshot();auditIssue=auditState.issues.find(i=>i.id===audit.issueId);auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ auditState=state;auditIssue=auditState.issues.find(i=>i.id===audit.issueId);auditProject=auditState.projects.find(p=>p.id===audit.pid);
  const auditBytes=new TextEncoder().encode("Fictional audit findings: existing queue remains intact. No repository changes. Sample only.");
  const auditSet=await a.prepare({key:"canary-audit-evidence",scope:{projectId:audit.pid,kind:"pm_showcase",sourceId:audit.issueId+":1"},files:[{name:"Fictional-Audit-Findings.txt",mime:"text/plain",size:auditBytes.length,sha256:await sha256(auditBytes)}]});
- await a.chunk({setId:auditSet.id,fileId:auditSet.files[0].id,index:0,base64:btoa(String.fromCharCode(...auditBytes))});await a.finish({setId:auditSet.id,fileId:auditSet.files[0].id});const auditSeal=await a.seal({setId:auditSet.id,digest:auditSet.digest});
+ await a.chunk({setId:auditSet.id,fileId:auditSet.files[0].id,index:0,base64:btoa(String.fromCharCode(...auditBytes))});await a.finish({setId:auditSet.id,fileId:auditSet.files[0].id});const auditSeal=await a.seal({setId:auditSet.id,digest:auditSet.digest});state=await store.readSnapshot();
  await report({type:"pm.showcase",reportId:"seed-audit-pm",projectId:audit.pid,issueId:audit.issueId,revision:1,candidate:evidenceCandidate(auditIssue.external,auditProject.worker,1),candidateType:"evidence_only",title:"Fictional Evidence-Only Audit",description:"Synthetic audit; no source changes, PR or deployment.",changes:["Recorded fictional findings."],whatToTest:["Open or download Fictional Audit Findings and compare the stated scope."],checks:[],limitations:[],appUrl:"",guideUrl:"",artifactIds:auditSeal.files.map(f=>f.id),mergeAfterPM:false,evidenceUrl:auditEvidence});
  await existingScope("Provider Adoption","Fictional untouched automatic root");
  const adoptionId=ids["Provider Adoption"],aState=await act("issue.adopt_request",{projectId:adoptionId,number:199,handoffUrl:"https://example.test/stopped-fictional-work",handoffNote:"Synthetic receipt-only handoff; no actual external task.",confirmStopped:true}),adopt=aState.issues.find(i=>i.projectId===adoptionId&&i.status==="adoption_pending"),ap=aState.projects.find(p=>p.id===adoptionId),u=ap.sourceUrl+"/issues/199";
  await report({type:"issue.adopt",projectId:adoptionId,issueId:adopt.id,reportId:"fixture-adoption-receipt",receipt:{provider:"github",repositoryId:ap.identity.externalId,externalId:"999999999199",number:199,url:u,state:"open",title:"Fictional Existing Adopted Issue",body:"Synthetic existing receipt only.",marker:null,matches:1,observedAt:now,evidenceUrl:u}});
- const prepared=(await store.readSnapshot()).issues.find(i=>i.id===adopt.id);await act("issue.approve",{projectId:adoptionId,issueId:prepared.id,draftRevision:prepared.draftRevision,title:prepared.title,body:prepared.body,confirmHandoff:true});
+ const prepared=state.issues.find(i=>i.id===adopt.id);await act("issue.approve",{projectId:adoptionId,issueId:prepared.id,draftRevision:prepared.draftRevision,title:prepared.title,body:prepared.body,confirmHandoff:true});
  await report({type:"question.request",reportId:"canary-question",projectId:root,id:"canary-question",title:"Choose Fictional Workflow",prompt:"## What Is Being Asked?\nChoose a synthetic direction.",responseType:"choice",options:[{id:"a",label:"First Direction",description:"Fictional only"},{id:"b",label:"Second Direction",description:"Fictional only"}]});
  // The actual validated upload path is shared, with owner-only original bytes and exact receipt.
  const png=Uint8Array.from(atob(PNGS[0]),c=>c.charCodeAt(0)),scope={projectId:root,kind:"capture",sourceId:"fixture-photo"},files=[{name:"Fictional-Image.png",mime:"image/png",size:png.length,sha256:await sha256(png)}];
- const set=await a.prepare({key:"canary-photo",scope,files});await a.chunk({setId:set.id,fileId:set.files[0].id,index:0,base64:PNGS[0]});await a.finish({setId:set.id,fileId:set.files[0].id});const sealed=await a.seal({setId:set.id,digest:set.digest});
+ const set=await a.prepare({key:"canary-photo",scope,files});await a.chunk({setId:set.id,fileId:set.files[0].id,index:0,base64:PNGS[0]});await a.finish({setId:set.id,fileId:set.files[0].id});const sealed=await a.seal({setId:set.id,digest:set.digest});state=await store.readSnapshot();
  await act("capture.create",{sourceId:"fixture-photo",projectId:root,text:"Fictional image note",artifactIds:sealed.files.map(f=>f.id),channel:"workbench"});
  const draftId="fixture-workshop",images=PNGS.map(b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0))),manifest=await Promise.all(images.map(async (b,n)=>({name:"Fictional-Option-"+(n+1)+".png",mime:"image/png",size:b.length,sha256:await sha256(b)}))),ws=await a.prepare({key:"canary-workshop",scope:{projectId:root,kind:"review",sourceId:draftId},files:manifest});
  for(const [n,f] of ws.files.entries()){await a.chunk({setId:ws.id,fileId:f.id,index:0,base64:PNGS[n]});await a.finish({setId:ws.id,fileId:f.id})}
- const choices=await a.seal({setId:ws.id,digest:ws.digest});await act("review.workshop_save",{projectId:root,draftId,draftRevision:0,title:"Fictional Visual Workshop",description:"Choose and grade independently.",options:choices.files.map((f,n)=>({artifactId:f.id,label:"Fictional Option "+(n+1),description:"Synthetic raster"})),artifactIds:[]});await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
+ const choices=await a.seal({setId:ws.id,digest:ws.digest});state=await store.readSnapshot();await act("review.workshop_save",{projectId:root,draftId,draftRevision:0,title:"Fictional Visual Workshop",description:"Choose and grade independently.",options:choices.files.map((f,n)=>({artifactId:f.id,label:"Fictional Option "+(n+1),description:"Synthetic raster"})),artifactIds:[]});await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
  return {projects:Object.keys(ids).length};
 }
 export async function ensureCanary(db,config,sourceCommit){
