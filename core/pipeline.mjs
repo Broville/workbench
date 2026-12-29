@@ -1,4 +1,4 @@
-import {invalidatePMForSource,requirePMClosure} from "./pm-review.mjs";
+import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 import {ownsRun} from "./lifecycle.mjs";
@@ -49,7 +49,7 @@ function selectBatch(s,p,x,now,source){
  if(q.activeBatch||p.identity.provider!=="github"||p.status==="shelved"||p.shelfRequested||ownsRun(p.worker))fail("Batch requires an idle same-project GitHub root",409);
  const ids=x.issueIds;if(!Array.isArray(ids)||ids.length<2||ids.length>20||new Set(ids).size!==ids.length)fail("Choose 2–20 unique approved related issues");
  const rows=ordered(s,p),all=ids.map(id=>s.issues.find(i=>i.id===id&&i.projectId===p.id));
- if(all.some(i=>!i||i.status!=="open"||!i.approval||!i.external||i.external.provider!=="github"||i.adoption||i.batchRootId||i.pm||!scopeCurrent(p,i)))fail("Batch must contain only exact approved compatible same-project GitHub issues",409);
+ if(all.some(i=>!i||i.status!=="open"||!i.approval||!i.external||i.external.provider!=="github"||i.adoption||i.batchRootId||i.pm||evidenceOnlyScope(i)||!scopeCurrent(p,i)))fail("Batch must contain only exact approved compatible same-project GitHub issues",409);
  const rootIssue=all[0];if(q.activeIssueId&&q.activeIssueId!==rootIssue.id||p.worker?.taskId===rootIssue.id)fail("Batch cannot preempt an owned or previously started root",409);
  if(all.slice(q.activeIssueId?1:0).some(i=>!i.queued))fail("Only queued compatible issues can join a batch",409);
  const queuedOrder=rows.map(i=>i.id),chosen=ids.filter(id=>queuedOrder.includes(id));
@@ -206,7 +206,7 @@ function prioritizeAdoption(s,p,i,x,now){
 const marker=i=>i.adoption?i.adoption.marker??null:i.legacyMarker??"<!-- workbench-request:"+i.id+" -->";
 function approvedBody(i){return i.adoption?i.approval.body:i.approval.body+"\n\n"+marker(i)}
 function externalIdentity(p,i,r,now){
- allowed(r,["provider","repositoryId","externalId","number","url","state","title","body","marker","observedAt","evidenceUrl","prUrl","checksUrl","prNumber","prHead","prIssueId","checksHead","matches"]);
+ allowed(r,["provider","repositoryId","externalId","number","url","state","title","body","marker","observedAt","evidenceUrl","prUrl","checksUrl","prNumber","prHead","prIssueId","checksHead","matches","noCode"]);
  fresh(r.observedAt,now);
  if(r.provider!==p.identity.provider||r.repositoryId!==p.identity.externalId||(r.marker??null)!==marker(i)||r.title!==i.approval.title||r.body!==approvedBody(i)||r.matches!==1)fail("Provider receipt must match exactly one approved marker, target and body",409);
  const externalId=key(r.externalId,"provider issue ID");
@@ -221,7 +221,8 @@ function externalIdentity(p,i,r,now){
   if(r.checksUrl&&(r.checksHead!==r.prHead||!(links.checksUrl===base+"/pull/"+r.prNumber+"/checks"||links.checksUrl.startsWith(base+"/actions/runs/")||links.checksUrl===base+"/commit/"+r.prHead+"/checks")))fail("Checks must match exact linked PR head",409);
   links.prHead=r.prHead;
  }
- return {provider:r.provider,repositoryId:r.repositoryId,externalId, ...(r.number?{number:r.number}:{}),url,state:r.state,...links,receipt:{observedAt:r.observedAt,evidenceUrl,marker:r.marker,source:"scoped-provider-adapter"}};
+ const noCode=qualifiedNoCodeReceipt(p,i,r);
+ return {provider:r.provider,repositoryId:r.repositoryId,externalId,...noCode?{noCode}:{}, ...(r.number?{number:r.number}:{}),url,state:r.state,...links,receipt:{observedAt:r.observedAt,evidenceUrl,marker:r.marker,source:"scoped-provider-adapter"}};
 }
 function actualAdoption(s,p,i,r,priorWork,priorReview,priorChecks,now){
  const title=need(r.title,"canonical issue title",256),body=typeof r.body==="string"&&r.body===""?r.body:need(r.body,"canonical issue body",12000),markers=body.match(/<!-- workbench-request:[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99} -->/g)||[];
@@ -296,6 +297,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
  if(payload.op==="lookup"&&(!["approved","verification_pending","open","closed"].includes(i.status)))fail("Issue cannot be reconciled",409);
  const external=externalIdentity(p,i,payload.receipt,now);
  if(s.issues.some(other=>other.id!==i.id&&other.external?.provider===external.provider&&other.external?.externalId===external.externalId&&(external.provider==="github"||other.target.identity.externalId===i.target.identity.externalId)))fail("Duplicate provider issue identity",409);
+ if(i.external?.provider==="github"&&i.external.prUrl&&!external.prUrl)fail("Previously verified designated PR continuity required",409);
  if(i.external&&i.external.externalId!==external.externalId)fail("Provider identity cannot change",409);
  if(i.external?.receipt?.observedAt&&Date.parse(external.receipt.observedAt)<Date.parse(i.external.receipt.observedAt))fail("Stale provider receipt",409);
  if(i.status==="closed"&&external.state==="open")fail("Closed root cannot reopen through replay; new explicit request required",409);

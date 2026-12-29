@@ -292,7 +292,7 @@ import UniformTypeIdentifiers
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}
-    if let r=m.state.pmReviews?.first(where:{$0.source.provider=="github"}),let blank=m.state.pmReviews?.first(where:{$0.source.provider=="local"}),let q=m.state.questions?.first(where:{$0.responseType=="choice"}),let textQuestion=m.state.questions?.first(where:{$0.responseType=="text"}){
+    if let r=m.state.pmReviews?.first(where:{$0.source.provider=="github" && !$0.evidenceOnly}),let blank=m.state.pmReviews?.first(where:{$0.source.provider=="local"}),let q=m.state.questions?.first(where:{$0.responseType=="choice"}),let textQuestion=m.state.questions?.first(where:{$0.responseType=="text"}){
         verify(r.status=="pending" && r.source.issueNumber==42 && r.source.prUrl.hasSuffix("/pull/43") && r.candidate.count==40,"native exact synthetic PM and designated PR decoded")
         verify(r.changes.count>0 && r.whatToTest.count>0 && r.checks.count>0 && !r.appUrl.isEmpty,"native structured Showcase sections")
         do{
@@ -309,6 +309,13 @@ import UniformTypeIdentifiers
             await m.refresh();verify(approved && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.grade=="B+" && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.productionAuthorized==false && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.grade=="A++","native B+ approves exact PM and retains prior grade")
             let ungraded=await m.write("pm.decide",["projectId":blank.projectId,"issueId":blank.issueId,"id":blank.id,"revision":blank.revision,"candidate":blank.candidate,"outcome":"approved","grade":"","notes":"","artifactIds":[String]()])
             verify(ungraded && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.grade=="" && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.mergeAuthorized==false,"native optional blank grade and local source has no merge authority")
+            guard let audit=m.state.pmReviews?.first(where:{$0.evidenceOnly}),let manifest=audit.evidenceManifest else{fatalError("native evidence-only fixture missing")}
+            verify(audit.candidate.hasPrefix("evidence:") && audit.source.prUrl.isEmpty && audit.source.checksUrl.isEmpty && audit.checks.isEmpty && manifest.worker.terminal.outcome=="succeeded" && audit.markdown.contains("No Repository Changes"),"native evidence-only candidate, source, terminal and copyable content")
+            verify(PMReviewDetail(m:m,r:audit).actionable,"native evidence-only exact candidate actionable")
+            let auditAccepted=await m.write("pm.decide",["projectId":audit.projectId,"issueId":audit.issueId,"id":audit.id,"revision":audit.revision,"candidate":audit.candidate,"outcome":"approved","grade":"A","notes":"Fictional findings accepted","artifactIds":[String]()])
+            await m.refresh()
+            let acceptedAudit=m.state.pmReviews?.first(where:{$0.id==audit.id})
+            verify(auditAccepted && acceptedAudit?.decision?.closureAuthorized==true && acceptedAudit?.decision?.mergeAuthorized==false && acceptedAudit?.decision?.productionAuthorized==false && m.state.issues?.first(where:{$0.id==audit.issueId})?.status=="open","native evidence-only approval retains open issue without merge or release")
             let answer=await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":q.options.first!.id,"response":"Fictional answer"])
             let free=await m.write("question.respond",["projectId":textQuestion.projectId,"id":textQuestion.id,"optionId":"","response":"Fictional text"])
             verify(answer && free && m.state.questions?.first(where:{$0.id==q.id})?.status=="answered" && m.state.questions?.first(where:{$0.id==textQuestion.id})?.response?.text=="Fictional text","native explicit choice and free-text responses")

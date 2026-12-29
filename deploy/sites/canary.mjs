@@ -4,6 +4,7 @@ import {AttachmentStore} from "../../server/attachments.mjs";
 import {sha256} from "../../core/attachment-validation.mjs";
 import {applyAction,APIError} from "../../core/state.mjs";
 import {applyReport} from "../../core/report.mjs";
+import {evidenceCandidate} from "../../core/pm-review.mjs";
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(m,s=409)=>{throw new APIError(m,s)};
 const privateTables=["workbench_records","workbench_pipeline_records","workbench_attachment_records","workbench_structured_review_records","workbench_guide_records","workbench_upload_sets","workbench_upload_chunks","workbench_upload_verified","workbench_review_ids","workbench_meta","workbench_state"];
@@ -13,8 +14,8 @@ async function fixture(db,sourceCommit){
  const store=new SqlStore(db),a=new AttachmentStore(db);let counter=0;const uuid=()=>("canary-"+String(++counter).padStart(5,"0"));
  async function act(type,payload){const action={type,payload},before=await store.readMutation(actionSelectors(action)),next=applyAction(before,{...action,revision:before.revision},{uuid});if(next!==before&&!await store.commit(before,next))fail("Synthetic fixture conflict");return store.readSnapshot()}
  const ids={};
- for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"]]){
-  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
+ for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"]]){
+  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
  }
  await act("project.shelf",{id:ids.Shelved});
  const root=ids["Needs Review"];
@@ -36,12 +37,28 @@ async function fixture(db,sourceCommit){
  }
  // Fictional verified provider receipt shapes only: zero external calls or create permits.
  let providerNumber=100;
- async function existingScope(name,description){
-  const pid=ids[name],s=await act("intake.request",{projectId:pid,channel:"workbench",sourceId:"fixture-provider-"+(++providerNumber),text:description}),i=s.issues.find(x=>x.requestId==="workbench:fixture-provider-"+providerNumber);
+ async function existingScope(name,description,scopes){
+  const pid=ids[name],s=await act("intake.request",{projectId:pid,channel:"workbench",sourceId:"fixture-provider-"+(++providerNumber),text:description,...scopes?{scopes}:{} }),i=s.issues.find(x=>x.requestId==="workbench:fixture-provider-"+providerNumber);
   const approved=await act("issue.approve",{projectId:pid,issueId:i.id,draftRevision:1,title:i.title,body:i.body}),x=approved.issues.find(v=>v.id===i.id),p=approved.projects.find(v=>v.id===pid),marker="<!-- workbench-request:"+x.id+" -->",number=providerNumber,url=p.sourceUrl+"/issues/"+number;
   await report({type:"issue.adapter",reportId:"fixture-provider-receipt-"+number,projectId:pid,issueId:x.id,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:p.identity.externalId,externalId:"999999999"+number,number,url,state:"open",title:x.approval.title,body:x.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:url}});
+  return {pid,issueId:x.id};
  }
  await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");
+
+ const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
+ await existingScope("Evidence Only","Fictional follow-up");
+ let auditState=await store.readSnapshot(),auditIssue=auditState.issues.find(i=>i.id===audit.issueId),auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ const auditEvidence="https://example.test/fictional-audit",auditWork={type:"worker.lifecycle",projectId:audit.pid,workstreamId:"issue:"+audit.issueId,taskId:audit.issueId,runId:"canary-audit-"+audit.issueId,generation:1,summary:"Synthetic no-code audit"};
+ grant.workstreams.push(auditWork.workstreamId);
+ await report({...auditWork,reportId:"seed-audit-start",op:"start",seq:0});
+ await report({...auditWork,reportId:"seed-audit-success",op:"success",seq:1,evidenceUrl:auditEvidence});
+ const source="a".repeat(40),marker="<!-- workbench-request:"+auditIssue.id+" -->";
+ await report({type:"issue.adapter",reportId:"seed-audit-source",projectId:audit.pid,issueId:audit.issueId,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:auditProject.identity.externalId,externalId:auditIssue.external.externalId,number:auditIssue.external.number,url:auditIssue.external.url,state:"open",title:auditIssue.approval.title,body:auditIssue.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:auditIssue.external.url,noCode:{startRevision:source,sourceRevision:source,sourceUrl:auditProject.sourceUrl+"/commit/"+source,noSourceChanges:true}}});
+ auditState=await store.readSnapshot();auditIssue=auditState.issues.find(i=>i.id===audit.issueId);auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ const auditBytes=new TextEncoder().encode("Fictional audit findings: existing queue remains intact. No repository changes. Sample only.");
+ const auditSet=await a.prepare({key:"canary-audit-evidence",scope:{projectId:audit.pid,kind:"pm_showcase",sourceId:audit.issueId+":1"},files:[{name:"Fictional-Audit-Findings.txt",mime:"text/plain",size:auditBytes.length,sha256:await sha256(auditBytes)}]});
+ await a.chunk({setId:auditSet.id,fileId:auditSet.files[0].id,index:0,base64:btoa(String.fromCharCode(...auditBytes))});await a.finish({setId:auditSet.id,fileId:auditSet.files[0].id});const auditSeal=await a.seal({setId:auditSet.id,digest:auditSet.digest});
+ await report({type:"pm.showcase",reportId:"seed-audit-pm",projectId:audit.pid,issueId:audit.issueId,revision:1,candidate:evidenceCandidate(auditIssue.external,auditProject.worker,1),candidateType:"evidence_only",title:"Fictional Evidence-Only Audit",description:"Synthetic audit; no source changes, PR or deployment.",changes:["Recorded fictional findings."],whatToTest:["Open or download Fictional Audit Findings and compare the stated scope."],checks:[],limitations:[],appUrl:"",guideUrl:"",artifactIds:auditSeal.files.map(f=>f.id),mergeAfterPM:false,evidenceUrl:auditEvidence});
  await existingScope("Provider Adoption","Fictional untouched automatic root");
  const adoptionId=ids["Provider Adoption"],aState=await act("issue.adopt_request",{projectId:adoptionId,number:199,handoffUrl:"https://example.test/stopped-fictional-work",handoffNote:"Synthetic receipt-only handoff; no actual external task.",confirmStopped:true}),adopt=aState.issues.find(i=>i.projectId===adoptionId&&i.status==="adoption_pending"),ap=aState.projects.find(p=>p.id===adoptionId),u=ap.sourceUrl+"/issues/199";
  await report({type:"issue.adopt",projectId:adoptionId,issueId:adopt.id,reportId:"fixture-adoption-receipt",receipt:{provider:"github",repositoryId:ap.identity.externalId,externalId:"999999999199",number:199,url:u,state:"open",title:"Fictional Existing Adopted Issue",body:"Synthetic existing receipt only.",marker:null,matches:1,observedAt:now,evidenceUrl:u}});
