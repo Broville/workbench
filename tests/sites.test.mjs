@@ -44,6 +44,15 @@ test("private hosted adapter owner identity pin, real scoped MCP lifecycle and a
   await good("upload_chunk",{setId:set.id,fileId:set.files[0].id,index:0,base64:bytes.toString("base64")});await good("finish_attachment",{setId:set.id,fileId:set.files[0].id});await good("seal_attachments",{setId:set.id,digest:set.digest});
   assert.equal((await call("/api/attachments/files/"+set.files[0].id,undefined,"anon")).status,403);
   const download=await call("/api/attachments/files/"+set.files[0].id+"?download=1");assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);
+  const sourceId="site-private-workshop",images=await good("prepare_attachments",{key:"site-options",scope:{projectId:p,kind:"review",sourceId},files:[{name:"first.jpg",mime:"image/jpeg",size:bytes.length,sha256:await sha256(bytes)},{name:"second.jpg",mime:"image/jpeg",size:bytes.length,sha256:await sha256(bytes)}]});
+  for(const f of images.files){await good("upload_chunk",{setId:images.id,fileId:f.id,index:0,base64:bytes.toString("base64")});await good("finish_attachment",{setId:images.id,fileId:f.id})}
+  await good("seal_attachments",{setId:images.id,digest:images.digest});
+  const workshop={type:"review.workshop",projectId:p,sourceId,reportId:"site-workshop",observedAt:now,title:"Fictional Options",description:"Selection only",options:images.files.map((f,n)=>({artifactId:f.id,label:"Option "+(n+1),description:"Fictional"}))};
+  const submitted=await good("report_project",{report:workshop});assert.equal(submitted.approval,false);assert.equal(submitted.visualIds.length,2);assert.equal((await good("report_project",{report:workshop})).duplicate,true);
+  const visible=(await get()).reviews.find(r=>r.id===submitted.reviewId);assert.equal(visible.status,"pending");assert.match(visible.displayId,/^[A-Z]{3}-[0-9]{4}$/);assert.equal((await good("lookup_review",{projectId:p,reference:visible.displayId.toLowerCase()})).id,visible.id);
+  assert.equal((await mcp("report_project",{report:{...workshop,reportId:"different",title:"Changed"}})).isError,true);assert.equal((await mcp("capture_note",{projectId:"unassigned",sourceId:"bad",channel:"voice",text:"Bad"})).isError,true);
+  const note=await good("capture_note",{projectId:p,sourceId:"voice-capture",channel:"voice",text:"Synthetic voice note"});assert.equal(note.note.channel,"voice");assert.equal((await good("list_notes",{projectId:p})).notes.length,1);
+  await action("review.workshop_decide",{id:submitted.reviewId,draftRevision:1,ratingRevision:0,optionId:submitted.visualIds[0],ratings:[],notes:"Owner decision"});
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:false})).status,200);assert.equal((await mcp("get_project",{projectId:p})).isError,true);
   assert.equal((await mcp("attachment_status",{setId:set.id})).isError,true);
  }finally{db.close()}

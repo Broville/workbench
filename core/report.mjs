@@ -1,3 +1,4 @@
+import {applyWorkshop} from "./workshop.mjs";
 import {isGuideReport,guideReport} from "./field-guide.mjs";
 import {isAdapterReport,adapterReport} from "./reconciliation.mjs";
 import {isStructuredReport,structuredReport} from "./pm-review.mjs";
@@ -75,6 +76,22 @@ function normalize(payload,grant,now){
 export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID()}={}){
  if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
  const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
+ if(payload?.type==="review.workshop"){
+  const p=obj(payload);keys(p,["type","projectId","reportId","observedAt","sourceId","title","description","options","artifactIds","previousReviewId","previousDraftRevision","evidenceUrl"]);
+  const projectId=id(p.projectId,"projectId"),reportId=id(p.reportId,"reportId"),sourceId=id(p.sourceId,"sourceId");if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);
+  normalizeWhen(p.observedAt,now);const proof=evidence(p.evidenceUrl),workshopPayload={projectId,draftId:sourceId,draftRevision:0,title:p.title,description:p.description,options:p.options,artifactIds:p.artifactIds??[],previousReviewId:p.previousReviewId??null};
+  const business=await hash([workshopPayload,p.previousDraftRevision??null,proof]),digest=await hash(p),existing=(current.reportReceipts||[]).find(r=>r.reporterId===reporterId&&r.reportId===reportId),rid="workshop:"+sourceId,prior=current.reviews.find(r=>r.id===rid);
+  if(existing&&existing.digest!==digest)throw new APIError("Report ID reused with different content",409);
+  if(prior){if(prior.projectId!==projectId||prior.agentSubmission?.reporterId!==reporterId||prior.agentSubmission?.business!==business)throw new APIError("Workshop source reused with changed scope",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,reviewId:rid,revision:prior.draftRevision,visualIds:prior.options.map(o=>o.id),approval:false}}}
+  if(existing)throw new APIError("Retained workshop receipt has no exact source record",409);
+  if(!Array.isArray(p.options)||p.options.length<2||p.options.length>5)throw new APIError("Provide two to five verified private raster options");
+  if(p.previousReviewId){const old=current.reviews.find(r=>r.id===p.previousReviewId);if(!old||old.mode!=="workshop"||old.projectId!==projectId||old.draftRevision!==p.previousDraftRevision||old.nextReviewId||(old.status!=="decided"&&!(old.status==="pending"&&old.agentSubmission?.reporterId===reporterId)))throw new APIError("Previous workshop is not the exact revisable source",409);}else if(p.previousDraftRevision!==undefined)throw new APIError("Previous workshop identity required");
+  const state=structuredClone(current);applyWorkshop(state,"review.workshop_save",workshopPayload,now);applyWorkshop(state,"review.workshop_publish",{id:rid,draftRevision:1},now);
+  const r=state.reviews.find(x=>x.id===rid);r.agentSubmission={reporterId,reporterLabel,business,evidenceUrl:proof};r.reporterId=reporterId;r.reporterLabel=reporterLabel;
+  const eventId=uuid();state.events.push({id:eventId,projectId,type:"agent.review.workshop",summary:reporterLabel+" submitted private visual alternatives",createdAt:now,evidenceUrl:proof,observedAt:p.observedAt,reporterId,reporterLabel,entityId:rid,title:r.title,status:r.status});
+  state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
+  return {state,receipt:{accepted:true,duplicate:false,reportId,reviewId:rid,revision:r.draftRevision,visualIds:r.options.map(o=>o.id),approval:false}};
+ }
  if(isPipelineReport(payload?.type)||isStructuredReport(payload?.type)||isGuideReport(payload?.type)||isAdapterReport(payload?.type)){
   const p=obj(payload),reportId=id(p.reportId,"reportId"),projectId=id(p.projectId,"projectId");
   if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);
