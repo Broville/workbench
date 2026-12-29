@@ -7,6 +7,7 @@ struct RootView:View {
     @Environment(\.proofRender) var proof
     @FocusState private var layerCloseFocused:Bool
     @State var captureOpen=false
+    @AppStorage("Workbench.accent") private var selectedAccent="violet"
     var body:some View{
         ZStack{VStack(spacing:0){
             header
@@ -48,7 +49,7 @@ struct RootView:View {
     }
     var header:some View{
         HStack(spacing:14){
-            HStack(spacing:8){Image(systemName:"wrench.adjustable.fill").font(.system(size:17,weight:.medium));Text("Workbench").font(.system(size:16,weight:.semibold)).tracking(0.1)}
+            HStack(spacing:8){WorkbenchBrandMark(accent:P.accentColor(selectedAccent),size:38);Text("Workbench").font(.system(size:16,weight:.semibold)).tracking(0.1)}
             
             Spacer()
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
@@ -469,6 +470,7 @@ struct WorkbenchSettingsSheet:View{
     @ObservedObject var m:WorkbenchStore
     @Environment(\.dismiss) var dismiss
     @State var connection=false
+    @AppStorage("Workbench.accent") private var selectedAccent="violet"
     @State var projectId=""
     @State var autoImplementation=true
     @State var autoOrder=true
@@ -477,6 +479,7 @@ struct WorkbenchSettingsSheet:View{
     var body:some View{
         if connection{ConnectionSheet(m:m)}
         else{SheetShell(title:"Settings",help:"Configure the Workbench service and individual project queue controls."){
+            Picker("Accent",selection:$selectedAccent){ForEach(["violet","blue","sage","amber"],id:\.self){Text($0.capitalized).tag($0)}}
             ButtonP(title:"Connection",icon:"gearshape"){connection=true}
             if let u=URL(string:m.baseURL),u.host?.hasSuffix(".chatgpt.site")==true{ButtonP(title:"Agent Access"){m.openURL(m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+"/site-agent-access.html")}}
             Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}

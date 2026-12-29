@@ -1,6 +1,6 @@
 # Combined Workbench Candidate Acceptance
 
-This is one issue-compatible candidate PR, not independent implementation workers or new approval gates. Each member was separately scoped. Issue #30 icon choice is intentionally excluded until the owner selects a raster direction; the current icon remains unchanged.
+This is one issue-compatible candidate PR, not independent implementation workers or new approval gates. Each member was separately scoped. Issue #30 includes the owner-selected D4 two-tone raster: fixed neutral front and accent-colored rear/window details.
 
 | Scope | What To Test | Expected |
 | --- | --- | --- |
@@ -12,7 +12,8 @@ This is one issue-compatible candidate PR, not independent implementation worker
 | #27 | Review Studio: open issue, PM, response and visual workshop, close and return | Full details and actions in responsive layer; original list remains |
 | #28 | Review contributor and delivery instructions | Independent linked skill changes and exact current-main production flow |
 | #29 | Copy short ID, search by case-insensitive ID or title, open historical revision | Stable globally unique reference, not authority; old scope cannot approve changed target |
-| #31 | Header and title | Workbench name; original icon retained |
+| #30 | Change Violet, Blue, Sage and Amber in desktop and phone Settings; inspect small header brand | Selected D4 bitmap shape unchanged; neutral off-white fixed, rear/tile/check follows active accent; raster only |
+| #31 | Header and title | Workbench name and selected D4 mark |
 | #32 | Queue related approved scopes, group, inspect members, split before execution | One selected root and lease, exact per-member acceptance and normal closure; no unrelated simultaneous worker |
 | #33 | Observe second-session update without manual refresh, with a form open | Automatic synchronization, form/focus preserved, changed review flagged |
 | #35 | Adopt existing receipt while another root stays selected; try explicit untouched prioritization | No duplicate external issue or preemption; prior exact root retained in queue |

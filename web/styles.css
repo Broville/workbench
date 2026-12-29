@@ -68,3 +68,14 @@ body:has(dialog[open]){overflow:hidden}
 .brand{font-size:1.32rem;align-items:center}.mobile-brand{font-size:1.12rem}
 
 #settings-desktop{display:flex;min-height:44px;width:100%;justify-content:flex-start;margin-bottom:9px}#settings-mobile{display:none;font-size:1.25rem}.topbar{justify-content:flex-end}@media(max-width:780px){#settings-mobile{display:inline-flex}.topbar{justify-content:space-between}.mobile-nav .nav-item{white-space:normal;text-align:center;line-height:1.1}}
+
+/* Approved D4 bitmap: fixed neutral foreground, selected accent alpha layer. */
+.brand-mark{position:relative;display:inline-block;flex:none;width:38px;height:38px;border-radius:0;background:none}
+.brand-mark img,.brand-mark .brand-accent{position:absolute;inset:0;width:100%;height:100%;border-radius:0;background:none}
+.brand-mark img{z-index:1;object-fit:contain}
+.brand-mark .brand-accent{background:var(--accent);mask-image:url('/assets/workbench-icon-accent.png');mask-size:contain;mask-repeat:no-repeat;mask-position:center;-webkit-mask-image:url('/assets/workbench-icon-accent.png');-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center}
+.mobile-brand .brand-mark{width:31px;height:31px}
+@supports not (mask-image:url('/assets/workbench-icon-accent.png')){.brand-mark img,.brand-mark .brand-accent{display:none}.brand-mark{background:var(--brand-fallback,url('/assets/workbench-icon.png')) center / contain no-repeat}}
+:root[data-accent=blue]{--brand-fallback:url('/assets/workbench-icon-blue.png')}
+:root[data-accent=sage]{--brand-fallback:url('/assets/workbench-icon-sage.png')}
+:root[data-accent=amber]{--brand-fallback:url('/assets/workbench-icon-amber.png')}

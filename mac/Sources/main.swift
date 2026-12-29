@@ -47,6 +47,7 @@ import UniformTypeIdentifiers
     print("Generic fixture views only; no live source, write or visible native window.")
 }
 @MainActor func coreTests(){
+    verify(WorkbenchBrandMark.asset("workbench-icon-accent") != nil && WorkbenchBrandMark.asset("workbench-icon-neutral") != nil,"Approved D4 native raster masks bundled and decoded")
     let ep=try! APIEndpoint("http://127.0.0.1:8765")
     verify(ep.endpoint("state").absoluteString=="http://127.0.0.1:8765/api/state","loopback API route")
     verify((try? APIEndpoint("http://example.com"))==nil,"unencrypted remote not accepted")
@@ -132,6 +133,7 @@ import UniformTypeIdentifiers
     do{try process.run();process.waitUntilExit();verify(process.terminationStatus==0,"Actual scoped fictional adapter follow-up "+mode)}catch{fatalError("Fixture adapter: "+error.localizedDescription)}
 }
 @MainActor func liveProofs(_ base:String)async {
+    render(VStack(spacing:16){ForEach(["violet","blue","sage","amber"],id:\.self){name in HStack(spacing:16){Text(name.capitalized).frame(width:80,alignment:.leading);ForEach([CGFloat(24),31,38],id:\.self){size in WorkbenchBrandMark(accent:P.accentColor(name),size:size)}}}}.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text),"Approved-D4-Native-Accent-Fixture",440,270)
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
     try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)

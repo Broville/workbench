@@ -23,6 +23,14 @@ try{for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',10
  const proof=async (n)=>page.screenshot({path:path.join(output,name+'-'+n+'.png')});
  const close=async()=>{await layer().getByRole('button',{name:'Close',exact:true}).click();await layer().waitFor({state:'hidden'})};
  const before=await page.request.get(base+'/api/state').then(r=>r.json());
+ await route('today','Command Deck');
+ const mark=page.locator('.brand-mark:visible'),pulse=mark.locator('.brand-accent'),fixed=mark.locator('img');
+ for(const [accent,rgb] of [["violet","rgb(184, 160, 255)"],["blue","rgb(159, 203, 255)"],["sage","rgb(167, 209, 182)"],["amber","rgb(232, 198, 142)"]]){
+  if(await page.locator('#accent').isVisible()){await page.locator('#accent').selectOption(accent)}else{await page.locator('#settings-mobile').click();await layer().getByLabel('Accent',{exact:true}).selectOption(accent);await close()}
+  assert.equal(await pulse.evaluate(e=>getComputedStyle(e).backgroundColor),rgb);assert.match(await pulse.evaluate(e=>getComputedStyle(e).maskImage),/workbench-icon-accent.png/);
+  assert.ok(await fixed.evaluate(async e=>{await e.decode();return e.naturalWidth===512&&e.naturalHeight===512}));assert.equal(await fixed.getAttribute('src'),'/assets/workbench-icon-neutral.png');
+  const box=await mark.boundingBox();assert.ok(box.width>=24&&box.width<=40&&box.height===box.width);await page.screenshot({path:path.join(output,name+'-D4-'+accent+'.png')});
+ }
  await route('projects','Projects');
  const p=before.projects.find(x=>x.id===fixture.pm.pid),card=page.locator('article.project-card').filter({has:page.getByRole('heading',{name:p.name,exact:true})}),trigger=card.getByRole('button',{name:p.name,exact:true});
  await trigger.scrollIntoViewIfNeeded();const scroll=await page.evaluate(()=>scrollY);await trigger.focus();await trigger.press('Enter');
