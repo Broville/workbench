@@ -13,7 +13,7 @@ export function commandDeck(state,now=new Date().toISOString()){
  const progress=projects.flatMap(p=>{
    const i=(state.issues||[]).find(x=>x.id===p.queueControl?.activeIssueId&&x.projectId===p.id);
    if(!i||p.status==="shelved"||i.status!=="open")return [];
-   const pending=attention.filter(a=>a.projectId===p.id),w=p.worker?.taskId===i.id?p.worker:null,lane=projectObservation(p,pending.length>0,now),working=!!w&&lane.activeWorker&&w.phase==="running";
+   const pending=attention.filter(a=>a.projectId===p.id),w=p.worker?.taskId===i.id?p.worker:null,lane=projectObservation({...p,queueControl:{...p.queueControl,pendingDrafts:0}},false,now),working=!!w&&lane.activeWorker&&w.phase==="running";
    const linked=pending.find(a=>a.kind==="question"&&(state.questions||[]).some(q=>q.id===a.targetId&&q.scope?.issueId===i.id))||pending.find(a=>a.kind==="pm_testing"&&(state.pmReviews||[]).some(r=>r.id===a.targetId&&r.issueId===i.id));
    const missing=w?.phase==="paused"&&w.hold?.ownerInputRequired===true&&!(state.questions||[]).some(q=>q.projectId===p.id&&q.scope&&questionScopeCurrent(state,p,q)&&["pending","answered"].includes(q.status));
    let reason=working?(w.lastSummary||"Verified current worker lease"):linked?.kind==="question"?"Awaiting Owner Response":linked?.kind==="pm_testing"?"Awaiting PM Testing":missing?"Owner input required; agent must publish the linked decision":lane.reason;
