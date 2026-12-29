@@ -2,11 +2,12 @@
 import {localStore} from "../server/local-store.mjs";
 import {reportSelectors} from "../server/store.mjs";
 import {applyReport} from "../core/report.mjs";
-import {revisePMFixture} from "./pm-fixture.mjs";
+import {revisePMFixture,satisfyOwnerFixture} from "./pm-fixture.mjs";
 const [mode,file,pid,issueId]=process.argv.slice(2);
-if(!["pm-revision","guide-recovery","retirement-complete"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
+if(!["pm-revision","guide-recovery","retirement-complete","owner-ci-ready"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
 const store=localStore(file+".sqlite");
 const state=await store.readSnapshot(),project=state.projects.find(p=>p.id===pid);
+if(mode==="owner-ci-ready"){store.db.close();await satisfyOwnerFixture(file,pid,issueId);console.log("Exact fictional owner question obsolete; no response or lease");process.exit(0);}
 if(mode==="retirement-complete"){
  if(project?.name!=="Fictional Retirement"||project.identity?.externalId!=="87654322"||project.sourceUrl!=="https://github.com/example/retirement"||project.queueControl?.activeIssueId!==issueId||project.worker?.phase!=="cancel_requested")throw Error("Not the exact fictional retained retirement project");
  const i=state.issues.find(v=>v.id===issueId&&v.projectId===pid),w=project.worker;

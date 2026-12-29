@@ -112,7 +112,7 @@ function showcase(s,p,i,input,now,reporter){
 export function questionScopeCurrent(s,p,r){
  if(!r?.scope)return true; // Historical/general questions remain readable.
  const b=r.scope,i=s.issues?.find(x=>x.id===b.issueId&&x.projectId===p.id),w=p.worker;
- return !!i&&i.status==="open"&&!i.retirement&&!p.shelfRequested&&p.status!=="shelved"&&p.queueControl?.activeIssueId===i.id&&sameTarget(p,i)&&i.draftRevision===b.draftRevision&&i.approval?.draftRevision===b.draftRevision&&i.external?.externalId===b.externalId&&(i.external?.prHead??null)===b.candidate&&equal(p.queueControl?.activeBatch?.issueIds??[i.id],b.batchIssueIds)&&w?.taskId===i.id&&w.runId===b.runId&&w.generation===b.generation&&w.checkpoint?.id===b.checkpointId&&["paused","hold_ready","resume_requested"].includes(w.phase);
+ return !!i&&i.status==="open"&&!i.retirement&&!p.shelfRequested&&p.status!=="shelved"&&p.queueControl?.activeIssueId===i.id&&sameTarget(p,i)&&equal(i.approval?.target,i.target)&&i.draftRevision===b.draftRevision&&i.approval?.draftRevision===b.draftRevision&&(!b.approvedAt||i.approval.approvedAt===b.approvedAt)&&(!b.target||equal(b.target,i.target))&&(!b.prUrl||i.external?.prUrl===b.prUrl)&&i.external?.externalId===b.externalId&&(i.external?.prHead??null)===b.candidate&&equal(p.queueControl?.activeBatch?.issueIds??[i.id],b.batchIssueIds)&&w?.taskId===i.id&&w.runId===b.runId&&w.generation===b.generation&&w.checkpoint?.id===b.checkpointId&&["paused","hold_ready","resume_requested"].includes(w.phase);
 }
 export function reconcileQuestions(s,p,now){
  for(const r of s.questions||[])if(r.projectId===p?.id&&r.status==="pending"&&r.scope&&!questionScopeCurrent(s,p,r)){
@@ -126,7 +126,8 @@ function question(s,p,input,now,reporter){
   const b=input.scope;keys(b,["issueId","draftRevision","externalId","candidate","batchIssueIds","runId","generation","checkpointId","reason"]);
   scope={...structuredClone(b),reason:text(b.reason,"decision reason",300,true)};
   if(!questionScopeCurrent(s,p,{scope})||reporter&&p.worker.reporterId!==reporter.id)fail("Question requires exact current owner-input checkpoint and selected issue",409);
-  if((s.questions||[]).some(q=>q.status==="pending"&&q.projectId===p.id&&q.scope&&equal({...q.scope,reason:null},{...scope,reason:null})))fail("Current checkpoint already has a pending decision",409);
+  if((s.questions||[]).some(q=>q.status==="pending"&&q.projectId===p.id&&q.scope&&q.scope.issueId===scope.issueId&&q.scope.runId===scope.runId&&q.scope.generation===scope.generation&&q.scope.checkpointId===scope.checkpointId))fail("Current checkpoint already has a pending decision",409);
+  const exact=s.issues.find(i=>i.id===scope.issueId&&i.projectId===p.id);scope={...scope,target:structuredClone(exact.target),approvedAt:exact.approval.approvedAt,issueUrl:exact.external.url??null,prUrl:exact.external.prUrl??null,checksUrl:exact.external.checksUrl??null};
  }else if(reporter&&p.worker?.taskId===p.queueControl?.activeIssueId&&p.worker?.phase==="paused")fail("Owner-input hold requires exact selected issue, candidate and checkpoint",409);
  const id="question:"+key(input.id,"question ID"),responseType=input.responseType;
  if(!["choice","text"].includes(responseType))fail("Explicit response type required");

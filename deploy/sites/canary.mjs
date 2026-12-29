@@ -36,7 +36,15 @@ async function fixture(db,sourceCommit){
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);
   const observed=name==="Verification Pending"?new Date(Date.parse(now)-600000).toISOString():now,common={type:"worker.lifecycle",projectId:ids[name],workstreamId:w.id,taskId:i.id,runId:"canary-run-"+i.id,generation:1,summary:"Synthetic fixture only"};
   await report({...common,reportId:"seed-start-"+i.id,op:"start",seq:0},observed);
-  if(name==="On Hold")await report({...common,reportId:"seed-hold-"+i.id,op:"hold",seq:1,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Synthetic resource unavailable",resumeCondition:"Synthetic resource becomes available"});
+  if(name==="On Hold")await group(async()=>{
+   const question=(id,checkpoint,title)=>({type:"question.request",reportId:id,projectId:ids[name],id,title,prompt:"Fictional qualification fallback. No actual hardware or provider action.",responseType:"choice",options:[{id:"wait",label:"Wait For Hosted CI"},{id:"fallback",label:"Use Fictional Alternate"}],scope:{issueId:i.id,draftRevision:1,externalId:state.issues.find(x=>x.id===i.id).external.externalId,candidate:null,batchIssueIds:[i.id],runId:common.runId,generation:1,checkpointId:checkpoint,reason:"Synthetic native qualification choice"}});
+   await report({...common,reportId:"seed-hold-"+i.id,op:"hold",seq:1,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Awaiting synthetic hosted CI",resumeCondition:"Synthetic CI success or explicit alternate",ownerInputRequired:true});
+   await report(question("canary-obsolete-ci","canary-checkpoint","Fictional CI Choice — No Longer Required"));
+   await report({...common,reportId:"seed-ci-ready",op:"hold_ready",seq:2,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fictional-ci-passed"});
+   await report({...common,reportId:"seed-ci-resume",op:"hold_resume",seq:3,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fictional-ci-passed"});
+   await report({...common,reportId:"seed-second-hold",op:"hold",seq:4,checkpointId:"canary-second-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Synthetic resource unavailable",resumeCondition:"Owner chooses fictional fallback",ownerInputRequired:true});
+   await report(question("canary-current-decision","canary-second-checkpoint","Choose Fictional Qualification Fallback"));
+  });
   if(["Completed","PM Testing"].includes(name)){
    await report({...common,reportId:"seed-done-"+i.id,op:"success",seq:1,evidenceUrl:"https://example.test/fixture"});
    await report({type:"pm.showcase",reportId:"seed-pm-"+i.id,projectId:ids[name],issueId:i.id,revision:1,candidate:"fixture-"+i.id,title:"Fictional PM Showcase",description:"Synthetic exact candidate, no real provider.",changes:["Synthetic UI change"],whatToTest:["Check fixture content"],checks:[{label:"Synthetic fixture",status:"passed",required:true,evidenceUrl:"https://example.test/fixture"}],limitations:[],appUrl:"https://example.test/fixture",guideUrl:"",evidenceUrl:"https://example.test/fixture",artifactIds:[],mergeAfterPM:false});

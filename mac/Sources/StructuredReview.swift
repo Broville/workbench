@@ -19,7 +19,7 @@ struct PMReview:Codable,Identifiable,Equatable{
 }
 struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
 struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;let createdAt:String}
-struct QuestionScope:Codable,Equatable{let issueId:String;let candidate:String?;let checkpointId:String;let reason:String}
+struct QuestionScope:Codable,Equatable{let issueId:String;let candidate:String?;let checkpointId:String;let reason:String;let issueUrl:String?;let prUrl:String?;let checksUrl:String?}
 struct QuestionResolution:Codable,Equatable{let reason:String;let evidenceUrl:String?}
 struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var scope:QuestionScope?=nil;var resolution:QuestionResolution?=nil;var displayId:String?=nil}
 func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";case "obsolete":return "No Longer Required";default:return status.capitalized}}
@@ -124,7 +124,7 @@ struct QuestionDetail:View{
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
         LabelCaps(value:m.projectName(q.projectId)+" / Response Required");HStack{Text(q.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:q.status=="pending" ? "Awaiting Response":structuredLabel(q.status))}
         Text("What Is Being Asked?").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:q.prompt);CopyMarkdown(value:q.prompt);Text("This is a question, not a development approval.").caption()
-        if let scope=q.scope{Text("Exact Issue Decision").font(.system(size:17,weight:.semibold));Text(scope.reason).small();Text("Candidate: "+(scope.candidate ?? "No Designated PR Yet")+" · Checkpoint: "+scope.checkpointId).caption();ButtonP(title:"Open Selected Issue"){m.selectIssues(q.projectId)}}
+        if let scope=q.scope{Text("Exact Issue Decision").font(.system(size:17,weight:.semibold));Text(scope.reason).small();Text("Candidate: "+(scope.candidate ?? "No Designated PR Yet")+" · Checkpoint: "+scope.checkpointId).caption();ButtonP(title:"Open Selected Issue"){m.selectIssues(q.projectId)};if let v=scope.issueUrl,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=scope.prUrl,let u=URL(string:v){Link("Pull Request",destination:u)};if let v=scope.checksUrl,let u=URL(string:v){Link("Checks",destination:u)}}
         if q.status=="pending"{if q.responseType=="choice"{ForEach(q.options){o in Card{VStack(alignment:.leading,spacing:7){HStack{Text(o.label).font(.system(size:15,weight:.semibold));Spacer();ButtonP(title:selected==o.id ? "Selected":"Choose",prominent:selected==o.id,disabled:!m.writable){selected=o.id}};NativeMarkdown(raw:o.description)}}}}
             Text(q.responseType=="text" ? "Response":"Comments (Optional)").small();TextEditor(text:$response).frame(height:115)
             ButtonP(title:"Send Response",prominent:true,disabled:!m.writable || (q.responseType=="choice" ? selected.isEmpty:response.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)){Task{if await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":selected,"response":response]){m.clearDraft(draftKey)}}}

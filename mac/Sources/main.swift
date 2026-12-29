@@ -188,6 +188,12 @@ import UniformTypeIdentifiers
     await m.configure(base,"")
     verify(m.writable && !m.state.projects.isEmpty,"actual service state GET")
     verify(m.state.commandDeck?.schemaVersion==1 && m.attention.contains{$0.kind=="issue_draft"} && m.attention.contains{$0.kind=="pm_testing"} && m.attention.contains{$0.kind=="question"},"Native authoritative shared attention projection with distinct gate kinds")
+    if let q=m.state.questions?.first(where:{$0.id=="question:owner-ci-choice"}),let scope=q.scope{
+        verify(m.state.commandDeck?.progress?.first(where:{$0.id==scope.issueId})?.working==false && m.attention.contains{$0.targetId==q.id},"Native selected owner-input root is Pending with exact linked review")
+        nativeFixtureStep("owner-ci-ready",project:q.projectId,issue:scope.issueId);await m.refresh()
+        verify(m.state.questions?.first(where:{$0.id==q.id})?.status=="obsolete" && m.state.questions?.first(where:{$0.id==q.id})?.response==nil && !m.attention.contains{$0.targetId==q.id},"Native actual CI ready clears only linked question without fake response")
+        verify(m.attention.contains{$0.targetId=="question:fictional-scope"},"Native unrelated project question remains pending")
+    }
     let before=m.state.revision
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
