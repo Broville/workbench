@@ -132,7 +132,7 @@ function openZoom(asset){const holder=$('zoomFrame');holder.replaceChildren(visu
 function figure(asset){
  const f=node('figure','visual'),cap=node('figcaption'),buttons=node('div','figure-buttons');buttons.append(button('Enlarge',()=>openZoom(asset)));
  if(asset.cropBox)buttons.append(button('Full Capture',()=>openZoom({...asset,cropBox:undefined,crop:undefined})));
- const provenance=node('details','capture-provenance'),summary=node('summary','','Capture Provenance');provenance.append(summary,node('span','',asset.caption));
+ const provenance=button('Capture Provenance',()=>{$('captureProvenanceBody').textContent=asset.caption;$('captureProvenance').showModal()},'capture-provenance');
  const text=asset.caption.toLowerCase();const mode=text.includes('live')?'Live':/exact.source/.test(text)?'Exact-Source':text.includes('verified')?'Verified':'';
  const fixture=text.includes('synthetic guest')?'Synthetic Guest':text.includes('isolated guest')?'Isolated Guest':text.includes('synthetic')?'Synthetic Fixture':text.includes('fixture')?'Fixture':'';
  const short=[mode,fixture].filter(Boolean).join(' · ');
@@ -272,7 +272,7 @@ function layout(){
  $('buildDetail').textContent=build.sourceCommit?'Commit '+build.sourceCommit.slice(0,12)+(commitTime?' · '+commitTime:''):'Release Provenance';
  $('buildProvenance').textContent=[build.sourceCommit?'Full Commit: '+build.sourceCommit:'',build.commitTime?'Commit Timestamp (UTC): '+build.commitTime:'',build.detail].filter(Boolean).join(' · ');
  const omissions=$('coverage-omissions');if(omissions){const list=$('coverage-omission-list');list.replaceChildren();const reviewed=index.releaseCoverage?.releases?.[build.id]?.screens||{};for(const [sid,rec] of Object.entries(reviewed))for(const [view,reason] of Object.entries(rec.unavailable||{}))list.append(node('li','',catalog.screens[sid].name+' · '+view.replace('.',' ')+': '+reason));omissions.hidden=!list.children.length}
- $('release-provenance').open=false;const items=Array.isArray(build.releaseNotes)&&build.releaseNotes.length?build.releaseNotes:null,notesBody=$('releaseNotesBody');$('openReleaseNotes').hidden=!items&&!build.note;notesBody.replaceChildren();
+ const items=Array.isArray(build.releaseNotes)&&build.releaseNotes.length?build.releaseNotes:null,notesBody=$('releaseNotesBody');$('openReleaseNotes').hidden=!items&&!build.note;notesBody.replaceChildren();
  if(items&&items.length>1){const list=node('ul','release-note-list');for(const item of items)list.append(node('li','',item));notesBody.append(list)}else notesBody.append(node('p','',items?items[0]:build.note||''));
  const categories=visibleSections();nav.replaceChildren();nav.hidden=categories.length<2;$('clearSearch').hidden=!search.value.trim();for(const s of (nav.hidden?[]:categories)){const b=button(s.name,()=>{section=s.id;search.value='';screenFilter='';layout()},s.id===section?'active':'');b.setAttribute('aria-pressed',String(s.id===section));nav.append(b)}
  chapter.replaceChildren();const s=visibleSections().find(v=>v.id===section)||visibleSections()[0];section=s.id;const query=search.value.trim().toLowerCase();
@@ -287,7 +287,7 @@ function layout(){
  requestLeaders()
 }
 function chooseSet(id){const next=data.sets.find(x=>x.id===id);if(!next){syncSelectors();return}build=next;syncSelectors();if(!visibleSections().some(s=>s.id===section))section=visibleSections()[0].id;search.value='';screenFilter='';layout()}buildSelect.onchange=()=>chooseSet(buildSelect.value);legacySelect.onchange=()=>chooseSet(legacySelect.value);if(previewSelect)previewSelect.onchange=()=>chooseSet(previewSelect.value);
-search.oninput=()=>{screenFilter='';layout()};$('clearSearch').onclick=()=>{search.value='';screenFilter='';layout()};$('closeZoom').onclick=()=>$('zoom').close();$('openReleaseNotes').onclick=()=>$('releaseNotes').showModal();$('closeReleaseNotes').onclick=()=>$('releaseNotes').close();
+search.oninput=()=>{screenFilter='';layout()};$('clearSearch').onclick=()=>{search.value='';screenFilter='';layout()};$('closeZoom').onclick=()=>$('zoom').close();$('buildDetail').onclick=()=>$('release-provenance').showModal();$('closeReleaseProvenance').onclick=()=>$('release-provenance').close();$('closeCaptureProvenance').onclick=()=>$('captureProvenance').close();$('openReleaseNotes').onclick=()=>$('releaseNotes').showModal();$('closeReleaseNotes').onclick=()=>$('releaseNotes').close();
 window.addEventListener('resize',requestLeaders,{passive:true});window.addEventListener('scroll',requestLeaders,{passive:true,capture:true});layout();
 
 }

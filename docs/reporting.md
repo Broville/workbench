@@ -51,3 +51,13 @@ The generic source includes no real reporter credentials, grant configuration, o
 Existing progress/event/review grants and receipt fields are unchanged. An existing explicitly configured reporting principal with the additional `worker.lifecycle` type may report a lease, checkpoint, acknowledgement or terminal outcome for its exact assigned project/workstream. Only this type returns its own bounded worker receipt; observe is read-only, does not advance revision/lease, and cannot read owner workspace state. It never authorizes tool execution. See [registry and lifecycle contract](lifecycle.md) for exact generation, sequence, controlId, operations and recovery semantics.
 
 Optional Phase 3 types `issue.adapter`, `issue.draft` and `issue.order` require explicit grant configuration. See [pipeline contract](pipeline.md) for exact approval, reservation/reconciliation, replay and order-recommendation rules. No existing grant is widened.
+
+## Private Agent Visual Workshop
+
+With a project-specific grant that includes `review.workshop`, prepare each original using the private attachment scope `{projectId,kind:"review",sourceId}`, upload the exact bytes, finish and seal. Send the following through the authorized reporter or hosted `report_project`:
+
+- `type: "review.workshop"`, `projectId`, stable `sourceId`, unique `reportId`, recent UTC `observedAt`.
+- `title`, `description`, `options`: two to five distinct sealed raster artifact IDs supplied as `{artifactId,label,description}`.
+- Optional `artifactIds` for support files, `evidenceUrl`, and exact previous lineage `previousReviewId` plus `previousDraftRevision`.
+
+The accepted receipt returns `reviewId`, revision, immutable server visual IDs and `approval:false`. Exact retry of the same source is safe; changed source content, unknown/wrong-project/unsealed images, or invalid lineage fail. The owner opens Review Studio to choose, grade and comment. This is visual feedback only, not issue approval, code change, PM Testing, merge or release authority.

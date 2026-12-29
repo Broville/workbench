@@ -18,6 +18,7 @@ async function proof(store,pid,id,revision,n=0){const a=new AttachmentStore(stor
 export async function seedPMFixture(file){
  const prior=await seedWorkshopFixture(file),store=localStore(file+".sqlite");
  async function create(name,identity,sourceUrl){await action(store,"project.create",{name,description:"Fictional exact PM test",objective:"Verify two gates and optional feedback",identity,sourceUrl});const pid=(await store.readSnapshot()).projects.find(p=>p.name===name).id;
+ await action(store,"queue.settings",{projectId:pid,queueRevision:0,autoImplementation:false,autoOrder:false});
  const state=await action(store,"intake.request",{projectId:pid,channel:"workbench",sourceId:"pm-fixture-"+name.replaceAll(" ","-"),text:"Review fictional exact candidate"}),i=state.issues.find(x=>x.projectId===pid);
  await action(store,"issue.approve",{projectId:pid,issueId:i.id,draftRevision:1,title:i.title,body:i.body});const root=(await store.readSnapshot()).issues.find(x=>x.id===i.id);
  if(identity.provider==="github"){const now=new Date().toISOString();await report(store,{type:"issue.adapter",reportId:"pm-fixture-provider",projectId:pid,issueId:i.id,observedAt:now,op:"lookup",draftRevision:1,receipt:providerReceipt(root,HEAD,now)})}

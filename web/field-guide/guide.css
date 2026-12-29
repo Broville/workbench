@@ -129,3 +129,5 @@ header h1{margin:10px 0 0}
 #preview-field[hidden],#coverage-omissions[hidden]{display:none!important}
 
 #archive-context{font-size:.85rem;color:#aac8c5;margin:8px 0}#archive-links{display:flex;flex-wrap:wrap;gap:8px;font-size:.8rem;margin:8px 0 16px}#archive-links a,header>a{color:#9ee2dc}#archive-links a{padding:5px 9px;border:1px solid #35545a;border-radius:5px;text-decoration:none}
+
+#release-provenance,#captureProvenance{width:min(630px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:24px;overflow:auto;overscroll-behavior:contain}#release-provenance h2,#captureProvenance h2{margin:0 0 14px;color:#e8f2ed}#buildDetail{min-height:44px;text-align:left}#captureProvenanceBody{overflow-wrap:anywhere}button.capture-provenance{min-height:44px}body:has(dialog[open]){overflow:hidden}

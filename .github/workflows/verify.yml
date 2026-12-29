@@ -22,11 +22,14 @@ jobs:
         shell: bash
         run: |
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
-          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser; do
-            WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs"
+          failed=0
+          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser qa-layered-browser; do
+            echo "Qualifying $suite"
+            WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs" || { echo "::error::Browser suite failed: $suite"; failed=1; }
           done
-          node scripts/guide-fixture.mjs .tmp/guide-ci/state.json .tmp/proofs/guide
-          bash scripts/verify-canonical-guide.sh .tmp/proofs/guide
+          node scripts/guide-fixture.mjs .tmp/guide-ci/state.json .tmp/proofs/guide || failed=1
+          bash scripts/verify-canonical-guide.sh .tmp/proofs/guide || failed=1
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         with:
           name: phase7-synthetic-browser-and-migration

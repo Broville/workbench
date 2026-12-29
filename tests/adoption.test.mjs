@@ -58,6 +58,17 @@ test('actual D1-shaped Sites API: owner adoption form action, scoped agent repor
  assert.equal((await rpc('report_project',{report:r})).isError,true);assert.equal((await call('/api/site/agent-access',{projectId:pid,enabled:true,confirmSeparate:true})).status,200);
  const got=await rpc('report_project',{report:r});assert.ok(!got.isError,got.content?.[0]?.text);assert.equal(JSON.parse(got.content[0].text).createPermit,false);
  const d=(await get()).issues[0];const payload={projectId:pid,issueId:d.id,draftRevision:d.draftRevision,title:d.title,body:d.body,confirmHandoff:true};assert.equal((await call('/api/actions',{revision:(await get()).revision,type:'issue.approve',payload},false)).status,403);
- const final=await action('issue.approve',payload);assert.equal(final.issues[0].external.externalId,'50018');assert.equal(final.issues[0].attempt,undefined);assert.equal(final.issues[0].queued,true);assert.equal((await get()).issues.length,1);
+ const final=await action('issue.approve',payload);assert.equal(final.issues[0].external.externalId,'50018');assert.equal(final.issues[0].attempt,undefined);assert.equal(final.projects[0].queueControl.autoImplementation,true);assert.equal(final.projects[0].queueControl.autoOrder,true);assert.equal(final.projects[0].queueControl.activeIssueId,final.issues[0].id);assert.equal(final.projects[0].worker,undefined);assert.equal((await get()).issues.length,1);
  }finally{db.close()}
+});
+test('safe adoption while a selected worker exists, explicit idle requeue without disabling automation',async()=>{
+ let s=start();s=act(s,'queue.settings',{projectId:'atlas',queueRevision:0,autoImplementation:true,autoOrder:true});s=act(s,'intake.request',{projectId:'atlas',channel:'chat',sourceId:'automatic-root',text:'Original automatic task'});let oldRoot=s.issues[0];s=act(s,'issue.approve',{projectId:'atlas',issueId:oldRoot.id,draftRevision:1,title:oldRoot.title,body:oldRoot.body});oldRoot=s.issues[0];const r=provider(11,{title:oldRoot.title,body:oldRoot.body+'\n\n<!-- workbench-request:'+oldRoot.id+' -->',marker:'<!-- workbench-request:'+oldRoot.id+' -->'});
+ s=(await adapter(s,oldRoot,'lookup',r,'automatic-root-receipt')).state;assert.equal(s.projects[0].queueControl.activeIssueId,oldRoot.id);
+ s=request(s);let i=s.issues[1];s=(await observed(s,i,provider(),prior(),'adopt-behind')).state;i=s.issues[1];s=approve(s,i);assert.equal(s.projects[0].queueControl.activeIssueId,oldRoot.id);assert.equal(s.issues[1].queued,true);
+ const action={projectId:'atlas',issueId:i.id,queueRevision:s.projects[0].queueControl.revision,evidenceUrl:old,confirmUntouched:true};
+ assert.throws(()=>act(s,'queue.prioritize_adopted',{...action,confirmUntouched:false}),/never preempt/);
+ const running=structuredClone(s);running.projects[0].worker={taskId:oldRoot.id,phase:'running'};assert.throws(()=>act(running,'queue.prioritize_adopted',action),/never preempt/);
+ const already=structuredClone(s);already.projects[0].worker={taskId:oldRoot.id,phase:'succeeded'};assert.throws(()=>act(already,'queue.prioritize_adopted',action),/never preempt/);
+ s=act(s,'queue.prioritize_adopted',action);assert.equal(s.projects[0].queueControl.activeIssueId,i.id);assert.equal(s.projects[0].queueControl.autoImplementation,true);assert.equal(s.projects[0].queueControl.autoOrder,true);assert.equal(s.issues[0].queued,true);assert.equal(s.issues[0].priorSelections.length,1);assert.equal(s.issues[1].attempt,undefined);assert.equal(s.projects[0].worker,undefined);
+ assert.throws(()=>act(s,'queue.prioritize_adopted',action),/Queue revision/);
 });

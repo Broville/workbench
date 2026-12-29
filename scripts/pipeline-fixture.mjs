@@ -14,6 +14,7 @@ export async function seedPipelineFixture(file){
  const act=async(type,payload)=>{const a={type,payload};const before=await store.readMutation(actionSelectors(a));const next=applyAction(before,{...a,revision:before.revision});if(next!==before&&!await store.commit(before,next))throw Error("Fixture conflict")};
  const project=async(name,identity,sourceUrl="")=>{await act("project.create",{name,description:"Fictional pipeline fixture",objective:"Verify the issue lifecycle",identity,sourceUrl});return (await store.readSnapshot()).projects.find(p=>p.name===name).id};
  const local=await project("Trellis",{provider:"local",externalId:"trellis-fictional"});
+ await act("queue.settings",{projectId:local,queueRevision:0,autoImplementation:false,autoOrder:false});
  const remote=await project("Orbit",{provider:"github",externalId:"87654321"},"https://github.com/example/orbit");
  const intake=async(pid,key,text,channel="workbench")=>{await act("intake.request",{projectId:pid,sourceId:key,channel,text});return (await store.readSnapshot()).issues.find(i=>i.requestId===channel+":"+key)};
  const approve=async(i)=>act("issue.approve",{projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});
