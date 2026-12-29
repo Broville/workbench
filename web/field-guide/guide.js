@@ -4,7 +4,7 @@ const params=new URLSearchParams(location.search),project=params.get("project"),
 const response=await fetch("/api/guides/"+encodeURIComponent(project||"")+(archive?"?archive="+encodeURIComponent(archive):""),{cache:"no-store"});
 const projection=await response.json();
 const archiveContext=$("archive-context"),links=$("archive-links");
-archiveContext.textContent=response.ok?projection.mode==="current"?"Verified Current Guide":projection.mode==="historical"?"Historical Archive · Not A Deployment":projection.mode==="preview"?"Limited QA Preview":"Current Guide Unavailable":projection.error||"Guide unavailable";
+const archiveStatus=document.createElement("span");archiveStatus.id="archive-status";archiveStatus.textContent=response.ok?projection.mode==="current"?"Verified Current Guide":projection.mode==="historical"?"Historical Archive · Not A Deployment":projection.mode==="preview"?"Limited QA Preview":"Current Guide Unavailable":projection.error||"Guide unavailable";archiveContext.replaceChildren(archiveStatus);
 if(projection.project)$("projectName").textContent=projection.project;
 if(archive){const a=document.createElement("a");a.href="?project="+encodeURIComponent(project);a.textContent="Current Guide";links.append(a,document.createTextNode(" · "));}
 for(const [env,a] of Object.entries(projection.availability||{})){const t=document.createElement("p");t.textContent=env+": "+(a.status==="verified"?"Verified Current Guide":a.reason);archiveContext.append(t);}

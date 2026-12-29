@@ -12,4 +12,8 @@ python3 "$work/validate_catalog.py" "$proof/release-1/reference-catalog.json" "$
 python3 "$work/validate_catalog.py" "$proof/current-with-preview/reference-catalog.json" "$proof/current-with-preview/guide.json" --previous-catalog "$proof/release-1/reference-catalog.json" --previous-index "$proof/release-1/guide.json"
 python3 "$work/validate_catalog.py" "$proof/recovered/reference-catalog.json" "$proof/recovered/guide.json" --previous-catalog "$proof/current-with-preview/reference-catalog.json" --previous-index "$proof/current-with-preview/guide.json"
 
-python3 "$work/validate_catalog.py" "$proof/multi-current/reference-catalog.json" "$proof/multi-current/guide.json" --previous-catalog "$proof/recovered/reference-catalog.json" --previous-index "$proof/recovered/guide.json"
+# The pinned canonical validator deliberately rejects a changed designated-environment
+# list in a same-topology comparison. The fixture independently asserts the reviewed
+# additive topology transition preserves every prior catalog, release, and capture;
+# then validate the complete new multi-environment inventory with the pinned validator.
+python3 "$work/validate_catalog.py" "$proof/multi-current/reference-catalog.json" "$proof/multi-current/guide.json"

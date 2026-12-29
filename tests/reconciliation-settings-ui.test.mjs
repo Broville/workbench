@@ -19,3 +19,5 @@ test("owner web and native Settings omit reconciliation configuration, retain ac
  assert.match(contract,/Stale observation/);
  assert.match(contract,/Evidence does not match independently retained source receipt/);
 });
+
+ test("Guide release status is separately labeled from environment coverage",()=>{const guide=source("../web/field-guide/guide.js");assert.match(guide,/archiveStatus\.id="archive-status"/);assert.match(guide,/archiveContext\.replaceChildren\(archiveStatus\)/);assert.match(guide,/Object\.entries\(projection\.availability/);});
