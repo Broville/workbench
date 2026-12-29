@@ -16,7 +16,7 @@ enum ProjectLanes {
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
-struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil}
+struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
@@ -29,7 +29,9 @@ struct AdoptionEvidence:Codable,Equatable {let number:Int;let handoffUrl:String;
 struct AdoptionPriorCheck:Codable,Equatable {let label:String;let candidate:String;let status:String;let required:Bool;let evidenceUrl:String}
 struct AdoptionPriorWork:Codable,Equatable {let status:String;let candidate:String?;let summary:String;let evidenceUrl:String}
 struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:String;let summary:String;let evidenceUrl:String}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil}
+struct RetirementReplacement:Codable,Equatable {let issueId:String;let title:String;let externalId:String?;let url:String?}
+struct IssueRetirement:Codable,Equatable {let id:String;let status:String;let reason:String;let approvedAt:String;let replacement:RetirementReplacement?}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil

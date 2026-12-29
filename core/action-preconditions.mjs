@@ -4,7 +4,7 @@ const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fro
 async function digest(x){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(x))))),v=>v.toString(16).padStart(2,'0')).join('')}
 const src=p=>p?{id:p.id,identity:p.identity,sourceUrl:p.sourceUrl,shelved:p.status==='shelved',shelfRequested:p.shelfRequested??false}:null;
 const worker=w=>w?{taskId:w.taskId,runId:w.runId,generation:w.generation,phase:w.phase,control:w.control,checkpoint:w.checkpoint,terminal:w.terminal}:null;
-const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId}:null;
+const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,retirement:i.retirement,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId}:null;
 function records(s){
  const out={create:true,unassigned:true};
  for(const p of s.projects||[]){
@@ -15,7 +15,7 @@ function records(s){
   out['guide:'+id]={source:src(p),guide:p.guide};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};
  }
- for(const i of s.issues||[]){out['issue:'+i.id]={target:issueTarget(i),source:src(s.projects.find(p=>p.id===i.projectId))}}
+ for(const i of s.issues||[]){out['issue:'+i.id]={target:issueTarget(i),source:src(s.projects.find(p=>p.id===i.projectId))};const p=s.projects.find(p=>p.id===i.projectId);out['retirement:'+i.id]={target:issueTarget(i),source:src(p),queue:p?.queueControl,worker:worker(p?.worker)}}
  for(const r of s.pmReviews||[]){const p=s.projects.find(p=>p.id===r.projectId),i=s.issues?.find(i=>i.id===r.issueId);out['pm:'+r.id]={review:r,target:issueTarget(i),source:src(p),...r.candidateType==="evidence_only"?{worker:worker(p?.worker)}:{},batch:p?.queueControl?.activeBatch,members:r.batchIssues?.map(m=>issueTarget(s.issues?.find(i=>i.id===m.issueId)))}}
  for(const r of s.reviews||[])out['review:'+r.id]=r;
  for(const r of s.questions||[])out['question:'+r.id]=r;

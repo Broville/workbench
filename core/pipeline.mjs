@@ -1,7 +1,7 @@
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
-import {ownsRun} from "./lifecycle.mjs";
+import {ownsRun,controlWorker} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const need=(v,n,max=2000)=>{if(typeof v!=="string"||!v.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||new TextEncoder().encode(v).length>max)fail("Invalid "+n);return v};
 const key=(v,n)=>{v=need(v,n,100);if(!/^[a-z0-9][a-z0-9._:-]{0,99}$/i.test(v))fail("Invalid "+n);return v};
@@ -46,7 +46,7 @@ function reorder(s,p,ids){
 }
 function selectBatch(s,p,x,now,source){
  const q=queue(p);exactQueue(p,x.queueRevision);
- if(q.activeBatch||p.identity.provider!=="github"||p.status==="shelved"||p.shelfRequested||ownsRun(p.worker))fail("Batch requires an idle same-project GitHub root",409);
+ if(q.retiringIssueId||q.activeBatch||p.identity.provider!=="github"||p.status==="shelved"||p.shelfRequested||ownsRun(p.worker))fail("Batch requires an idle same-project GitHub root",409);
  const ids=x.issueIds;if(!Array.isArray(ids)||ids.length<2||ids.length>20||new Set(ids).size!==ids.length)fail("Choose 2–20 unique approved related issues");
  const rows=ordered(s,p),all=ids.map(id=>s.issues.find(i=>i.id===id&&i.projectId===p.id));
  if(all.some(i=>!i||i.status!=="open"||!i.approval||!i.external||i.external.provider!=="github"||i.adoption||i.batchRootId||i.pm||evidenceOnlyScope(i)||!scopeCurrent(p,i)))fail("Batch must contain only exact approved compatible same-project GitHub issues",409);
@@ -91,7 +91,7 @@ function makeIssue(s,p,request,d,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.prioritize_adopted","issue.local_close"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.prioritize_adopted","issue.local_close","issue.retire"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -140,10 +140,11 @@ export function pipelineAction(s,type,payload,now,uuid){
   allowed(x,["projectId","queueRevision"]);exactQueue(p,x.queueRevision);const before=queue(p).revision;autoSelect(s,p,now);return before===queue(p).revision?{duplicate:true}:record(p,null,"Eligible queue root automatically selected");
  }
  const i=issue(s,x);
+ if(type==="issue.retire")return requestRetirement(s,p,i,x,now,uuid);
  if(type==="queue.prioritize_adopted"){allowed(x,["projectId","issueId","queueRevision","evidenceUrl","confirmUntouched"]);return prioritizeAdoption(s,p,i,x,now)}
  if(type==="issue.local_close"){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
-  if(!["local","site"].includes(p.identity.provider)||i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId!==i.id||ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Local closure requires exact selected root and terminal success receipt",409);
+  if(i.retirement||!["local","site"].includes(p.identity.provider)||i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId!==i.id||ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Local closure requires exact selected root and terminal success receipt",409);
   requirePMClosure(s,p,i);i.status="closed";i.closedAt=now;i.external.state="closed";i.external.receipt={observedAt:now,source:"local-terminal-receipt",marker:i.id,evidenceUrl:p.worker.terminal.evidenceUrl};i.updatedAt=now;
   queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);autoSelect(s,p,now);return record(p,i,"Verified local root closed");
  }
@@ -195,7 +196,7 @@ function requireAdoptionAllowed(s,p){if(p.status==="shelved"||p.shelfRequested)f
 function prioritizeAdoption(s,p,i,x,now){
  const q=queue(p);exactQueue(p,x.queueRevision);requireAdoptionAllowed(s,p);
  const old=s.issues.find(v=>v.id===q.activeIssueId&&v.projectId===p.id),evidenceUrl=https(x.evidenceUrl,"owner priority evidence");
- if(x.confirmUntouched!==true||q.activeBatch||!old||old.id===i.id||old.status!=="open"||old.selection?.reason!=="automatic"||old.pm||p.worker?.taskId===old.id||ownsRun(p.worker)||!i.adoption?.ownerConfirmedStopped||!i.queued||i.status!=="open"||!scopeCurrent(p,i))fail("Only a verified adopted issue can replace an untouched automatically selected root; never preempt actual work",409);
+ if(x.confirmUntouched!==true||q.retiringIssueId||q.activeBatch||!old||old.id===i.id||old.status!=="open"||old.selection?.reason!=="automatic"||old.pm||p.worker?.taskId===old.id||ownsRun(p.worker)||!i.adoption?.ownerConfirmedStopped||!i.queued||i.status!=="open"||!scopeCurrent(p,i))fail("Only a verified adopted issue can replace an untouched automatically selected root; never preempt actual work",409);
  // Atomic selection change. Retain history, source and exact old queue priority.
  old.priorSelections=[...(old.priorSelections||[]),{...old.selection,requeuedAt:now,evidenceUrl}];delete old.selection;old.queued=true;
  const remaining=ordered(s,p).filter(v=>v.id!==old.id);old.position=0;[old,...remaining].forEach((v,n)=>v.position=n+1);
@@ -206,12 +207,12 @@ function prioritizeAdoption(s,p,i,x,now){
 const marker=i=>i.adoption?i.adoption.marker??null:i.legacyMarker??"<!-- workbench-request:"+i.id+" -->";
 function approvedBody(i){return i.adoption?i.approval.body:i.approval.body+"\n\n"+marker(i)}
 function externalIdentity(p,i,r,now){
- allowed(r,["provider","repositoryId","externalId","number","url","state","title","body","marker","observedAt","evidenceUrl","prUrl","checksUrl","prNumber","prHead","prIssueId","checksHead","matches","noCode"]);
+ allowed(r,["provider","repositoryId","externalId","number","url","state","title","body","marker","observedAt","evidenceUrl","prUrl","checksUrl","prNumber","prHead","prIssueId","checksHead","matches","noCode","stateReason"]);
  fresh(r.observedAt,now);
  if(r.provider!==p.identity.provider||r.repositoryId!==p.identity.externalId||(r.marker??null)!==marker(i)||r.title!==i.approval.title||r.body!==approvedBody(i)||r.matches!==1)fail("Provider receipt must match exactly one approved marker, target and body",409);
  const externalId=key(r.externalId,"provider issue ID");
  const url=https(r.url,"issue URL"),evidenceUrl=https(r.evidenceUrl,"receipt evidence URL");
- if(!["open","closed"].includes(r.state))fail("Invalid provider issue state");
+ if(!["open","closed"].includes(r.state)||r.stateReason!==undefined&&(r.provider!=="github"||r.state!=="closed"||!["not_planned","completed","duplicate"].includes(r.stateReason)))fail("Invalid provider issue state");
  if(r.provider==="github"){
   if(!/^[1-9][0-9]{0,19}$/.test(externalId)||!Number.isSafeInteger(r.number)||r.number<1||url!==p.sourceUrl.replace(/\/$/,"")+"/issues/"+r.number)fail("Incorrect GitHub issue identity",409);
  }else if(r.number!==undefined)fail("Only GitHub receipts in this adapter contract use issue numbers");
@@ -222,7 +223,7 @@ function externalIdentity(p,i,r,now){
   links.prHead=r.prHead;
  }
  const noCode=qualifiedNoCodeReceipt(p,i,r);
- return {provider:r.provider,repositoryId:r.repositoryId,externalId,...noCode?{noCode}:{}, ...(r.number?{number:r.number}:{}),url,state:r.state,...links,receipt:{observedAt:r.observedAt,evidenceUrl,marker:r.marker,source:"scoped-provider-adapter"}};
+ return {provider:r.provider,repositoryId:r.repositoryId,externalId,...noCode?{noCode}:{}, ...(r.number?{number:r.number}:{}),url,state:r.state,...r.stateReason?{stateReason:r.stateReason}:{},...links,receipt:{observedAt:r.observedAt,evidenceUrl,marker:r.marker,source:"scoped-provider-adapter"}};
 }
 function actualAdoption(s,p,i,r,priorWork,priorReview,priorChecks,now){
  const title=need(r.title,"canonical issue title",256),body=typeof r.body==="string"&&r.body===""?r.body:need(r.body,"canonical issue body",12000),markers=body.match(/<!-- workbench-request:[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99} -->/g)||[];
@@ -241,6 +242,70 @@ function actualAdoption(s,p,i,r,priorWork,priorReview,priorChecks,now){
  if(review){allowed(review,["title","candidate","summary","evidenceUrl"]);need(review.title,"prior review title",160);need(review.summary,"prior review scope",3000);https(review.evidenceUrl,"prior review evidence");if(!ext.prHead||review.candidate!==ext.prHead||!ext.checksUrl)fail("Prior pending review must match exact designated PR/checks",409);}
  return {title,body,marker:markers[0]??null,external:ext,priorWork:checkProof,priorReview:review,priorChecks:checks};
 }
+
+// Owner decision is distinct from successful PM. The selected root stays
+// fenced until an exact stopped worker and, for GitHub, actual not_planned
+// state are observed. Only the first scoped open receipt reserves a write.
+const retirementWorker=(p,i)=>{const w=p.worker;return w?.taskId===i.id?{taskId:w.taskId,runId:w.runId,generation:w.generation,phase:w.phase,checkpointId:w.checkpoint?.id??null}:null;};
+const retirementWorkerMatches=(expected,provided)=>expected===null?provided===null:!!provided&&typeof provided==="object"&&!Array.isArray(provided)&&Object.keys(provided).length===Object.keys(expected).length&&Object.keys(expected).every(k=>provided[k]===expected[k]);
+const retirementSource=e=>e?{provider:e.provider,repositoryId:e.repositoryId??null,externalId:e.externalId,number:e.number??null,url:e.url??null,prUrl:e.prUrl??null,prHead:e.prHead??null,checksUrl:e.checksUrl??null,noCode:e.noCode??null}:null;
+function requestRetirement(s,p,i,x,now,uuid){
+ allowed(x,["projectId","issueId","draftRevision","queueRevision","externalId","worker","reason","replacementIssueId","confirmRetirement"]);
+ draftExact(i,x);exactQueue(p,x.queueRevision);
+ const q=queue(p),w=p.worker,binding=retirementWorker(p,i);
+ if(x.confirmRetirement!==true||i.status!=="open"||!i.approval||!i.external||!scopeCurrent(p,i)||q.activeIssueId!==i.id||q.activeBatch||i.batchRootId||i.retirement||q.retiringIssueId||p.status==="shelved"||p.shelfRequested||x.externalId!==i.external.externalId||!retirementWorkerMatches(binding,x.worker))fail("Retirement requires exact current selected root, source, worker and owner confirmation",409);
+ if(ownsRun(w)&&(!binding||!w.checkpoint||w.phase==="cancel_requested"))fail("Retained worker needs an acknowledged checkpoint and unambiguous control state before retirement",409);
+ const replacement=x.replacementIssueId? s.issues.find(v=>v.id===x.replacementIssueId&&v.projectId===p.id):null;
+ if(x.replacementIssueId&&(!replacement||replacement.id===i.id||replacement.status!=="open"||!replacement.queued||!replacement.approval||!scopeCurrent(p,replacement)))fail("Replacement must be an exact approved queued issue in this project",409);
+ const reason=need(x.reason,"retirement reason",1200);
+ i.retirement={id:uuid(),status:"awaiting_stop",authority:"authenticated-instance-owner",approvedAt:now,reason,draftRevision:i.draftRevision,target:structuredClone(i.target),source:retirementSource(i.external),worker:binding?{...binding,lastSeq:w.lastSeq}:null,checkpoint:w?.taskId===i.id?structuredClone(w.checkpoint??null):null,replacement:replacement?{issueId:replacement.id,title:replacement.title,externalId:replacement.external?.externalId??null,url:replacement.external?.url??null}:null};
+ q.retiringIssueId=i.id;bump(p);
+ if(ownsRun(w)){controlWorker(p,{...binding,action:"cancel"},now,uuid);i.retirement.cancelControlId=w.control.id;}
+ // Preserve exact historical reviews/decisions, but remove any pending
+ // decision and merge authority from this now-unreleasable root.
+ if(i.pm){const r=s.pmReviews?.find(r=>r.id===i.pm.id);if(r&&r.status!=="superseded"){r.priorStatus=r.status;r.status="superseded";r.supersededByRetirement=i.retirement.id;i.pm.status="superseded";}}
+ i.updatedAt=now;return record(p,i,"Owner approved retirement; selected root retained until stopped and verified",{status:"retirement_pending",reason,retirementId:i.retirement.id});
+}
+function retirementCurrent(p,i,x){
+ const q=queue(p),r=i.retirement;
+ if(!r||r.authority!=="authenticated-instance-owner"||r.id!==x.retirementId||r.draftRevision!==x.draftRevision||r.draftRevision!==i.draftRevision||!same(r.target,i.target)||!scopeCurrent(p,i)||!same(r.source,retirementSource(i.external))||i.status!=="open"||q.activeIssueId!==i.id||q.retiringIssueId!==i.id||q.activeBatch||p.status==="shelved"||p.shelfRequested)fail("No current exact owner retirement scope",409);
+ const w=p.worker;
+ if(ownsRun(w))fail("Retained worker has not acknowledged a terminal stop",409);
+ if(r.worker){if(!w||w.taskId!==i.id||w.runId!==r.worker.runId||w.generation!==r.worker.generation||!w.terminal||!["succeeded","failed","cancelled"].includes(w.phase)||w.terminal.outcome!==w.phase||w.terminal.seq!==w.lastSeq||w.lastSeq<r.worker.lastSeq||!w.terminal.evidenceUrl||r.checkpoint&&(!w.checkpoint||Date.parse(w.checkpoint.observedAt)<Date.parse(r.checkpoint.observedAt)))fail("Exact stopped worker and checkpoint required",409);}
+ else if(w?.taskId===i.id)fail("Worker started after retirement decision",409);
+ return r;
+}
+function finalizeRetirement(s,p,i,r,external,now){
+ const q=queue(p),w=p.worker;
+ i.external=external;i.status="retired";i.queued=false;delete i.queuePending;i.updatedAt=now;i.retiredAt=now;
+ r.status="retired";r.completedAt=now;r.closureEvidence=structuredClone(external.receipt);r.terminal=w?.taskId===i.id?structuredClone(w.terminal):null;r.finalCheckpoint=w?.taskId===i.id?structuredClone(w.checkpoint??null):null;
+ q.lastRetirement={issueId:i.id,retirementId:r.id,completedAt:now,reason:r.reason,replacement:r.replacement};delete q.retiringIssueId;q.activeIssueId=null;delete q.activeWorkstreamId;bump(p);
+ const stream=s.workstreams.find(v=>v.id==="issue:"+i.id&&v.projectId===p.id);if(stream){stream.status="paused";stream.updatedAt=now;stream.nextStep="Retired · "+r.reason;stream.evidenceUrl=external.receipt.evidenceUrl??stream.evidenceUrl;}
+ fillPending(s,p);autoSelect(s,p,now);
+ return {event:record(p,i,"Verified retirement; not a successful PM or completion",{retirementId:r.id,reason:r.reason,replacement:r.replacement,evidenceUrl:external.receipt.evidenceUrl}),receipt:{issueId:i.id,status:i.status,retirementId:r.id,retirementPermit:false,mergeAuthorized:false,productionAuthorized:false}};
+}
+function retirementReport(s,p,i,x,grant,now,uuid){
+ allowed(x,["type","projectId","issueId","reportId","observedAt","op","draftRevision","retirementId","attemptId","receipt"]);fresh(x.observedAt,now);
+ const r=retirementCurrent(p,i,x);
+ if(["local","site"].includes(i.external.provider)){
+  if(x.op!=="retire_scope"||x.receipt!==undefined||x.attemptId!==undefined)fail("Local retirement uses verified internal terminal identity only");
+  const ext={...i.external,state:"closed",stateReason:"not_planned",receipt:{observedAt:now,source:"local-owner-retirement",marker:i.id,evidenceUrl:p.worker?.taskId===i.id?p.worker.terminal.evidenceUrl:p.sourceUrl}};
+  return finalizeRetirement(s,p,i,r,ext,now);
+ }
+ if(i.external.provider!=="github")fail("Retirement supports GitHub or local/Site roots");
+ const ext=externalIdentity(p,i,x.receipt,now);
+ if(!same(r.source,retirementSource(ext))||Date.parse(ext.receipt.observedAt)<Math.max(Date.parse(r.approvedAt),Date.parse(i.external.receipt.observedAt)))fail("Retirement receipt changed or predates the exact authorized source",409);
+ if(x.op==="retire_scope"){
+  if(r.attempt||ext.state!=="open"||x.attemptId!==undefined)fail("Retirement closure already reserved or provider no longer open; lookup only",409);
+  r.attempt={id:uuid(),reporterId:grant.id,reservedAt:now};r.status="awaiting_provider";i.external=ext;i.updatedAt=now;
+  return {event:record(p,i,"Exactly one GitHub not_planned retirement closure reserved",{retirementId:r.id,status:"retirement_pending",evidenceUrl:ext.receipt.evidenceUrl}),receipt:{retirementPermit:true,attemptId:r.attempt.id,retirementId:r.id,issueId:i.id,target:i.target,externalId:ext.externalId,issueNumber:ext.number,issueUrl:ext.url,state:"closed",stateReason:"not_planned",mergeAuthorized:false,productionAuthorized:false}};
+ }
+ if(!r.attempt||r.attempt.id!==x.attemptId||r.attempt.reporterId!==grant.id||Date.parse(ext.receipt.observedAt)<Date.parse(r.attempt.reservedAt))fail("Retirement lookup requires exact reserved attempt and fresh resulting provider observation",409);
+ if(ext.state==="open"){i.external=ext;i.updatedAt=now;return {event:record(p,i,"Retirement provider still open; lookup only, no repeated closure permit",{retirementId:r.id,status:"retirement_pending",evidenceUrl:ext.receipt.evidenceUrl}),receipt:{retirementId:r.id,status:"verification_pending",retirementPermit:false}};}
+ if(ext.stateReason!=="not_planned")fail("Provider closure must be verified as not_planned, not completion or duplicate",409);
+ return finalizeRetirement(s,p,i,r,ext,now);
+}
+
 export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
@@ -258,6 +323,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
  }
  const i=issue(s,payload);
  if(!scopeCurrent(p,i))fail("Project source changed; reconciliation required",409);
+ if(payload.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(payload.op))return retirementReport(s,p,i,payload,grant,now,uuid);
  if(payload.type==="issue.adopt"){
   allowed(payload,["type","projectId","issueId","reportId","observedAt","receipt","priorWork","priorReview","priorChecks"]);fresh(payload.observedAt,now);if(!i.adoption||!["adoption_pending","draft","changes_requested"].includes(i.status)||i.approval)fail("No unapproved receipt-only adoption request",409);
   const a=i.adoption,received=actualAdoption(s,p,i,payload.receipt,payload.priorWork,payload.priorReview,payload.priorChecks,now);
@@ -296,6 +362,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
  if(payload.op==="created"&&(!i.attempt||i.attempt.id!==payload.attemptId||i.attempt.reporterId!==grant.id||i.status!=="verification_pending"))fail("No matching reserved creation attempt",409);
  if(payload.op==="lookup"&&(!["approved","verification_pending","open","closed"].includes(i.status)))fail("Issue cannot be reconciled",409);
  const external=externalIdentity(p,i,payload.receipt,now);
+ if(i.retirement||external.stateReason==="not_planned")fail("Retirement is distinct from successful closure; use exact owner retirement scope",409);
  if(s.issues.some(other=>other.id!==i.id&&other.external?.provider===external.provider&&other.external?.externalId===external.externalId&&(external.provider==="github"||other.target.identity.externalId===i.target.identity.externalId)))fail("Duplicate provider issue identity",409);
  if(i.external?.provider==="github"&&i.external.prUrl&&!external.prUrl)fail("Previously verified designated PR continuity required",409);
  if(i.external&&i.external.externalId!==external.externalId)fail("Provider identity cannot change",409);

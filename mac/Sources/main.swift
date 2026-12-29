@@ -322,6 +322,15 @@ import UniformTypeIdentifiers
             verify(answer && free && m.state.questions?.first(where:{$0.id==q.id})?.status=="answered" && m.state.questions?.first(where:{$0.id==textQuestion.id})?.response?.text=="Fictional text","native explicit choice and free-text responses")
         }catch{fatalError("native PM qualification: "+error.localizedDescription)}
     }else{fatalError("native structured review fixture missing")}
+    guard let retirementProject=m.state.projects.first(where:{$0.name=="Fictional Retirement"}),let old=m.state.issues?.first(where:{$0.id==retirementProject.queueControl?.activeIssueId}),let replacement=m.state.issues?.first(where:{$0.projectId==retirementProject.id && $0.queued}),let held=retirementProject.worker,let ext=old.external else{fatalError("native retirement fixture missing")}
+    verify(held.phase=="paused" && held.checkpoint?.id=="fixture-retirement-checkpoint" && old.retirement==nil,"native exact paused root and replacement decoded")
+    let retirementPayload:[String:Any]=["projectId":retirementProject.id,"issueId":old.id,"draftRevision":old.draftRevision,"queueRevision":retirementProject.queueControl?.revision ?? 0,"externalId":ext.externalId,"worker":["taskId":held.taskId,"runId":held.runId,"generation":held.generation,"phase":held.phase,"checkpointId":held.checkpoint?.id ?? ""] as [String:Any],"reason":"Native fictional owner changed direction","replacementIssueId":replacement.id,"confirmRetirement":true]
+    guard let retirementGuard=m.guardFor("issue.retire",retirementPayload) else{fatalError("native exact retirement action guard missing")}
+    let retirementApproved=await m.write("issue.retire",retirementPayload,precondition:retirementGuard)
+    verify(retirementApproved && m.state.projects.first(where:{$0.id==retirementProject.id})?.worker?.phase=="cancel_requested" && m.state.projects.first(where:{$0.id==retirementProject.id})?.queueControl?.activeIssueId==old.id,"native owner approval fences selected root until stop")
+    nativeFixtureStep("retirement-complete",project:retirementProject.id,issue:old.id);await m.refresh()
+    let retired=m.state.issues?.first(where:{$0.id==old.id}),afterRetirement=m.state.projects.first(where:{$0.id==retirementProject.id})
+    verify(retired?.status=="retired" && retired?.retirement?.reason=="Native fictional owner changed direction" && retired?.retirement?.replacement?.issueId==replacement.id && afterRetirement?.worker?.phase=="cancelled" && afterRetirement?.queueControl?.activeIssueId==replacement.id,"native retired Not Planned history and next exact root")
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{

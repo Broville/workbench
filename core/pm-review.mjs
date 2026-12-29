@@ -13,7 +13,7 @@ const link=(v,n,optional=false,local=false)=>{v=text(v,n,2048,!optional);if(!v)r
 const project=(s,p)=>{const x=s.projects.find(x=>x.id===p.projectId);if(!x)fail("Project not found",404);return x};
 const issue=(s,p,id)=>{const x=(s.issues||[]).find(i=>i.id===id&&i.projectId===p.id);if(!x)fail("Issue not found",404);return x};
 const sameTarget=(p,i)=>equal(i.target,{identity:p.identity,sourceUrl:p.sourceUrl});
-const active=(p,i)=>{if(!sameTarget(p,i)||p.queueControl?.activeIssueId!==i.id||i.status!=="open"||!i.approval||!i.external||p.shelfRequested||p.status==="shelved")fail("Review requires exact approved selected open root",409)};
+const active=(p,i)=>{if(i.retirement||!sameTarget(p,i)||p.queueControl?.activeIssueId!==i.id||i.status!=="open"||!i.approval||!i.external||p.shelfRequested||p.status==="shelved")fail("Review requires exact approved selected open root",409)};
 const pmId=(i,rev)=>"pm:"+i.id+":"+rev;
 const batchCurrent=(s,p,r,closure=false)=>{
  const b=p.queueControl?.activeBatch;if(!b)return !r.batchIssues?.length;

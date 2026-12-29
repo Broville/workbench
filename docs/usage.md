@@ -71,3 +71,7 @@ For example, serve this isolated PM fixture with `node server/local.mjs --port 8
 ### Evidence-Only PM Testing
 
 Read-only GitHub audit reviews appear directly in Review Studio as **Evidence Only · PM Testing**. Review the issue, verified source revision, terminal evidence, findings and any private attachments; there is no fabricated PR or checks link. Approve the exact candidate (optionally grade), or request changes. Approval permits only verified closure of the existing issue, never merge or release. The issue and queue remain open until the actual provider closure is confirmed. See [reporting](reporting.md#evidence-only-github-pm-review).
+
+### Retire Obsolete Selected Work
+
+In Issue Library, open the selected root's **Retire Selected Root** action. If an actual worker has not yet acknowledged a checkpoint, pause it first. Review the exact issue, worker and checkpoint, enter the reason, optionally choose a replacement already in the same project's queue, and approve retirement. This is not PM Testing approval. Workbench keeps the old root selected until the worker's actual stop and the provider's verified Not Planned state are reconciled; no merge or release is authorized. Local/Site roots use verified internal retirement. The old record remains Retired · Not Planned with its reason and replacement; the regular queue then selects the next eligible item. If the provider remains open or the source changes, the retirement stays unresolved for safe reconciliation, never a blind retry.
