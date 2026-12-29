@@ -6,7 +6,7 @@ This deployment adapter reuses the actual Workbench web UI, Worker API, exact re
 
 In a separately owned private Site source checkout, configure `.openai/hosting.json` with the actual Site project ID, `"d1": "DB"`, and `"capabilities": ["mcp"]`. Set `.openai/workbench-site.json` to the verified owner's email and exact upstream source commit SHA using the owner's private deployment context. Its shape is `{"ownerEmail":"owner@example.test","sourceCommit":"<40-hex-commit>"}`. Do not commit the actual owner email, Site identity, runtime data, or credentials to a public source repository. The owner email is an access restriction (not a credential); the Site dispatch identity is the actual verified principal. The first authenticated exact-email principal pins the Site-scoped identifier in the instance DB.
 
-Run `npm ci --ignore-scripts` then `node scripts/build-sites.mjs`. The Worker embeds only repo-owned web assets and serves them through the existing protected API. The build emits `dist/server/index.js`, `dist/.openai/hosting.json` and ordered schema-only D1 migrations under `dist/drizzle`. Publish owner-only with the Sites workflow; never reattach another Workbench's DB.
+Run `npm ci --ignore-scripts` then `node scripts/build-sites.mjs`. The Worker embeds only repo-owned web assets and serves them through the existing protected API. The build emits `dist/server/index.js`, `dist/.openai/hosting.json` and ordered schema-only D1 migrations under source `drizzle/` and `dist/drizzle`; the supported Sites source packager includes the source migration sidecar at `dist/.openai/drizzle`. Append later migrations rather than rewrite applied files. Publish owner-only with the Sites workflow; never reattach another Workbench's DB.
 
 ## Using The Site
 

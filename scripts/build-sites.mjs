@@ -22,6 +22,5 @@ const assets={async fetch(request){const path=new URL(request.url).pathname,asse
 export default createSiteWorker({ownerEmail:${JSON.stringify(conf.ownerEmail)},sourceCommit:${JSON.stringify(conf.sourceCommit)},assets});`;
 await build({stdin:{contents:code,resolveDir:root,sourcefile:"site-entry.mjs"},outfile:path.join(out,"server/index.js"),bundle:true,platform:"browser",format:"esm",target:"es2022",legalComments:"inline",minify:false});
 await cp(".openai/hosting.json",path.join(out,".openai/hosting.json"));
-const schema=(await readFile("server/schema.sql","utf8"))+"\n"+await readFile("deploy/sites/site-schema.sql","utf8");
-await writeFile(path.join(out,"drizzle/0000_workbench.sql"),schema.split(/;\s*(?:\n|$)/).map(x=>x.trim()).filter(Boolean).map(x=>x+";").join("\n--> statement-breakpoint\n")+"\n");
+await cp("drizzle",path.join(out,"drizzle"),{recursive:true});
 console.log("Built actual Workbench Worker with",Object.keys(assets).length,"owned web assets and schema-only D1 migration.");
