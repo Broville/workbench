@@ -1,6 +1,6 @@
-# Project Registry and Worker Lifecycle (v0.6)
+# Project Registry and Worker Lifecycle
 
-Phase 2 extends the existing owner API, scoped agent reporting and structured store. Workbench remains a private single-owner, agent-neutral record and decision console. It does not create repositories, launch processes, run commands, grant external authority, or schedule work. Issue intake, queue dispatch, uploads and expanded PM gates remain out of scope.
+The lifecycle contract extends the owner API, scoped agent reporting and structured store. Workbench remains a private single-owner, agent-neutral record and decision console. It does not create repositories, launch processes, run commands, grant external authority, or schedule work. Issue intake, private uploads and PM gates use the shared store and the separately described [queue](pipeline.md) and [review workflow](usage.md). Workbench does not dispatch workers.
 
 ## Registration and source provenance
 
@@ -33,7 +33,7 @@ Old reported activity, worker events, control receipts and project identity are 
 
 Server-derived project lanes in snapshot and bounded project records are:
 
-- **Needs Me:** a pending review, not ordinary dependencies. An active lease remains visible separately when owner attention overlaps.
+- **Needs Review:** a pending review, not ordinary dependencies. An active lease remains visible separately when owner attention overlaps.
 - **Actively Working:** a current authenticated worker lease; stopping requests remain active only while the worker lease is current and ownership retained.
 - **Verification Pending:** expired lease or exact recovery awaiting acknowledgement. Neither completed nor safe to reassign.
 - **On Hold:** acknowledged intentional checkpointed pause or requested resume not yet acknowledged; explicit hold reason and resume condition, without a live lease. A requested pause without acknowledgement is not On Hold.

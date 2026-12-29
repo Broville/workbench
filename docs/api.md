@@ -1,5 +1,5 @@
-# Workbench v0.1 API (agent-neutral)
-Single-owner instance, not multi-tenant. A single service owns all state; multiple clients can read and write that instance. All examples are fictional. No account or provider names in defaults.
+# Workbench API (Agent-Neutral)
+This document describes the compatible owner API and integration boundaries. For newer queue, private attachment, PM and Guide features see [Using Workbench](usage.md); the Site MCP interface is described in [Sites hosting](sites-hosting.md#d-use-the-workspace-and-agent-access). Single-owner instance, not multi-tenant. A single service owns all state; multiple clients can read and write that instance. All examples are fictional. No account or provider names in defaults.
 
 `GET /api/state` returns JSON:
 ```json
@@ -41,4 +41,4 @@ Existing owner state/action responses remain schema 1 within the bounded compati
 
 The owner may register/edit project identity, request shelf/unshelf and record exact worker control requests through the same revisioned endpoint. Both clients consume additive server project lifecycle projection. Existing status/decision/capture contracts remain. See [the scoped lifecycle contract](lifecycle.md).
 
-Phase 3 adds authenticated owner actions and explicitly scoped reporter types for durable issue intake, draft revisions, one-attempt provider receipts, issue library paging and managed queue. See [pipeline contract](pipeline.md); the existing owner, reporter and decision-reader boundaries do not change.
+The managed queue adds authenticated owner actions and explicitly scoped reporter types for durable issue intake, draft revisions, one-attempt provider receipts, issue library paging and managed queue. See [pipeline contract](pipeline.md); the existing owner, reporter and decision-reader boundaries do not change.

@@ -1,4 +1,4 @@
-# Decision inbox (v0.3)
+# Decision Inbox
 
 A review is an owner's choice, grade and feedback. It is not an authorization to spend, delete, publish, execute commands, expand privileges or bypass another platform's confirmation.
 
