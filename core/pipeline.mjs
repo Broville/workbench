@@ -85,13 +85,13 @@ function makeIssue(s,p,request,d,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","issue.local_close"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.prioritize_adopted","issue.local_close"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
  if(type==="issue.adopt_request"){
   allowed(x,["projectId","number","handoffUrl","handoffNote","confirmStopped"]);
-  requireAdoptionIdle(p);if(p.identity.provider!=="github"||!Number.isSafeInteger(x.number)||x.number<1||x.confirmStopped!==true)fail("Existing GitHub issue and stopped prior dispatch required",409);
+  requireAdoptionAllowed(s,p);if(p.identity.provider!=="github"||!Number.isSafeInteger(x.number)||x.number<1||x.confirmStopped!==true)fail("Existing GitHub issue and stopped prior dispatch required",409);
   const handoffUrl=https(x.handoffUrl,"handoff evidence URL"),handoffNote=need(x.handoffNote,"handoff note",1200),number=x.number;
   const old=s.issues.find(i=>i.projectId===p.id&&(i.adoption?.number===number||i.external?.number===number));
   if(old)fail("Existing issue identity already registered or adoption requested",409);
@@ -134,6 +134,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   allowed(x,["projectId","queueRevision"]);exactQueue(p,x.queueRevision);const before=queue(p).revision;autoSelect(s,p,now);return before===queue(p).revision?{duplicate:true}:record(p,null,"Eligible queue root automatically selected");
  }
  const i=issue(s,x);
+ if(type==="queue.prioritize_adopted"){allowed(x,["projectId","issueId","queueRevision","evidenceUrl","confirmUntouched"]);return prioritizeAdoption(s,p,i,x,now)}
  if(type==="issue.local_close"){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
   if(!["local","site"].includes(p.identity.provider)||i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId!==i.id||ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Local closure requires exact selected root and terminal success receipt",409);
@@ -155,7 +156,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   if(i.adoption){
    if(type==="issue.revise")fail("Adopted draft must be refreshed by independently observed provider receipt; no manual body rewrite",409);
    if(type==="issue.approve"){
-    requireAdoptionIdle(p);const a=i.adoption;
+    requireAdoptionAllowed(s,p);const a=i.adoption;
     if(i.status!=="draft"||x.confirmHandoff!==true||x.title!==i.title||x.body!==i.body||!a.external||!a.observedAt||Date.parse(now)-Date.parse(a.observedAt)>900000)fail("Fresh exact source observation and explicit no-overlap transfer approval required",409);
     if(s.issues.some(other=>other.id!==i.id&&other.external?.provider==="github"&&other.external.externalId===a.external.externalId))fail("Duplicate provider issue identity",409);
     i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target,receiptOnly:true};a.approvedAt=now;a.ownerConfirmedStopped=true;i.external=structuredClone(a.external);i.status="open";i.updatedAt=now;enqueue(s,p,i);autoSelect(s,p,now);
@@ -184,7 +185,18 @@ export function pipelineAction(s,type,payload,now,uuid){
  fail("Unsupported pipeline action");
 }
 function fresh(at,now){if(typeof at!=="string"||!at.endsWith("Z")||!Number.isFinite(Date.parse(at))||Math.abs(Date.parse(at)-Date.parse(now))>60000)fail("Fresh verified source observation required",409)}
-function requireAdoptionIdle(p){if(p.status==="shelved"||p.shelfRequested||p.queueControl?.activeIssueId||ownsRun(p.worker))fail("Stop or reconcile current owned root before approving an adoption",409)}
+function requireAdoptionAllowed(s,p){if(p.status==="shelved"||p.shelfRequested)fail("Unshelve project before adopting existing issue",409);const id=p.queueControl?.activeIssueId;if(id&&!s.issues.some(i=>i.id===id&&i.projectId===p.id))fail("Reconcile inconsistent owned root before adoption",409)}
+function prioritizeAdoption(s,p,i,x,now){
+ const q=queue(p);exactQueue(p,x.queueRevision);requireAdoptionAllowed(s,p);
+ const old=s.issues.find(v=>v.id===q.activeIssueId&&v.projectId===p.id),evidenceUrl=https(x.evidenceUrl,"owner priority evidence");
+ if(x.confirmUntouched!==true||q.activeBatch||!old||old.id===i.id||old.status!=="open"||old.selection?.reason!=="automatic"||old.pm||p.worker?.taskId===old.id||ownsRun(p.worker)||!i.adoption?.ownerConfirmedStopped||!i.queued||i.status!=="open"||!scopeCurrent(p,i))fail("Only a verified adopted issue can replace an untouched automatically selected root; never preempt actual work",409);
+ // Atomic selection change. Retain history, source and exact old queue priority.
+ old.priorSelections=[...(old.priorSelections||[]),{...old.selection,requeuedAt:now,evidenceUrl}];delete old.selection;old.queued=true;
+ const remaining=ordered(s,p).filter(v=>v.id!==old.id);old.position=0;[old,...remaining].forEach((v,n)=>v.position=n+1);
+ const stream=s.workstreams.find(w=>w.id===q.activeWorkstreamId);if(stream){stream.status="paused";stream.nextStep="Untouched selected root returned to queue";stream.updatedAt=now;}
+ q.activeIssueId=null;delete q.activeWorkstreamId;bump(p);select(s,p,i,now,"owner prioritized adoption");
+ return record(p,i,"Owner prioritized verified adoption; untouched automatic root safely requeued",{priorRootId:old.id,evidenceUrl});
+}
 const marker=i=>i.adoption?i.adoption.marker??null:i.legacyMarker??"<!-- workbench-request:"+i.id+" -->";
 function approvedBody(i){return i.adoption?i.approval.body:i.approval.body+"\n\n"+marker(i)}
 function externalIdentity(p,i,r,now){

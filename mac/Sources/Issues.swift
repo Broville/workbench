@@ -21,7 +21,7 @@ struct IssueLibraryDetail:View{
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:16){
             HStack{VStack(alignment:.leading,spacing:4){Text("Issue Library").font(.system(size:27,weight:.semibold));Text(p.name).small()};Spacer();ButtonP(title:"Request Issue",icon:"plus",prominent:true,disabled:!m.writable){request=true}}
-            if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || !canStart){adopt=true}}
+            if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || p.status=="shelved" || p.shelfRequested==true){adopt=true}}
             HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer();ButtonP(title:"Queue Settings",disabled:!m.writable){settings=true}}
             if !drafts.isEmpty{Text("Issue Draft Approval").font(.system(size:19,weight:.semibold));ForEach(drafts){i in card(i)}}
             if let i=selected{Text(p.queueControl?.activeBatch==nil ? "Selected Root":"Selected Batch").font(.system(size:19,weight:.semibold));card(i)}
@@ -42,7 +42,7 @@ struct IssueLibraryDetail:View{
      .sheet(isPresented:$adopt){AdoptIssueSheet(m:m,p:p)}
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
      .sheet(isPresented:$batch){BatchManageSheet(m:m,p:p,all:all)}
-     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
+     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
@@ -64,7 +64,7 @@ struct IssueLibraryDetail:View{
             if let u=x.prUrl{ButtonP(title:"Pull Request"){m.openURL(u)}}
             if let u=x.checksUrl{ButtonP(title:"Checks"){m.openURL(u)}}
         }}
-        if let n=index{HStack{
+        if let n=index{if i.adoption != nil && p.queueControl?.activeIssueId != nil && p.queueControl?.activeBatch==nil && (p.worker==nil || ["succeeded","failed","cancelled"].contains(p.worker!.phase)){ButtonP(title:"Prioritize Adopted Issue",disabled:!m.writable){op(i,"prioritize")}};HStack{
             ButtonP(title:"Start",prominent:true,disabled:!m.writable || !canStart){op(i,"queue.start")}
             ButtonP(title:"Unqueue",disabled:!m.writable){op(i,"queue.remove")}
             ButtonP(title:"Move Up",disabled:!m.writable || n==0){move(n,n-1)}
@@ -73,6 +73,16 @@ struct IssueLibraryDetail:View{
         else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
         ButtonP(title:"Source And Exact Draft"){op(i,"source")}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
+struct PrioritizeAdoptedSheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
+    @Environment(\.dismiss) var dismiss
+    @State private var url=""
+    @State private var confirm=false
+    var body:some View{SheetShell(title:"Prioritize Adopted Issue",help:"Requeue an untouched automatically selected root; never preempt actual work."){
+        Text(i.title).small();TextField("Owner Priority Evidence URL",text:$url);Toggle("Confirm selected root has not started",isOn:$confirm)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prioritize",prominent:true,disabled:!m.writable || url.isEmpty || !confirm){Task{if await m.write("queue.prioritize_adopted",["projectId":p.id,"issueId":i.id,"queueRevision":p.queueControl?.revision ?? 0,"evidenceUrl":url,"confirmUntouched":confirm]){dismiss()}}}}
+    }}
 }
 struct BatchManageSheet:View{
     @ObservedObject var m:WorkbenchStore;let p:Project;let all:[ManagedIssue]
