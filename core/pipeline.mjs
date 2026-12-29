@@ -73,7 +73,13 @@ function splitBatch(s,p,x,now){
  bump(p);return record(p,rootIssue,"Batch companions requeued; original root retained",{releasedIssueIds:x.issueIds});
 }
 function draft(title,body){if(/<!--\s*workbench-request:/i.test(String(title)+String(body)))fail("Draft must not contain provider receipt markers");return {title:need(title,"draft title",160),body:need(body,"draft body",12000)}}
-function initialDraft(raw){return draft(raw.trim().split(/\r?\n/)[0].replace(/^[-#*\s]+/,"").slice(0,160)||"New issue","## Requested Scope\n"+raw+"\n\n## Acceptance\n- Verify the requested behavior and preserve existing unrelated behavior.\n- Provide evidence before PM Testing.")}
+function initialDraft(raw){
+ const source=raw.trim(),lines=source.split(/\r?\n/),first=lines[0],heading=first.match(/^#{1,6}\s+(.+)$/),title=(heading?.[1]??first.replace(/^[-*\s]+/,"")).slice(0,160)||"New issue";
+ const fenced=lines.reduce((result,line)=>{if(/^\s*(?:`{3,}|~{3,})/.test(line)){result.inside=!result.inside;return result}if(!result.inside&&/^\s*#{1,6}\s+acceptance(?: criteria)?\s*#*\s*$/i.test(line))result.criteria=true;return result},{inside:false,criteria:false});
+ const structured=lines.slice(1).some(l=>/^#{1,6}\s+/.test(l)),body=heading&&lines.length>1&&!/^(goal|scope|requested scope|current behavior|observed behavior|acceptance(?: criteria)?)$/i.test(title)?lines.slice(1).join("\n").trim():source;
+ const content=structured||/^#{1,6}\s+/.test(body)?body:"## Requested Scope\n"+body;
+ return draft(title,content+(fenced.criteria?"":"\n\n## Acceptance Criteria\n- [ ] Verify the requested behavior and preserve unrelated behavior.\n- [ ] Provide test evidence before PM Testing."));
+}
 function proposalList(raw,scopes){
  if(scopes!==undefined){if(!Array.isArray(scopes)||scopes.length<1||scopes.length>8)fail("Provide 1–8 distinct draft scopes");return scopes.map(x=>{allowed(x,["title","body"]);return draft(x.title,x.body)})}
  const lines=raw.trim().split(/\r?\n/).filter(x=>x.trim());
