@@ -612,5 +612,3 @@ struct WorkEdit:View{
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save update",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.update",["id":w.id,"status":status,"nextStep":next,"evidenceUrl":evidence],precondition:initialGuard){dismiss()}}}}
     }.textFieldStyle(.roundedBorder).onAppear{status=w.status;next=w.nextStep;evidence=w.evidenceUrl;initialGuard=m.guardFor("workstream.update",["id":w.id])}}
 }
-
-
