@@ -100,7 +100,6 @@ struct MiddlePane:View{
     @ObservedObject var m:WorkbenchStore
     @State private var showProject=false
     @FocusState private var focusedProject:String?
-    @State private var showReview=false
     @State private var showWorkshop=false
     var body:some View{
         VStack(alignment:.leading,spacing:0){
@@ -108,7 +107,7 @@ struct MiddlePane:View{
                 HStack{VStack(alignment:.leading,spacing:4){LabelCaps(value:"Browse");Text(m.section.rawValue).font(.system(size:19,weight:.semibold))};Spacer()
                     if m.section == .projects{ButtonP(title:"New",icon:"plus",disabled:!m.writable){showProject=true}}
                 }
-                if m.section == .reviews{HStack(spacing:8){ButtonP(title:"Workshop",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showWorkshop=true};ButtonP(title:"New",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showReview=true}}.fixedSize(horizontal:true,vertical:false)}
+                if m.section == .reviews{HStack(spacing:8){ButtonP(title:"Workshop",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showWorkshop=true}}.fixedSize(horizontal:true,vertical:false)}
             }.padding(14)
             Rectangle().fill(P.stroke).frame(height:1)
             if m.section == .activity{ActivityControls(m:m).padding(.horizontal,12).padding(.vertical,10);Rectangle().fill(P.stroke).frame(height:1)}
@@ -143,7 +142,7 @@ struct MiddlePane:View{
                 }.padding(11)
             }
             if m.link != .connected && !m.fixture{Text("No live connection. Data may be stale.").caption().padding(12)}
-        }.background(P.pane).onChange(of:m.projectLayerOpen){open in if !open && m.section == .projects{focusedProject=m.selected}}.onChange(of:m.reviewLayerOpen){open in if !open && m.section == .reviews{focusedProject=m.selected}}.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
+        }.background(P.pane).onChange(of:m.projectLayerOpen){open in if !open && m.section == .projects{focusedProject=m.selected}}.onChange(of:m.reviewLayerOpen){open in if !open && m.section == .reviews{focusedProject=m.selected}}.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
     }
     func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,action:@escaping()->Void)->some View{
         Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain)
@@ -615,19 +614,3 @@ struct WorkEdit:View{
 }
 
 
-struct ReviewCreate:View{
-    @ObservedObject var m:WorkbenchStore
-    @Environment(\.dismiss) var dismiss
-    @State var project="";@State var title="";@State var description=""
-    @State var a="";@State var ad="";@State var am=""
-    @State var b="";@State var bd="";@State var bm=""
-    var body:some View{SheetShell(title:"New comparison",help:"Create a two-option review with labels, notes and optional image links. This does not execute a task."){
-        Picker("Project",selection:$project){ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}
-        TextField("Review title",text:$title);TextField("Description",text:$description)
-        LabelCaps(value:"Candidate A");TextField("Label",text:$a);TextField("Description",text:$ad);TextField("Media URL (optional)",text:$am)
-        LabelCaps(value:"Candidate B");TextField("Label",text:$b);TextField("Description",text:$bd);TextField("Media URL (optional)",text:$bm)
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create review",prominent:true,disabled:!m.writable || project.isEmpty || title.isEmpty || a.isEmpty || b.isEmpty){Task{
-            if await m.write("review.create",["projectId":project,"title":title,"description":description,"options":[["id":"a","label":a,"description":ad,"mediaUrl":am],["id":"b","label":b,"description":bd,"mediaUrl":bm]]]){dismiss()}
-        }}}
-    }.textFieldStyle(.roundedBorder).onAppear{project=m.state.projects.first?.id ?? ""}}
-}
