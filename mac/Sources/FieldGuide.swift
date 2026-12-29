@@ -53,6 +53,9 @@ struct FieldGuideSheet:View {
     @State private var image:NSImage?
     @State private var message="Loading Guide…"
     @State private var rollbackReason=""
+    init(m:WorkbenchStore,p:Project,initialProjection:GuideProjection?=nil,initialImage:NSImage?=nil,initialScreen:String?=nil){
+        self.m=m;self.p=p;_projection=State(initialValue:initialProjection);_image=State(initialValue:initialImage);_screen=State(initialValue:initialScreen ?? "");_archive=State(initialValue:initialProjection?.selectedArchive ?? "")
+    }
     var release:GuideRelease? {
         guard let x=projection?.index else{return nil}
         return x.sets.first(where:{$0.id==(projection?.selectedArchive ?? x.defaultSet ?? x.currentSets.first ?? "")})

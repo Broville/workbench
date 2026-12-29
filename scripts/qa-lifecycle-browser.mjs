@@ -27,7 +27,8 @@ try{
   const card=(title)=>page.locator("article.project-card").filter({has:page.getByRole("heading",{name:title,exact:true})});
   const label=(title,text)=>card(title).getByText(text,{exact:true}).first();
   const dialog=()=>page.getByRole("dialog");
-  async function control(title,button){await card(title).getByRole("button",{name:button,exact:true}).click();await dialog().getByRole("button",{name:"Confirm",exact:true}).click();await dialog().waitFor({state:"hidden"});}
+  async function expand(title){const d=card(title).locator("details.project-details");if(!await d.evaluate(x=>x.open))await d.locator("summary").first().click()}
+  async function control(title,button){await expand(title);await card(title).getByRole("button",{name:button,exact:true}).click();await dialog().getByRole("button",{name:"Confirm",exact:true}).click();await dialog().waitFor({state:"hidden"});}
   async function acknowledge(op,seq,extra={},target=runParams.forge){
    // The disposable QA harness stands in for an authenticated machine; no local auth bypass route or real task runner.
    const db=new LocalDatabase(data+".sqlite"),store=new SqlStore(db);
@@ -44,19 +45,19 @@ try{
   try{
    await page.goto(base+"/#projects");await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
    await label("Forge","Actively Working").waitFor();await label("Older Fixture","Verification Pending").waitFor();await label("Atlas","Needs Me").waitFor();await label("Resource Hold Fixture","On Hold").waitFor();await checkWidth();
-   await proof("current-worker",card("Forge").getByRole("heading",{name:"Worker Lifecycle",exact:true}));
+   await expand("Forge");await expand("Older Fixture");await expand("Resource Hold Fixture");await proof("current-worker",card("Forge").getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await proof("expired-worker",card("Older Fixture").getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await proof("resource-hold",card("Resource Hold Fixture").getByText("Hold Reason:",{exact:true}));
    await acknowledge("hold_ready",2,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/resource-ready"},runParams.hold);
-   await label("Resource Hold Fixture","Waiting").waitFor();await card("Resource Hold Fixture").getByText("Resource ready; awaiting actual worker continuation",{exact:true}).waitFor();
+   await label("Resource Hold Fixture","Waiting").waitFor();await expand("Resource Hold Fixture");await card("Resource Hold Fixture").getByText("Resource ready; awaiting actual worker continuation",{exact:true}).waitFor();
    await proof("resource-ready",card("Resource Hold Fixture").getByText("Resource ready; awaiting actual worker continuation",{exact:true}));
    await acknowledge("hold_resume",3,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/continued"},runParams.hold);
    await label("Resource Hold Fixture","Actively Working").waitFor();
-   await page.getByRole("button",{name:"New project",exact:true}).click();
+   await page.getByRole("button",{name:"New Project",exact:true}).click();
    await dialog().getByLabel("Name",{exact:true}).fill("Browser Fixture");await dialog().getByLabel("Provider-Native ID",{exact:true}).fill("browser-"+name);
    await proof("register",dialog().getByRole("button",{name:"Save",exact:true}));
    await dialog().getByRole("button",{name:"Save",exact:true}).click();await card("Browser Fixture").waitFor();
-   await card("Browser Fixture").getByRole("button",{name:"Edit Project",exact:true}).click();
+   await expand("Browser Fixture");await card("Browser Fixture").getByRole("button",{name:"Edit Project",exact:true}).click();
    await dialog().getByLabel("Name",{exact:true}).fill("Renamed Browser Fixture");assert.equal(await dialog().getByLabel("Provider-Native ID",{exact:true}).isDisabled(),true);
    await dialog().getByRole("button",{name:"Save",exact:true}).click();await card("Renamed Browser Fixture").waitFor();
    await control("Renamed Browser Fixture","Shelve Project");await label("Renamed Browser Fixture","Shelved").waitFor();
@@ -65,7 +66,7 @@ try{
    await proof("shelf-pending",card("Forge").getByText("Shelf requested; waiting for worker acknowledgement.",{exact:true}));
    await acknowledge("pause_ack",1,{checkpointId:"fixture-checkpoint",evidenceUrl:"https://example.com/checkpoint"});await label("Forge","Shelved").waitFor();
    await proof("shelved",card("Forge").getByRole("heading",{name:"Forge",exact:true}));
-   await control("Forge","Unshelve Project");await label("Forge","On Hold").waitFor();await card("Forge").getByText("Hold Reason:",{exact:true}).waitFor();await proof("on-hold",card("Forge").getByText("Hold Reason:",{exact:true}));await control("Forge","Request Resume");
+   await control("Forge","Unshelve Project");await label("Forge","On Hold").waitFor();await expand("Forge");await card("Forge").getByText("Hold Reason:",{exact:true}).waitFor();await proof("on-hold",card("Forge").getByText("Hold Reason:",{exact:true}));await control("Forge","Request Resume");
    await acknowledge("resume_ack",2,{checkpointId:"fixture-checkpoint"});await label("Forge","Actively Working").waitFor();
    await control("Forge","Request Cancellation");await acknowledge("cancel_ack",3,{evidenceUrl:"https://example.com/stopped"});await label("Forge","Waiting").waitFor();
    const saved=await (await page.request.get(base+"/api/state")).json();

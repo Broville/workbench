@@ -80,7 +80,7 @@ struct MiddlePane:View{
                     switch m.section{
                     case .today:
                         metric("Issue Draft Approval",(m.state.issues ?? []).filter{$0.status=="draft"}.count,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}
-                        metric("Pending reviews",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        metric("Pending Reviews",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
                         metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
                         metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
@@ -89,10 +89,12 @@ struct MiddlePane:View{
                     case .issues:
                         ForEach(m.state.projects.filter{$0.identity != nil}){p in row(p.name,"\((m.state.issues ?? []).filter{$0.projectId==p.id}.count) issue records",(p.queueControl?.pendingDrafts ?? 0)>0 ? "Issue Draft Approval":nil,p.id)}
                     case .reviews:
-                        ForEach((m.state.issues ?? []).filter{$0.status=="draft"}){i in Button{m.selectIssues(i.projectId)}label:{VStack(alignment:.leading,spacing:4){Text(i.title).small();Text("Issue Draft Approval").caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(8)}.buttonStyle(.plain)}
-                        ForEach((m.state.pmReviews ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
-                        ForEach((m.state.questions ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){q in row(q.title,"Response Required · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
-                        ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
+                        LabelCaps(value:"Needs Me · "+String(m.attention.count))
+                        ForEach(m.attention){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
+                        LabelCaps(value:"History And Drafts")
+                        ForEach((m.state.pmReviews ?? []).filter{$0.status != "pending"}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
+                        ForEach((m.state.questions ?? []).filter{$0.status != "pending"}){q in row(q.title,"Response · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
+                        ForEach(m.state.reviews.filter{$0.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .activity:
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
                     case .capture:
@@ -115,22 +117,21 @@ struct TodayDetail:View {
     @ObservedObject var m:WorkbenchStore
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Command center / overview");Text("Today").font(.system(size:29,weight:.semibold));Text("Review decisions, check evidence, and keep work moving.").small()}
+            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Command Deck");Text("Today").font(.system(size:29,weight:.semibold));Text("Review decisions, check evidence, and keep work moving.").small()}
             if m.link != .connected && !m.fixture {
                 Card{VStack(alignment:.leading,spacing:10){Text("Connect to Workbench").font(.system(size:18,weight:.semibold));Text("No source has been verified. Connect before reading or writing tasks.").small();ButtonP(title:"Configure connection",icon:"gearshape",prominent:true){m.settingsOpen=true}}.frame(maxWidth:.infinity,alignment:.leading)}
             }
-            heading("Waiting for your decision","Pending reviews · not approvals to deploy")
-            if m.pendingCount==0{Text("No pending reviews in the currently loaded state.").small()}
-            ForEach(m.pendingPM){r in Card{HStack{VStack(alignment:.leading){Text(r.title).font(.system(size:15,weight:.semibold));Text("PM Testing · "+m.projectName(r.projectId)).small()};Spacer();ButtonP(title:"Open Showcase",prominent:true){m.selectReview(r.id)}}}}
-            ForEach(m.pendingQuestions){q in Card{HStack{VStack(alignment:.leading){Text(q.title).font(.system(size:15,weight:.semibold));Text("Response Required · "+m.projectName(q.projectId)).small()};Spacer();ButtonP(title:"Answer Question"){m.selectReview(q.id)}}}}
-            ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
+            heading("Needs Me","Review Desk")
+            if m.attention.isEmpty{Text("No Requests Need Your Attention").small()}
+            ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}}}}
+            if m.attention.count>3{ButtonP(title:"Open Review Desk · "+String(m.attention.count)+" Requests"){m.changeSection(.reviews)}}
             heading("Worker Status","Attributed lease and recovery evidence")
             if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
             ForEach(m.activelyWorkingProjects+m.verificationPendingProjects){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(m.projectReason(p)).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)));ButtonP(title:"Open"){m.selectProject(p.id)}}}}
-            heading("Needs attention","Blocked, waiting or stale reported work")
+            heading("Needs Attention","Blocked, waiting or stale reported work")
             if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
             ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption()};Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status));ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
-            heading("Recent activity","Latest meaningful milestones")
+            heading("Recent Activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
     }}
@@ -169,11 +170,12 @@ struct ReviewDetail:View{
     @State var grade=""
     @State var notes=""
     @State var warning=""
-    init(m:WorkbenchStore,r:Review){
+    @MainActor init(m:WorkbenchStore,r:Review){
         self.m=m;self.r=r
-        _chosen=State(initialValue:m.fixture && r.id=="r1" ? "a":r.decision?.optionId ?? "")
-        _grade=State(initialValue:m.fixture && r.id=="r1" ? "A-":"")
-        _notes=State(initialValue:m.fixture && r.id=="r1" ? "Clear route hierarchy. Keep the lighter contours.":"")
+        let d=m.savedDraft("visual:"+r.id)
+        _chosen=State(initialValue:m.fixture && r.id=="r1" ? "a":r.decision?.optionId ?? d["chosen"] ?? "")
+        _grade=State(initialValue:m.fixture && r.id=="r1" ? "A-":d["grade"] ?? "")
+        _notes=State(initialValue:m.fixture && r.id=="r1" ? "Clear route hierarchy. Keep the lighter contours.":d["notes"] ?? "")
     }
     let grades=["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D","F"]
     var body:some View{
@@ -186,8 +188,9 @@ struct ReviewDetail:View{
                 else if r.status=="pending" {decisionPanel}
                 Text("Review decisions record feedback only; they do not authorize deployment or tool execution.").caption()
             }.padding(24)
-        }.onAppear{if chosen.isEmpty{chosen=r.decision?.optionId ?? ""}}
+        }.onAppear{if chosen.isEmpty{chosen=r.decision?.optionId ?? ""}}.onChange(of:chosen){_,_ in saveDraft()}.onChange(of:grade){_,_ in saveDraft()}.onChange(of:notes){_,_ in saveDraft()}
     }
+    func saveDraft(){if r.status=="pending"{m.stageDraft("visual:"+r.id,["chosen":chosen,"grade":grade,"notes":notes])}}
     func candidate(_ o:ReviewOption)->some View{
         let selected=chosen==o.id || r.decision?.optionId==o.id
         return Button{if r.status=="pending"{chosen=o.id}}label:{
@@ -208,7 +211,7 @@ struct ReviewDetail:View{
                 LabelCaps(value:"Notes")
                 if proof{Text(notes.isEmpty ? "What works? What should change?":notes).small().frame(maxWidth:.infinity,minHeight:65,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:5))}
                 else{TextEditor(text:$notes).font(.system(size:13)).scrollContentBackground(.hidden).frame(minHeight:67,maxHeight:110).padding(6).background(P.bg,in:RoundedRectangle(cornerRadius:5)).accessibilityLabel("Decision notes")}
-                HStack{Text(m.writable ? "Saves to the shared service":m.fixture ? "Fixture · writes disabled":"Disconnected · writes disabled").caption();Spacer();ButtonP(title:"Record decision",icon:"checkmark",prominent:true,disabled:chosen.isEmpty || !m.writable){Task{if await m.write("review.decide",["id":r.id,"optionId":chosen,"grade":grade,"notes":notes]){warning=""}}}}
+                HStack{Text(m.writable ? "Saves to the shared service":m.fixture ? "Fixture · writes disabled":"Disconnected · writes disabled").caption();Spacer();ButtonP(title:"Record decision",icon:"checkmark",prominent:true,disabled:chosen.isEmpty || !m.writable){Task{if await m.write("review.decide",["id":r.id,"optionId":chosen,"grade":grade,"notes":notes]){warning="";m.clearDraft("visual:"+r.id)}}}}
             }
         }
     }
@@ -231,6 +234,11 @@ struct ProjectDetail:View{
             Text(m.projectReason(p)).small()
             if p.lifecycle?.needsOwner==true && m.projectActive(p){Badge(value:"Worker Lease Active",tint:P.green)}
             if p.shelfRequested==true{Text("Shelf Requested · awaiting worker acknowledgement").caption()}
+            if let next=m.nextAction(p.id){
+                if let a=next.nextAction{Card{HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:"Next Action");Text(a.title).font(.system(size:15,weight:.semibold))};Spacer();ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}}}}
+                if let title=next.activeIssueTitle{Text(title).small()}
+                HStack{if let url=next.sourceIssue{ButtonP(title:"GitHub Issue"){m.openURL(url)}};if let url=next.sourcePR{ButtonP(title:"GitHub PR"){m.openURL(url)}};if let url=next.sourceChecks{ButtonP(title:"GitHub Checks"){m.openURL(url)}}}
+            }
             sourceCard
             HStack{
                 ButtonP(title:"Edit Project",disabled:!m.writable){editProject=true}

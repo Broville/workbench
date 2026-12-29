@@ -156,3 +156,20 @@ mac/build/Workbench.app/Contents/MacOS/Workbench --guide-test http://127.0.0.1:8
 | Historical archive selection and pointer rollback | Historical only, no app promotion; prior archives stay immutable |
 | Stable reference search, outline and copied feedback | Exact screen/reference/page IDs and entered text |
 | Unknown/expired/current reconciliation | No false verified source, no provider write |
+
+## Phase 7 — Unified Workbench (1.0.0 Candidate)
+
+The shared service produces the Command Deck attention and project next-action projection using the same retained issue, PM, question and visual preference records. Today summarizes the next few attention items while Review Studio is the complete Review Desk. Project cards retain direct issue/PR/check links and group detailed controls behind an explicit expandable section. The dark web/native clients preserve original navigation, source status and two approval gates. Browser session text/grade drafts survive reload; native unsent choices survive navigation for the same connection and are cleared on connection/auth change. Server-owned saved issue and workshop drafts remain authoritative. Unsent attachments are never silently persisted or uploaded.
+
+Phase 7 removes the temporary Phase 4–6 hosted CI exceptions. Both portable Linux and native macOS jobs run the full supported suites, including actual native hidden layout, picker/paste/drop/hash/zoom, exact revised PM same-PR new-head/grade behavior, actual Guide archived/preview/unavailable/rollback/recovery, and actual native proof renders from the isolated shared service. Web verifies desktop, compact desktop, tablet and mobile in both orientations, keyboard/touch controls, exact source links, and draft restoration. CI artifacts contain fictional data only.
+
+For a clean-room local preview with Node 22.16+:
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium
+node scripts/pm-fixture.mjs .tmp/pm-preview/state.json
+node server/local.mjs --data .tmp/pm-preview/state.json --port 8765
+```
+
+Then visit http://127.0.0.1:8765. On macOS, build separately with `zsh mac/build.sh` and connect to the loopback fixture; do not replace an installed application. For an actual Guide test fixture, set `CHROMIUM_PATH` to `node -e 'console.log(require("playwright").chromium.executablePath())'`, run `KEEP_GUIDE_CURRENT=1 node scripts/guide-fixture.mjs .tmp/guide-preview/state.json .tmp/guide-proof`, then serve that new fixture. Native test executables in the CI workflow require `WORKBENCH_NATIVE_FIXTURE_DATA` pointing at their exact isolated fixture path. The actual private migration and retirement remain unapproved: see [Migration Readiness](docs/migration-readiness.md) for the fictional shadow mapping, receipts/replay, backup/rollback and separately gated real-cutover procedure.

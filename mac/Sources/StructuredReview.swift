@@ -90,6 +90,8 @@ struct PMDecisionSheet:View{
     @State var grade=""
     @State var notes=""
     @StateObject var attachments=NativeAttachmentDraft()
+    var draftKey:String{"pm:"+r.id+":"+r.candidate+":"+outcome}
+    func saveDraft(){m.stageDraft(draftKey,["grade":grade,"notes":notes])}
     var approve:Bool{outcome=="approved"}
     var body:some View{SheetShell(title:approve ? "Confirm?":"Request Changes",help:m.projectName(r.projectId)+" · PM Testing · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
@@ -99,21 +101,23 @@ struct PMDecisionSheet:View{
         LabelCaps(value:approve ? "Comments (Optional)":"Actionable Feedback");TextEditor(text:$notes).frame(height:90)
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:180)
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)]){dismiss()}}}}
-    }}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)]){m.clearDraft(draftKey);dismiss()}}}}
+    }.onAppear{let d=m.savedDraft(draftKey);grade=d["grade"] ?? "";notes=d["notes"] ?? ""}.onChange(of:grade){_,_ in saveDraft()}.onChange(of:notes){_,_ in saveDraft()}}
 }
 struct QuestionDetail:View{
     @ObservedObject var m:WorkbenchStore
     let q:StructuredQuestion
     @State private var selected=""
     @State private var response=""
+    var draftKey:String{"question:"+q.id}
+    func saveDraft(){if q.status=="pending"{m.stageDraft(draftKey,["selected":selected,"response":response])}}
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
         LabelCaps(value:m.projectName(q.projectId)+" / Response Required");HStack{Text(q.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:q.status=="pending" ? "Awaiting Response":"Responded")}
         Text("What Is Being Asked?").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:q.prompt);CopyMarkdown(value:q.prompt);Text("This is a question, not a development approval.").caption()
         if q.status=="pending"{if q.responseType=="choice"{ForEach(q.options){o in Card{VStack(alignment:.leading,spacing:7){HStack{Text(o.label).font(.system(size:15,weight:.semibold));Spacer();ButtonP(title:selected==o.id ? "Selected":"Choose",prominent:selected==o.id,disabled:!m.writable){selected=o.id}};NativeMarkdown(raw:o.description)}}}}
             Text(q.responseType=="text" ? "Response":"Comments (Optional)").small();TextEditor(text:$response).frame(height:115)
-            ButtonP(title:"Send Response",prominent:true,disabled:!m.writable || (q.responseType=="choice" ? selected.isEmpty:response.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)){Task{_ = await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":selected,"response":response])}}
+            ButtonP(title:"Send Response",prominent:true,disabled:!m.writable || (q.responseType=="choice" ? selected.isEmpty:response.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)){Task{if await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":selected,"response":response]){m.clearDraft(draftKey)}}}
         }else if let r=q.response{Text("Recorded Response").font(.system(size:17,weight:.semibold));Text(q.options.first(where:{$0.id==r.optionId})?.label ?? "").small();NativeMarkdown(raw:r.text)}
         Text(m.message).caption()
-    }.padding(24)}}
+    }.padding(24)}.onAppear{let d=m.savedDraft(draftKey);selected=d["selected"] ?? "";response=d["response"] ?? ""}.onChange(of:selected){_,_ in saveDraft()}.onChange(of:response){_,_ in saveDraft()}}
 }

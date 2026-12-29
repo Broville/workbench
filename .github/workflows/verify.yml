@@ -7,22 +7,6 @@ permissions:
   contents: read
 jobs:
   portable:
-    # Temporary owner-approved exception for the three named consolidation phases only.
-    # Keep both suites intact; Phase 7 removes both conditions before its full CI.
-    if: >-
-      github.repository != 'Broville/workbench' ||
-      !(
-        (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.repo.full_name == 'Broville/workbench' &&
-         (github.head_ref == 'feat/gh5-private-artifacts-workshop' ||
-          github.head_ref == 'feat/gh6-structured-pm-testing' ||
-          github.head_ref == 'feat/gh7-field-guides-evidence')) ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-         startsWith(github.event.head_commit.message, 'Merge pull request #') &&
-         (contains(github.event.head_commit.message, 'from Broville/feat/gh5-private-artifacts-workshop') ||
-          contains(github.event.head_commit.message, 'from Broville/feat/gh6-structured-pm-testing') ||
-          contains(github.event.head_commit.message, 'from Broville/feat/gh7-field-guides-evidence')))
-      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,23 +16,25 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node --check web/app.js
+      - run: node scripts/migration-fixture.mjs .tmp/migration-verification
+      - run: npx playwright install --with-deps chromium
+      - name: Full browser and Guide parity
+        shell: bash
+        run: |
+          export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-pm-browser qa-command-deck-browser; do
+            WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs"
+          done
+          node scripts/guide-fixture.mjs .tmp/guide-ci/state.json .tmp/proofs/guide
+          bash scripts/verify-canonical-guide.sh .tmp/proofs/guide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase7-synthetic-browser-and-migration
+          path: |
+            .tmp/proofs/
+            .tmp/migration-verification/report.json
+          retention-days: 7
   native:
-    # Temporary owner-approved exception for the three named consolidation phases only.
-    # Keep both suites intact; Phase 7 removes both conditions before its full CI.
-    if: >-
-      github.repository != 'Broville/workbench' ||
-      !(
-        (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.repo.full_name == 'Broville/workbench' &&
-         (github.head_ref == 'feat/gh5-private-artifacts-workshop' ||
-          github.head_ref == 'feat/gh6-structured-pm-testing' ||
-          github.head_ref == 'feat/gh7-field-guides-evidence')) ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-         startsWith(github.event.head_commit.message, 'Merge pull request #') &&
-         (contains(github.event.head_commit.message, 'from Broville/feat/gh5-private-artifacts-workshop') ||
-          contains(github.event.head_commit.message, 'from Broville/feat/gh6-structured-pm-testing') ||
-          contains(github.event.head_commit.message, 'from Broville/feat/gh7-field-guides-evidence')))
-      )
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,4 +59,26 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:8766/api/state >/dev/null
           mac/build/Workbench.app/Contents/MacOS/Workbench --hidden-smoke http://127.0.0.1:8766
-          mac/build/Workbench.app/Contents/MacOS/Workbench --live-test http://127.0.0.1:8766
+          mac/build/Workbench.app/Contents/MacOS/Workbench --render-live-proofs http://127.0.0.1:8766
+          WORKBENCH_NATIVE_FIXTURE_DATA=.tmp/native-ci.json mac/build/Workbench.app/Contents/MacOS/Workbench --live-test http://127.0.0.1:8766
+      - run: npx playwright install chromium
+      - name: Native Guide archive, preview and recovery
+        shell: bash
+        run: |
+          export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          KEEP_GUIDE_CURRENT=1 node scripts/guide-fixture.mjs .tmp/native-guide-ci/state.json .tmp/native-guide-proof
+          node server/local.mjs --port 8767 --data .tmp/native-guide-ci/state.json > .tmp/native-guide-ci.log 2>&1 &
+          service=$!
+          trap 'kill "$service" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            curl --fail --silent http://127.0.0.1:8767/api/state >/dev/null && break
+            sleep 0.2
+          done
+          curl --fail --silent http://127.0.0.1:8767/api/state >/dev/null
+          WORKBENCH_NATIVE_FIXTURE_DATA=.tmp/native-guide-ci/state.json mac/build/Workbench.app/Contents/MacOS/Workbench --guide-test http://127.0.0.1:8767
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase7-actual-macos-synthetic-screens
+          path: proofs/*.png
+          if-no-files-found: error
+          retention-days: 7

@@ -1,3 +1,4 @@
+import {commandDeck} from "./command-deck.mjs";
 import {reconcileStatus} from "./reconciliation.mjs";
 import {projectObservation} from "./lifecycle.mjs";
 // One server decision, shared by web and native clients. A report is not a live lease.
@@ -22,5 +23,5 @@ export function presentRecord(kind, value, now, hasPendingReview=false) {
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {
-  return {...state, observedAt: now, projects: state.projects.map(p=>presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"))),workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
+  return {...state, commandDeck:commandDeck(state), observedAt: now, projects: state.projects.map(p=>presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"))),workstreams: state.workstreams.map(w => presentRecord("workstreams", w, now))};
 }
