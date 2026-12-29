@@ -150,6 +150,7 @@ import UniformTypeIdentifiers
     if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
+    if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -187,6 +188,15 @@ import UniformTypeIdentifiers
     let m=WorkbenchStore()
     await m.configure(base,"")
     verify(m.writable && !m.state.projects.isEmpty,"actual service state GET")
+    let ciProject=m.state.projects.first(where:{$0.identity != nil})!
+    let originalCI=ciProject.ciPolicy ?? CIProjectPolicy()
+    var ci=originalCI;ci.standardLinux.priority="local";ci.compatibility.macos.required=true;ci.compatibility.macos.local=false;ci.compatibility.windows.required=true;ci.compatibility.windows.github=false;ci.compatibility.windows.local=false
+    let ciPayload:[String:Any]=["projectId":ciProject.id,"policyRevision":ci.revision,"standardLinux":ci.standardLinux.payload,"compatibility":ci.compatibility.payload]
+    let ciSaved=await m.write("ci.configure",ciPayload)
+    let gotCI=m.state.projects.first(where:{$0.id==ciProject.id})?.ciPolicy
+    verify(ciSaved && gotCI?.revision==originalCI.revision+1 && gotCI?.standardLinux.priority=="local" && gotCI?.compatibility.macos.required==true && gotCI?.compatibility.macos.local==false && gotCI?.compatibility.windows.github==false && gotCI?.compatibility.windows.local==false,"Native exact independent CI policy persistence and required no-runner configuration")
+    verify(m.state.projects.filter{$0.id != ciProject.id}.allSatisfy{$0.ciPolicy?.revision==0},"Native unrelated per-project CI defaults preserved")
+
     verify(m.state.commandDeck?.schemaVersion==1 && m.attention.contains{$0.kind=="issue_draft"} && m.attention.contains{$0.kind=="pm_testing"} && m.attention.contains{$0.kind=="question"},"Native authoritative shared attention projection with distinct gate kinds")
     if let q=m.state.questions?.first(where:{$0.id=="question:owner-ci-choice"}),let scope=q.scope{
         verify(m.state.commandDeck?.progress?.first(where:{$0.id==scope.issueId})?.working==false && m.attention.contains{$0.targetId==q.id},"Native selected owner-input root is Pending with exact linked review")
