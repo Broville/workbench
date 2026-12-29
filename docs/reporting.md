@@ -52,6 +52,8 @@ Existing progress/event/review grants and receipt fields are unchanged. An exist
 
 Optional managed-queue types `issue.adapter`, `issue.draft`, `issue.order`, `issue.adopt` and `issue.batch` require explicit grant configuration. See [pipeline contract](pipeline.md) for exact approval, reservation/reconciliation, replay and order-recommendation rules. No existing grant is widened.
 
+Source verification is part of the agent’s delivery responsibility; ordinary issue/provider receipts, worker reports, PM checks and Guide evidence never require manual owner configuration of reconciliation kinds or intervals. Existing optional `adapter.event`, `adapter.observe` and `adapter.due` contracts remain read-only capability-scoped reporting for previously configured projects. Do not change owner settings, manufacture observations, or treat evidence as external action authority.
+
 ## Private Agent Visual Workshop
 
 With a project-specific grant that includes `review.workshop`, prepare each original using the private attachment scope `{projectId,kind:"review",sourceId}`, upload the exact bytes, finish and seal. Send the following through the authorized reporter or hosted `report_project`:
