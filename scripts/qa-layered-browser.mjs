@@ -14,7 +14,11 @@ await new Promise(r=>sock.listen(0,'127.0.0.1',r));const port=sock.address().por
 const child=spawn(process.execPath,['server/local.mjs','--data',data,'--port',String(port)],{stdio:['ignore','pipe','pipe']});
 await new Promise((r,j)=>{const t=setTimeout(()=>j(Error('Fixture startup')),5000);child.stdout.once('data',()=>{clearTimeout(t);r()});child.once('exit',j)});
 const base='http://127.0.0.1:'+port,browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),headless:true,args:['--no-sandbox']});
-try{for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,700],['tablet-landscape',1180,820],['tablet-portrait',820,1180],['phone-landscape',880,400],['phone-portrait',400,880]]){
+// Preload an existing fictional legacy configuration (never a real owner setting).
+// The responsive test opens Settings on it without mutating its configuration.
+try{const fixtureState=await fetch(base+"/api/state").then(r=>r.json()),configured=await fetch(base+"/api/actions",{method:"POST",headers:{"content-type":"application/json",origin:base},body:JSON.stringify({revision:fixtureState.revision,type:"adapter.configure",payload:{projectId:fixture.pm.pid,kinds:["issue","checks"],intervalMinutes:60,deploymentEnvironments:[]}})});
+assert.equal(configured.status,200,await configured.clone().text());
+for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,700],['tablet-landscape',1180,820],['tablet-portrait',820,1180],['phone-landscape',880,400],['phone-portrait',400,880]]){
  const page=await browser.newPage({viewport:{width,height},isMobile:name.startsWith('phone'),hasTouch:name.startsWith('phone')||name.startsWith('tablet')});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const layer=()=>page.locator('#detail-layer'),action=()=>page.locator('#dialog');
@@ -31,6 +35,12 @@ try{for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',10
   assert.ok(await fixed.evaluate(async e=>{await e.decode();return e.naturalWidth===512&&e.naturalHeight===512}));assert.equal(await fixed.getAttribute('src'),'/assets/workbench-icon-neutral.png');
   const box=await mark.boundingBox();assert.ok(box.width>=24&&box.width<=40&&box.height===box.width);await page.screenshot({path:path.join(output,name+'-D4-'+accent+'.png')});
  }
+ // Test the real Settings surface on every viewport and retain existing evidence.
+ const settings=await page.locator('#settings-desktop').isVisible()?'#settings-desktop':'#settings-mobile';await page.locator(settings).click();await oneLayer(layer());
+ await layer().getByLabel('Settings Project',{exact:true}).selectOption(fixture.pm.pid);await layer().getByRole('button',{name:'Queue Settings',exact:true}).waitFor();await layer().getByRole('button',{name:'Configure Field Guide',exact:true}).waitFor();
+ assert.equal(await layer().getByRole('button',{name:'Evidence Settings',exact:true}).count(),0);assert.equal(await layer().getByText('Evidence Reconciliation',{exact:true}).count(),0);
+ await layer().getByText('Issue · Unavailable · No observation submitted',{exact:true}).waitFor();
+ await proof('Settings-No-Reconciliation-Editor');await close();
  await route('projects','Projects');
  const p=before.projects.find(x=>x.id===fixture.pm.pid),card=page.locator('article.project-card').filter({has:page.getByRole('heading',{name:p.name,exact:true})}),trigger=card.getByRole('button',{name:p.name,exact:true});
  await trigger.scrollIntoViewIfNeeded();const scroll=await page.evaluate(()=>scrollY);await trigger.focus();await trigger.press('Enter');
@@ -47,5 +57,5 @@ try{for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',10
  await route('issues','Issue Library');const select=page.getByLabel('Issue Project',{exact:true});await select.selectOption(fixture.pm.pid);await page.getByRole('button',{name:'Source And Exact Draft',exact:true}).first().click();await oneLayer(layer());await layer().getByText('Issue Identity:',{exact:false}).waitFor();await proof('Source-And-Exact-Draft');await close();
  await page.goto(base+'/#reviews/'+fixture.pm.reviewId);await oneLayer(layer());await page.getByRole('button',{name:'Request Changes',exact:true}).click();await oneLayer(action());await action().getByRole('button',{name:'Cancel',exact:true}).click();
  await route('capture','Capture');await page.getByRole('button',{name:'Request Issue',exact:true}).first().click();await oneLayer(action());await action().getByRole('button',{name:'Cancel',exact:true}).click();
- const after=await page.request.get(base+'/api/state').then(r=>r.json());assert.equal(after.revision,before.revision);assert.deepEqual(errors,[]);console.log(name,width+'x'+height,'PASS: layered project/details, no stacked action, escape/focus/scroll, Today/Activity, issue source, review and Capture forms, zero mutations');await page.close();
+ const after=await page.request.get(base+'/api/state').then(r=>r.json());assert.equal(after.revision,before.revision);assert.deepEqual(after.projects.find(p=>p.id===fixture.pm.pid).adapter,before.projects.find(p=>p.id===fixture.pm.pid).adapter);assert.deepEqual(errors,[]);console.log(name,width+'x'+height,'PASS: layered project/details, no stacked action, escape/focus/scroll, Today/Activity, issue source, review and Capture forms, zero mutations');await page.close();
 }}finally{await browser.close();child.kill();await new Promise(r=>child.once('exit',r));await rm(dir,{recursive:true,force:true})}

@@ -25,7 +25,7 @@ async function fixture(db,sourceCommit){
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"]){
   let state=await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"}),i=state.issues.find(x=>x.projectId===ids[name]);
@@ -59,6 +59,11 @@ async function fixture(db,sourceCommit){
  const source="a".repeat(40),marker="<!-- workbench-request:"+auditIssue.id+" -->";
  await report({type:"issue.adapter",reportId:"seed-audit-source",projectId:audit.pid,issueId:audit.issueId,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:auditProject.identity.externalId,externalId:auditIssue.external.externalId,number:auditIssue.external.number,url:auditIssue.external.url,state:"open",title:auditIssue.approval.title,body:auditIssue.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:auditIssue.external.url,noCode:{startRevision:source,sourceRevision:source,sourceUrl:auditProject.sourceUrl+"/commit/"+source,noSourceChanges:true}}});
  auditState=state;auditIssue=auditState.issues.find(i=>i.id===audit.issueId);auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ // Existing synthetic adapter configuration and observations are retained, but
+ // there is no owner-facing editor for this legacy, optional reporting contract.
+ await act("adapter.configure",{projectId:audit.pid,kinds:["issue","checks"],intervalMinutes:60,deploymentEnvironments:[]});
+ await report({type:"adapter.observe",reportId:"canary-retained-issue-evidence",projectId:audit.pid,record:{kind:"issue",status:"verified",sourceRevision:auditIssue.external.externalId,evidenceUrl:auditIssue.external.url,reason:"Fictional existing verified issue receipt"}});
+
  const auditBytes=new TextEncoder().encode("Fictional audit findings: existing queue remains intact. No repository changes. Sample only.");
  const auditSet=await a.prepare({key:"canary-audit-evidence",scope:{projectId:audit.pid,kind:"pm_showcase",sourceId:audit.issueId+":1"},files:[{name:"Fictional-Audit-Findings.txt",mime:"text/plain",size:auditBytes.length,sha256:await sha256(auditBytes)}]});
  await a.chunk({setId:auditSet.id,fileId:auditSet.files[0].id,index:0,base64:btoa(String.fromCharCode(...auditBytes))});await a.finish({setId:auditSet.id,fileId:auditSet.files[0].id});const auditSeal=await a.seal({setId:auditSet.id,digest:auditSet.digest});state=await store.readSnapshot();
