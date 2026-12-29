@@ -187,6 +187,8 @@ function baseActionSelectors(action){
  if(action?.type==="capture.create"){const rows=[["projects",p.projectId],["captures","note:"+p.sourceId]];refs(rows,p.artifactIds);return rows;}
  const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
  const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
+ if(["project.update","project.shelf","project.unshelf"].includes(action?.type))selected.push(["projectStructured",p.id],["projectPipeline",p.id]);
+ if(action?.type==="worker.control")selected.push(["projectStructured",p.projectId],["projectPipeline",p.projectId]);
  if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id],["projectWorkstreams",p.id]);
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
  return selected;
@@ -203,5 +205,5 @@ export function reportSelectors(p,grant){
   return rows;
  }
  const id=key ? "agent:"+gid+":"+project+":"+key : trim(p?.workstreamId);
- return [["projects",project],["workstreams",id],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
+ return [["projects",project],["workstreams",id],...p?.type==="worker.lifecycle"?[["projectPipeline",project],["projectStructured",project]]:[],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
 }

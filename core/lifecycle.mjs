@@ -51,7 +51,7 @@ export function controlWorker(project,p,now,uuid=()=>crypto.randomUUID()){
   w.phase="cancel_requested";w.control={id:uuid(),action:"cancel",requestedAt:now};
  }else reject("Unsupported control");
 }
-export function workerReceipt(w){return {taskId:w.taskId,runId:w.runId,generation:w.generation,lastSeq:w.lastSeq,phase:w.phase,leaseExpiresAt:w.leaseExpiresAt??null,checkpointId:w.checkpoint?.id??null,requestedAction:w.control?.action??null,controlId:w.control?.id??null,holdReason:w.hold?.reason??null,resumeCondition:w.hold?.resumeCondition??null,holdRequiresOwnerResume:w.hold?.requiresOwnerResume??null};}
+export function workerReceipt(w){return {taskId:w.taskId,runId:w.runId,generation:w.generation,lastSeq:w.lastSeq,phase:w.phase,leaseExpiresAt:w.leaseExpiresAt??null,checkpointId:w.checkpoint?.id??null,requestedAction:w.control?.action??null,controlId:w.control?.id??null,holdReason:w.hold?.reason??null,resumeCondition:w.hold?.resumeCondition??null,holdRequiresOwnerResume:w.hold?.requiresOwnerResume??null,ownerInputRequired:w.hold?.ownerInputRequired??false};}
 export function applyWorkerReport(project,stream,p,owner,now){
  let w=project.worker;const op=p.op;
  const bound=exact(w,p)&&w.reporterId===owner.id&&w.workstreamId===stream.id;
@@ -82,7 +82,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
   }else if(op==="hold"){
    freshObservation(p,now);
    if(w.phase!=="running"||!leaseFresh(w,now))reject("Only a currently leased worker can acknowledge an intentional hold");
-   checkpoint(w,p,now);retainHold(w,p,now,p.holdReason,p.resumeCondition,"worker-report");
+   checkpoint(w,p,now);retainHold(w,p,now,p.holdReason,p.resumeCondition,"worker-report");if(p.ownerInputRequired===true)w.hold.ownerInputRequired=true;
   }else if(op==="pause_ack"){
    if(w.phase!=="pause_requested")reject("Pause was not requested");
    checkpoint(w,p,now);retainHold(w,p,now,w.control.reason,w.control.resumeCondition,"owner-request-acknowledged");finalizeShelf(project);
