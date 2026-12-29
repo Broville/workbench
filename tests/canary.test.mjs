@@ -1,0 +1,11 @@
+import test from "node:test";import assert from "node:assert/strict";import {readFileSync} from "node:fs";import {LocalDatabase} from "../server/local-store.mjs";import {SqlStore} from "../server/store.mjs";import {createSiteWorker} from "../deploy/sites/site-worker.mjs";
+test("exact disposable Canary auto-seeds one generation, blocks MCP and grants, resets only on new exact source",async()=>{
+ const db=new LocalDatabase(":memory:");db.sqlite.exec(readFileSync(new URL("../deploy/sites/site-schema.sql",import.meta.url),"utf8"));
+ const config={mode:"disposable",initialProjectIds:[]},ownerEmail="fixture@example.test";
+ const make=sourceCommit=>createSiteWorker({ownerEmail,sourceCommit,canary:config,assets:{fetch:async()=>new Response("fixture")}});let w=make("a".repeat(40));
+ const call=(path,data,auth=true)=>w.fetch(new Request("https://example.test"+path,{method:data?"POST":"GET",headers:{...(auth?{"oai-authenticated-user-id":"fixture-owner","oai-authenticated-user-email":ownerEmail}:{}),...(data?{"content-type":"application/json",origin:"https://example.test"}:{})},body:data?JSON.stringify(data):undefined}),{DB:db});
+ assert.equal((await call("/api/state",null,false)).status,403);
+ let r=await call("/api/site/provenance");assert.equal(r.status,200,await r.clone().text());const p=await r.json();assert.equal(p.seedGeneration,"aaaaaaaaaaaa-fixture-v1");
+ r=await call("/api/state");assert.equal(r.status,200,await r.clone().text());const s=await r.json();assert.equal(s.projects.length,9);assert.ok(s.captures.some(x=>x.artifactIds?.length));assert.ok(s.issues.length);assert.ok(s.questions.length);assert.equal((await call("/api/site/agent-access",{projectId:s.projects[0].id,enabled:true})).status,403);assert.equal((await call("/mcp",{jsonrpc:"2.0",id:1,method:"tools/call"})).status,403);
+ const repeated=await (await call("/api/state")).json();assert.equal(repeated.revision,s.revision);w=make("b".repeat(40));const fresh=await(await call("/api/site/provenance")).json();assert.equal(fresh.seedGeneration,"bbbbbbbbbbbb-fixture-v1");const next=await(await call("/api/state")).json();assert.equal(next.projects.length,9);assert.equal(next.captures.length,s.captures.length);db.close();
+});

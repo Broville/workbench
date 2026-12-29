@@ -1,3 +1,4 @@
+import {ensureCanary} from "./canary.mjs";
 import {reviewIdentifiers,lookupReview} from "../../server/review-ids.mjs";
 import {createWorker} from "../../server/worker.mjs";
 import {SqlStore,actionSelectors,reportSelectors} from "../../server/store.mjs";
@@ -108,12 +109,16 @@ async function mcp(request,db,email){
   const out=await invoke(db,q.params.name,q.params.arguments??{});return rpc(id,{content:[{type:"text",text:JSON.stringify(out)}]});
  }catch(e){return rpc(id,{isError:true,content:[{type:"text",text:e instanceof APIError?e.message:"Operation failed"}]})}
 }
-export function createSiteWorker({ownerEmail,sourceCommit,assets}){
+export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null}){
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!(/^[a-f0-9]{40}$/.test(sourceCommit)))throw Error("Private Site owner and source config required");
  const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null});
  return {async fetch(request,env){
   try{
    const url=new URL(request.url);
+   if(canary){
+    if(url.pathname==="/mcp")return json({error:"Canary has no agent or provider execution authority"},403);
+    if(url.pathname.startsWith("/api/")){if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);const seed=await ensureCanary(env.DB,canary,sourceCommit);if(url.pathname==="/api/site/provenance")return json({...seed,workspace:"disposable-canary",storage:"D1",agentAccess:"disabled",providerExecution:"disabled"});if(url.pathname==="/api/site/agent-access"&&request.method!=="GET")return json({error:"Canary agent grants disabled"},403)}
+   }
    if(url.pathname==="/mcp")return await mcp(request,env.DB,ownerEmail);
    if(url.pathname==="/api/site/provenance"||url.pathname==="/api/site/agent-access"){
     if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);

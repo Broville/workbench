@@ -78,3 +78,7 @@ CREATE TABLE IF NOT EXISTS workbench_review_ids (
   project_id TEXT NOT NULL, record_id TEXT NOT NULL, kind TEXT NOT NULL,
   title TEXT NOT NULL, revision INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS workbench_canary_seed(
+ id INTEGER PRIMARY KEY CHECK(id=1), source_commit TEXT NOT NULL, generation TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('seeding','ready')), started_at TEXT NOT NULL
+) STRICT;
