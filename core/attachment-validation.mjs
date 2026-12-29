@@ -57,24 +57,29 @@ async function png(b){
  }catch(e){try{await reader?.cancel()}catch{};if(e instanceof APIError)throw e;fail("Invalid compressed PNG raster")}
  if(got!==expected||rowIndex!==rows.length||rowOffset!==0)fail("Incomplete PNG raster");return dimensions(w,h);
 }
+const JPEG_PADDING_MAX=64*1024;
 function jpeg(b){
  if(b.length<32||b[0]!==255||b[1]!==216)fail("Invalid JPEG signature");
  let p=2,dim=null,sawScan=false,scan=false,ended=false,sofType=null,components=0,sawDQT=false,sawDHT=false;
  while(p<b.length){
   if(scan){while(p<b.length&&b[p]!==255)p++;if(p===b.length)fail("Incomplete JPEG scan");while(p<b.length&&b[p]===255)p++;if(p===b.length)fail("Incomplete JPEG marker");const m=b[p++];if(m===0||m>=208&&m<=215)continue;p-=2;scan=false;}
   if(b[p++]!==255)fail("Malformed JPEG marker");while(p<b.length&&b[p]===255)p++;if(p>=b.length)fail("Truncated JPEG marker");const marker=b[p++];
-  if(marker===217){if(!dim||!sawScan||p!==b.length)fail("Invalid JPEG ending");ended=true;break}
+  if(marker===217){
+   // Accept just one structurally complete raster and the legacy bounded inert alignment bytes.
+   if(!dim||!sawScan||b.length-p>JPEG_PADDING_MAX||b.subarray(p).some(v=>v!==0&&v!==255))fail("Invalid JPEG ending");
+   ended=true;break;
+  }
   if(marker===216||marker===0||marker===1||marker>=208&&marker<=215)fail("Unexpected JPEG marker");
   if(p+2>b.length)fail("Truncated JPEG segment");const len=u16(b,p);if(len<2||p+len>b.length)fail("Invalid JPEG segment length");const start=p+2,end=p+len;
-  if(marker===192||marker===194){if(dim||len<11||b[start]!==8)fail("Unsupported JPEG frame");sofType=marker;components=b[start+5];if(![1,3,4].includes(components)||len!==8+3*components)fail("Invalid JPEG frame components");dim=dimensions(u16(b,start+3),u16(b,start+1));const ids=new Set();for(let j=0;j<components;j++){const q=start+6+j*3;if(ids.has(b[q])||!(b[q+1]>>4)||!(b[q+1]&15)||b[q+1]>>4>4||(b[q+1]&15)>4||b[q+2]>3)fail("Invalid JPEG component");ids.add(b[q]);}}
+  if(marker===192||marker===193||marker===194){if(dim||len<11||b[start]!==8)fail("Unsupported JPEG frame");sofType=marker;components=b[start+5];if(![1,3,4].includes(components)||len!==8+3*components)fail("Invalid JPEG frame components");dim=dimensions(u16(b,start+3),u16(b,start+1));const ids=new Set();for(let j=0;j<components;j++){const q=start+6+j*3;if(ids.has(b[q])||!(b[q+1]>>4)||!(b[q+1]&15)||b[q+1]>>4>4||(b[q+1]&15)>4||b[q+2]>3)fail("Invalid JPEG component");ids.add(b[q]);}}
   else if(marker>=192&&marker<=207&&![196,204].includes(marker))fail("Unsupported JPEG frame type");
   else if(marker===219){let q=start;while(q<end){const t=b[q++],n=(t>>4)===0?64:(t>>4)===1?128:0;if(!n||(t&15)>3||q+n>end)fail("Invalid JPEG quantization table");q+=n}if(q!==end)fail("Invalid JPEG quantization table");sawDQT=true;}
   else if(marker===196){let q=start;while(q<end){if(q+17>end)fail("Invalid JPEG Huffman table");const t=b[q++];if((t>>4)>1||(t&15)>3)fail("Invalid JPEG Huffman class");let n=0;for(let j=0;j<16;j++)n+=b[q+j];q+=16;if(n<1||n>256||q+n>end)fail("Invalid JPEG Huffman length");q+=n;}sawDHT=true;}
-  else if(marker===218){if(!dim||!sawDQT||!sawDHT||len<8)fail("JPEG scan missing frame or tables");const n=b[start];if(n<1||n>components||len!==6+2*n)fail("Invalid JPEG scan components");if(sofType===192&&(b[end-3]!==0||b[end-2]!==63||b[end-1]!==0))fail("Invalid baseline JPEG scan");sawScan=true;scan=true;if(end>=b.length-2)fail("Empty JPEG scan");}
+  else if(marker===218){if(!dim||!sawDQT||!sawDHT||len<8)fail("JPEG scan missing frame or tables");const n=b[start];if(n<1||n>components||len!==6+2*n)fail("Invalid JPEG scan components");if(sofType!==194&&(b[end-3]!==0||b[end-2]!==63||b[end-1]!==0))fail("Invalid baseline JPEG scan");sawScan=true;scan=true;if(end>=b.length-2)fail("Empty JPEG scan");}
   else if(marker===204)fail("Unsupported arithmetic JPEG");
   p=end;
  }
- if(!ended)fail("Incomplete JPEG raster");return dim;
+ if(!ended)fail("Incomplete JPEG raster");return {dim,end:p};
 }
 function validText(b){let s;try{s=new TextDecoder("utf-8",{fatal:true}).decode(b)}catch{fail("Text must be valid UTF-8")}
  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s))fail("Unsupported text control characters");return s}
@@ -90,7 +95,7 @@ export async function validateAttachment(file,bytes){
  if(!(bytes instanceof Uint8Array)||bytes.length!==file.size||bytes.length>FILE_MAX||await sha256(bytes)!==file.sha256)fail("Attachment size or SHA256 mismatch");
  if(file.mime==="image/png")return await png(bytes);
  if(file.mime==="image/jpeg"){
-  const dim=jpeg(bytes);try{const decoded=decodeJPEG(bytes,{useTArray:true,formatAsRGBA:false,tolerantDecoding:false,maxResolutionInMP:PIXELS_MAX/1_000_000,maxMemoryUsageInMB:96});if(decoded.width!==dim.width||decoded.height!==dim.height||decoded.data.length!==dim.width*dim.height*3)fail("JPEG decoded raster mismatch");}catch(e){if(e instanceof APIError)throw e;fail("Invalid JPEG raster")};return dim;
+  const {dim,end}=jpeg(bytes);try{const decoded=decodeJPEG(bytes.subarray(0,end),{useTArray:true,formatAsRGBA:false,tolerantDecoding:false,maxResolutionInMP:PIXELS_MAX/1_000_000,maxMemoryUsageInMB:96});if(decoded.width!==dim.width||decoded.height!==dim.height||decoded.data.length!==dim.width*dim.height*3)fail("JPEG decoded raster mismatch");}catch(e){if(e instanceof APIError)throw e;fail("Invalid JPEG raster")};return dim;
  }
  if(file.mime==="application/pdf")pdf(bytes);else if(["text/plain","text/markdown","text/csv"].includes(file.mime))validText(bytes);else fail("Unsupported attachment type");
  return {};
