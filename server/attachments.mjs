@@ -16,7 +16,7 @@ export class AttachmentStore {
  async prepare(input){
   if(!input||Object.keys(input).some(k=>!["key","scope","files"].includes(k))||typeof input.key!=="string"||!key.test(input.key))fail("Invalid idempotency key");
   const scope=attachmentScope(input.scope),files=normalizeFiles(input.files);
-  const before=await this.state.readMutation([["projects",scope.projectId]]);if(!before.projects.some(p=>p.id===scope.projectId))fail("Project not found",404);
+  const before=await this.state.readMutation([["projects",scope.projectId]]);if(!(scope.kind==="capture"&&scope.projectId==="unassigned")&&!before.projects.some(p=>p.id===scope.projectId))fail("Project not found",404);
   const id=crypto.randomUUID(),manifest={scope,files:files.map((f,n)=>({...f,id:id+"-"+n}))},fingerprint={scope,files};
   const digest=await sha256(enc.encode(JSON.stringify(manifest)));
   const existing=await stmt(this.db,"SELECT * FROM workbench_upload_sets WHERE request_key=?",input.key).first();
@@ -65,7 +65,7 @@ export class AttachmentStore {
   for(let n=0;n<3;n++){
    const before=await this.state.readMutation([["projects",r.manifest.scope.projectId],["attachmentSets",r.id]]);
    if(before.attachmentSets?.length)return this.status(r.id);
-   if(!before.projects.some(p=>p.id===r.manifest.scope.projectId))fail("Attachment project unavailable",409);
+   if(!(r.manifest.scope.kind==="capture"&&r.manifest.scope.projectId==="unassigned")&&!before.projects.some(p=>p.id===r.manifest.scope.projectId))fail("Attachment project unavailable",409);
    const now=new Date().toISOString(),next=structuredClone(before);
    next.artifacts=(next.artifacts||[]).concat(status.files.map(f=>({id:f.id,ownerNamespace:"instance-owner",mime:f.mime,size:f.size,sha256:f.sha256})));
    next.artifactBindings=(next.artifactBindings||[]).concat(status.files.map(f=>({id:f.id,setId:r.id,scope:r.manifest.scope,name:f.name,mime:f.mime,size:f.size,sha256:f.sha256,...isRaster(f.mime)?{width:f.width,height:f.height}:{},verified:true,sealedAt:now})));

@@ -126,3 +126,12 @@ test("feedback and draft attachment bindings preserve prior evidence on issue re
  const d=await upload(a,"draft-file",source("atlas","issue_draft",i.id+":1"),[["draft.txt","text/plain",new TextEncoder().encode("Fictional revised proof")]]);
  s=await action(store,"issue.revise",{projectId:"atlas",issueId:i.id,draftRevision:1,title:"Revised",body:"Revised fixture",artifactIds:[d.files[0].id]});assert.deepEqual(s.issues[0].draftArtifacts,[d.files[0].id]);assert.deepEqual(s.events.at(-1).prior.feedbackArtifacts,[f.files[0].id]);db.close();
 });
+test("Capture privately seals unassigned and scoped raster originals, dedupes source, never creates issue",async()=>{
+ const {store,attachments:a}=setup(),raw=png(),up=await upload(a,"capture-note",source("unassigned","capture","fictional-note"),[["capture.png","image/png",raw]]);
+ const args={projectId:null,sourceId:"fictional-note",channel:"workbench",text:"",artifactIds:[up.files[0].id]};
+ let s=await action(store,"capture.create",args),n=s.captures.find(c=>c.id==="note:fictional-note");
+ assert.deepEqual(n.artifactIds,args.artifactIds);assert.equal(n.projectId,null);assert.deepEqual((await a.readArtifact(n.artifactIds[0])).bytes,raw);assert.equal(s.issues?.length??0,0);
+ const rev=s.revision;s=await action(store,"capture.create",args);assert.equal(s.revision,rev);
+ await assert.rejects(action(store,"capture.create",{...args,projectId:"atlas"}),/another source/);
+ const n2={projectId:"atlas",sourceId:"voice-receipt",channel:"voice",text:"Owner-requested fictional note",artifactIds:[]};s=await action(store,"capture.create",n2);assert.equal(s.captures.find(c=>c.sourceId==="voice-receipt").channel,"voice");await assert.rejects(action(store,"capture.create",{...n2,text:"changed"}),/different content/);
+});

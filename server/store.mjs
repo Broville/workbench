@@ -184,6 +184,7 @@ function baseActionSelectors(action){
   if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;
  }
+ if(action?.type==="capture.create"){const rows=[["projects",p.projectId],["captures","note:"+p.sourceId]];refs(rows,p.artifactIds);return rows;}
  const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
  const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
  if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id],["projectWorkstreams",p.id]);

@@ -11,7 +11,7 @@ const fail=(message,status=400)=>{throw new APIError(message,status)};
 const key=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const validKey=(id)=>typeof id==="string"&&key.test(id);
 const scopeTypes=["progress","event","review.request","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.observe","question.observe","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"];
-const artifactKinds=["review","pm_showcase","guide_capture","issue_draft"];
+const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture"];
 const shape=(properties,required=Object.keys(properties))=>({type:"object",properties,required,additionalProperties:false});
 const str={type:"string"},obj={type:"object",additionalProperties:true};
 const tool=(name,description,inputSchema)=>({name,description,inputSchema});
@@ -19,6 +19,8 @@ const tools=[
  tool("list_projects","List projects in this separate private workspace, including whether the owner enabled agent access. No external actions.",shape({})),
  tool("get_project","Read current project, issue queue, reviews, decisions, evidence and worker status only for an explicitly enabled project.",shape({projectId:str})),
  tool("request_issue","Record the owner's explicit request from this conversation as an immutable intake/draft, without approving or creating an external issue.",shape({projectId:str,sourceId:str,text:str})),
+ tool("capture_note","Save an explicitly owner-requested chat/voice note within an enabled project; does not create an issue.",shape({projectId:str,sourceId:str,text:str,channel:str,artifactIds:{type:"array",items:str}},["projectId","sourceId","text","channel"])),
+ tool("list_notes","Read saved notes only for an explicitly enabled project.",shape({projectId:str})),
  tool("report_project","Send a source-scoped report/verified provider receipt. An exact issue reservation grants only one provider-create attempt after owner draft approval. Never invent evidence. Any external action requires its own authorization.",shape({report:obj})),
  tool("prepare_attachments","Prepare private agent evidence for an enabled project; exact PM/Guide/draft/review source scope required.",shape({key:str,scope:obj,files:{type:"array",items:obj}})),
  tool("upload_chunk","Upload one exact base64 chunk (46,080 raw bytes; last shorter).",shape({setId:str,fileId:str,index:{type:"integer"},base64:str})),
@@ -67,6 +69,8 @@ async function invoke(db,name,a){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
  if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,agentEnabled:await access(db,p)})))}}
  if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=presentState(s),projectId=p.id;return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)]))}}
+ if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id)}}
+ if(name==="capture_note"){const g=await grant(db,a.projectId);if(!["chat","voice"].includes(a.channel))fail("Agent must identify chat or voice source");const action={type:"capture.create",payload:{projectId:a.projectId,sourceId:a.sourceId,channel:a.channel,text:a.text,artifactIds:a.artifactIds||[]}};for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,note:v.captures.find(c=>c.id==="note:"+a.sourceId)}}fail("Concurrent update; retry exact capture source",409)}
  if(name==="request_issue")return intake(db,a);
  if(name==="report_project")return report(db,a.report);
  const store=new AttachmentStore(db);

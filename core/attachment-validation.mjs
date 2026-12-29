@@ -8,7 +8,7 @@ export const mimeExtensions={"image/png":["png"],"image/jpeg":["jpg","jpeg"],"ap
 export const isRaster=m=>m==="image/png"||m==="image/jpeg";
 export const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
 export function attachmentScope(s){
- if(!s||typeof s!=="object"||Array.isArray(s)||Object.keys(s).some(k=>!["projectId","kind","sourceId"].includes(k))||!key.test(s.projectId||"")||!key.test(s.sourceId||"")||!["request","issue_feedback","issue_draft","review","pm_showcase","pm_feedback","guide_capture"].includes(s.kind))fail("Invalid attachment source scope");
+ if(!s||typeof s!=="object"||Array.isArray(s)||Object.keys(s).some(k=>!["projectId","kind","sourceId"].includes(k))||!key.test(s.projectId||"")||!key.test(s.sourceId||"")||!["request","issue_feedback","issue_draft","review","pm_showcase","pm_feedback","guide_capture","capture"].includes(s.kind))fail("Invalid attachment source scope");
  return {projectId:s.projectId,kind:s.kind,sourceId:s.sourceId};
 }
 export function normalizeFiles(files){

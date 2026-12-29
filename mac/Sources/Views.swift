@@ -6,6 +6,7 @@ struct RootView:View {
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
     @FocusState private var layerCloseFocused:Bool
+    @State var captureOpen=false
     var body:some View{
         ZStack{VStack(spacing:0){
             header
@@ -40,6 +41,7 @@ struct RootView:View {
             }}
         }
         }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false};if m.reviewLayerOpen{m.reviewLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
+        .sheet(isPresented:$captureOpen){SheetShell(title:"Capture",help:""){CaptureDetail(m:m)}}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
         .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
@@ -51,6 +53,7 @@ struct RootView:View {
             Spacer()
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
+            ButtonP(title:"Capture",icon:"plus"){captureOpen=true}
             ButtonP(title:"Refresh",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}
 
         }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
@@ -438,6 +441,8 @@ struct CaptureDetail:View{
     @State var project=""
     @State var requestIssue=false
     @State var sourceCapture:Capture?
+    @StateObject var attachments=NativeAttachmentDraft()
+    @State var sourceId=UUID().uuidString
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
             VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small();ButtonP(title:"Request Issue",icon:"plus",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
@@ -446,10 +451,11 @@ struct CaptureDetail:View{
                     LabelCaps(value:"Note")
                     if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:110,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
                     else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:115).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
-                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any]){text="";project="";m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}
+                    NativeAttachmentPicker(m:m,draft:attachments)
+                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();if m.section == .capture{m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}}
                 }
             }
-            if let capture=m.state.captures.first(where:{$0.id==m.selected}){Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+Stamp.display(capture.createdAt)).small();if let pid=capture.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=capture;requestIssue=true}}}.frame(maxWidth:.infinity,alignment:.leading)}}
+            ForEach(m.state.captures.sorted(by:{$0.createdAt>$1.createdAt})){capture in Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+(capture.channel ?? "workbench")+" · "+Stamp.display(capture.createdAt)).small();ForEach((m.state.artifactBindings ?? []).filter{(capture.artifactIds ?? []).contains($0.id)}){b in AttachmentThumbnail(m:m,meta:b)};if let pid=capture.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=capture;requestIssue=true}}}.frame(maxWidth:.infinity,alignment:.leading)}}
             Text("Captures are stored only after the service confirms the save.").caption()
         }.padding(24)
     }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}}

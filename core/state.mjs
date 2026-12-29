@@ -2,7 +2,7 @@ import {isGuideAction,guideAction} from "./field-guide.mjs";
 import {isAdapterAction,adapterAction} from "./reconciliation.mjs";
 import {isStructuredAction,structuredAction} from "./pm-review.mjs";
 import {registerSource} from "./projects.mjs";
-import {isWorkshopAction,applyWorkshop} from "./workshop.mjs";
+import {boundArtifacts,isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
 import {controlWorker,shelfProject} from "./lifecycle.mjs";
 const statuses = new Set(["queued","running","waiting","blocked","verified","paused"]);
@@ -96,7 +96,11 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       x.decision={optionId:option.id,grade,notes:text(p.notes,"notes",3000),createdAt:now};x.status="decided";summary="Decision recorded: "+x.title+" → "+option.label;context={entityId:x.id,title:x.title,status:"decided"};break;
     }
     case "capture.create":{
-      projectId=project(state,p.projectId,true);const x={id:uuid(),projectId,text:text(p.text,"capture",4000,true),createdAt:now};state.captures.push(x);summary="Captured an idea";break;
+      projectId=project(state,p.projectId,true);const channel=p.channel??"workbench";if(!["workbench","chat","voice"].includes(channel))throw new APIError("Invalid capture channel");
+      const sourceId=p.sourceId??uuid();if(typeof sourceId!=="string"||!(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(sourceId)))throw new APIError("Invalid capture source ID");
+      const scope={projectId:projectId??"unassigned",kind:"capture",sourceId},artifactIds=boundArtifacts(state,p.artifactIds||[],scope),body=text(p.text,"capture",4000,!artifactIds.length);
+      const id="note:"+sourceId,prior=state.captures.find(c=>c.id===id);if(prior){if(prior.projectId!==projectId||prior.channel!==channel||prior.text!==body||JSON.stringify(prior.artifactIds)!==JSON.stringify(artifactIds))throw new APIError("Capture source already recorded with different content",409);return current;}
+      const x={id,projectId,text:body,channel,sourceId,artifactIds,createdAt:now};state.captures.push(x);summary="Saved capture";context={entityId:id,title:"Capture",status:"recorded"};break;
     }
     case "event.record":{
       projectId=project(state,p.projectId,true);summary=text(p.summary,"summary",1000,true);evidenceUrl=url(p.evidenceUrl,"evidenceUrl");break;
