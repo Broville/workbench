@@ -43,7 +43,7 @@ import UniformTypeIdentifiers
     m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900);if let id=m.selected{m.selectProject(id);render(RootView(m:m),"03b-Project-Details-FIXTURE",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
     m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
-    m.changeSection(.reviews);render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
+    m.changeSection(.reviews);if let id=m.selected{m.selectReview(id)};render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
     print("Generic fixture views only; no live source, write or visible native window.")
 }
 @MainActor func coreTests(){

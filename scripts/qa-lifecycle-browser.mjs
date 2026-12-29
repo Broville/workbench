@@ -45,7 +45,7 @@ try{
   async function checkWidth(){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" global overflow");}
   try{
    await page.goto(base+"/#projects");await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
-   await label("Forge","Actively Working").waitFor();await label("Older Fixture","Verification Pending").waitFor();await label("Atlas","Needs Me").waitFor();await label("Resource Hold Fixture","On Hold").waitFor();await checkWidth();
+   await label("Forge","Actively Working").waitFor();await label("Older Fixture","Verification Pending").waitFor();await label("Atlas","Needs Review").waitFor();await label("Resource Hold Fixture","On Hold").waitFor();await checkWidth();
    await expand("Forge");await proof("current-worker",layer().getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await expand("Older Fixture");await proof("expired-worker",layer().getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await expand("Resource Hold Fixture");await proof("resource-hold",layer().getByText("Hold Reason:",{exact:true}));

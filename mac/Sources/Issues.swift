@@ -22,7 +22,7 @@ struct IssueLibraryDetail:View{
         VStack(alignment:.leading,spacing:16){
             HStack{VStack(alignment:.leading,spacing:4){Text("Issue Library").font(.system(size:27,weight:.semibold));Text(p.name).small()};Spacer();ButtonP(title:"Request Issue",icon:"plus",prominent:true,disabled:!m.writable){request=true}}
             if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || p.status=="shelved" || p.shelfRequested==true){adopt=true}}
-            HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer();ButtonP(title:"Queue Settings",disabled:!m.writable){settings=true}}
+            HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer()}
             if !drafts.isEmpty{Text("Issue Draft Approval").font(.system(size:19,weight:.semibold));ForEach(drafts){i in card(i)}}
             if let i=selected{Text(p.queueControl?.activeBatch==nil ? "Selected Root":"Selected Batch").font(.system(size:19,weight:.semibold));card(i)}
             if let b=p.queueControl?.activeBatch{Card{VStack(alignment:.leading,spacing:6){Text("Related Issues · One Worker").font(.system(size:15,weight:.semibold));Text(b.reason).small();ForEach(b.issueIds,id:\.self){id in Text(all.first{$0.id==id}?.title ?? id).small()};ButtonP(title:"Split Batch",disabled:!m.writable || (p.worker != nil && !["succeeded","failed","cancelled"].contains(p.worker!.phase))){batch=true}}}}
@@ -49,13 +49,11 @@ struct IssueLibraryDetail:View{
         HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:p.queueControl?.activeIssueId==i.id ? "Selected Root":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
-        if let a=i.adoption{AdoptionSummary(m:m,a:a)}
+        if i.adoption != nil{Text("Existing Issue · Receipt Only").caption()}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
-        if ["draft","changes_requested"].contains(i.status){DraftText(bodyText:i.body)
-            HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op(i,"approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op(i,"feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op(i,"revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op(i,"split")}}}
-        }
+        if ["draft","changes_requested"].contains(i.status){ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}}
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
         if i.queuePending==true{Text("Queue Full · awaiting available queue slot").small()}
@@ -71,8 +69,20 @@ struct IssueLibraryDetail:View{
             ButtonP(title:"Move Down",disabled:!m.writable || n==rows.count-1){move(n,n+1)}
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id && i.batchRootId==nil{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
         else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
-        ButtonP(title:"Source And Exact Draft"){op(i,"source")}
+        if !["draft","changes_requested"].contains(i.status){ButtonP(title:"Source And Exact Draft"){op(i,"source")}}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
+struct IssueDraftReviewDetail:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
+    @State private var operation:IssueOperation?
+    var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
+        Text("Issue Draft Approval · Revision "+String(i.draftRevision)).small();Text(i.title).font(.system(size:24,weight:.semibold));Badge(value:issueStatus(i.status))
+        if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)
+        if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text("Original Request").font(.headline);Text(r.input.text).small();PrivateAttachmentList(m:m,ids:r.input.artifactIds)}
+        PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []));if let feedback=i.feedback{Text(feedback).small()}
+        if ["draft","changes_requested"].contains(i.status){HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op("approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op("feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op("revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op("split")}}}}
+    }.padding(24)}.sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}}
+    func op(_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
 }
 struct PrioritizeAdoptedSheet:View{
     @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
@@ -166,13 +176,12 @@ struct ManagedIssueSheet:View{
     var i:ManagedIssue{op.issue}
     init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;initialGuard=m.guardFor(["approve","feedback","revise","split"].contains(op.mode) ? "issue.approve":op.mode,["projectId":p.id,"issueId":op.issue.id]);_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
     var label:String{switch op.mode{case "approve":return i.adoption==nil ? "Approve Draft":"Approve Adoption";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
-    var body:some View{SheetShell(title:op.mode=="approve" ? "Confirm?":label,help:p.name+" · "+i.title){
-        if op.mode=="approve"{ScrollView{VStack(alignment:.leading){if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)}}.frame(maxHeight:250);if i.adoption != nil{Text("Receipt-only. No provider creation or transferred PM approval.").small();Toggle("I confirm old dispatch is stopped and approve this exact handoff",isOn:$confirmHandoff)}else{Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}}
+    var body:some View{SheetShell(title:op.mode=="approve" ? "Approve Issue Draft?":label,help:p.name+" · "+i.title+" · Revision "+String(i.draftRevision)){
+        if op.mode=="approve"{if i.adoption != nil{Text("Receipt-only. No provider creation or transferred PM approval.").small();Toggle("I confirm old dispatch is stopped and approve this exact handoff",isOn:$confirmHandoff)}else{Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}}
         else if op.mode=="revise"{TextField("Title",text:$title);TextEditor(text:$content).frame(height:160)}
         else if ["feedback","split"].contains(op.mode){Text(op.mode=="split" ? "One distinct scope per line (2–8)":"Describe what should change.").small();TextEditor(text:$content).frame(height:120)}
         else{Text(op.mode=="queue.start" ? "Select this root; actual worker start remains separately verified.":"Retain issue history and apply the scoped queue action.").small()}
         if ["feedback","revise"].contains(op.mode){ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
-        if op.mode=="approve"{PrivateAttachmentList(m:m,ids:(m.state.intakes?.first(where:{$0.id==i.requestId})?.input.artifactIds ?? [])+(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))}
         Text(m.message).caption()
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable || (op.mode=="approve" && i.adoption != nil && !confirmHandoff)){Task{if await save(){dismiss()}}}}
     }}

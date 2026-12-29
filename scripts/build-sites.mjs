@@ -10,7 +10,7 @@ assert.match(conf.sourceCommit,/^[a-f0-9]{40}$/);assert.match(conf.ownerEmail,/^
 const media={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".webp":"image/webp",".json":"application/json; charset=utf-8"};
 const assets={};
 async function walk(dir){for(const e of await readdir(dir,{withFileTypes:true})){const file=path.join(dir,e.name);if(e.isDirectory())await walk(file);else if(media[path.extname(e.name)]){let b=await readFile(file);const route="/"+path.relative("web",file).split(path.sep).join("/");
- if(route==="/index.html")b=Buffer.from(b.toString("utf8").replace("<title>Workbench</title>","<title>Broville Workbench</title>").replace('<div class="topbar-actions">','<div class="topbar-actions"><a class="text-button" href="/site-agent-access.html">Agent Access</a>'));
+ if(route==="/index.html")b=Buffer.from(b.toString("utf8").replace("<body>","<body data-hosted-site>"));
  assets[route]={mime:media[path.extname(file)],base64:b.toString("base64")}}}}
 await walk("web");
 for(const [source,route] of [["deploy/sites/agent-access.html","/site-agent-access.html"],["deploy/sites/agent-access.js","/site-agent-access.js"]])assets[route]={mime:media[path.extname(source)],base64:(await readFile(source)).toString("base64")};

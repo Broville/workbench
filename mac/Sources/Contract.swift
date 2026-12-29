@@ -12,7 +12,7 @@ struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let ge
 struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
 enum ProjectLanes {
     static let order=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"]
-    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Me";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}

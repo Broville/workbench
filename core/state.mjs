@@ -49,7 +49,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   switch(action.type){
     case "project.create":{
       const x={id:uuid(),name:text(p.name,"name",120,true),description:text(p.description,"description",2000),status:"active",objective:text(p.objective,"objective",1000),sourceUrl:url(p.sourceUrl,"sourceUrl")};
-      registerSource(x,p,state.projects,now);state.projects.push(x);projectId=x.id;summary="Created project: "+x.name;context={entityId:x.id,title:x.name,status:"created"};break;
+      registerSource(x,p,state.projects,now);x.queueControl={revision:0,autoImplementation:true,autoOrder:true,activeIssueId:null};state.projects.push(x);projectId=x.id;summary="Created project: "+x.name;context={entityId:x.id,title:x.name,status:"created"};break;
     }
     case "project.update":{
       const x=find(state.projects,p.id,"Project");projectId=x.id;

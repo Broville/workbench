@@ -16,10 +16,10 @@
 <aside class="sidebar" aria-label="Workspace">
   <a class="brand" href="#today"><img src="/assets/workbench-icon.svg" alt="" width="38" height="38"><span>Workbench</span></a>
   <nav id="desktop-nav" aria-label="Main navigation"></nav>
-  <div class="sidebar-end"><label class="accent-label" for="accent">Accent</label><select id="accent"><option value="violet">Violet</option><option value="blue">Blue</option><option value="sage">Sage</option><option value="amber">Amber</option></select><div class="connection" id="sidebar-connection"><span class="indicator"></span><span>Connecting…</span></div></div>
+  <div class="sidebar-end"><label class="accent-label" for="accent">Accent</label><select id="accent"><option value="violet">Violet</option><option value="blue">Blue</option><option value="sage">Sage</option><option value="amber">Amber</option></select><button id="settings-desktop" type="button" class="text-button" aria-label="Settings">Settings</button><div class="connection" id="sidebar-connection"><span class="indicator"></span><span>Connecting…</span></div></div>
 </aside>
 <div class="workspace">
-<header class="topbar"><a href="#today" class="mobile-brand"><img src="/assets/workbench-icon.svg" alt="" width="31" height="31"><span>Workbench</span></a><span class="breadcrumb" id="breadcrumb">Workspace / Today</span><div class="topbar-actions"><span id="connection-status" class="connection"><span class="indicator"></span><span>Connecting…</span></span><button id="refresh" class="icon-button" type="button" aria-label="Refresh workspace" title="Refresh workspace"></button></div></header>
+<header class="topbar"><a href="#today" class="mobile-brand"><img src="/assets/workbench-icon.svg" alt="" width="31" height="31"><span>Workbench</span></a><div class="topbar-actions"><button id="settings-mobile" type="button" class="icon-button" aria-label="Settings" title="Settings">⚙</button><span id="connection-status" class="connection"><span class="indicator"></span><span>Connecting…</span></span><button id="refresh" class="icon-button" type="button" aria-label="Refresh workspace" title="Refresh workspace"></button></div></header>
 <main id="main" tabindex="-1" aria-busy="true"><div class="loading"><span class="spinner"></span><p>Loading workspace…</p></div></main>
 </div>
 <nav id="mobile-nav" class="mobile-nav" aria-label="Main navigation"></nav>

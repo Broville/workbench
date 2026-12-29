@@ -58,7 +58,7 @@ test('actual D1-shaped Sites API: owner adoption form action, scoped agent repor
  assert.equal((await rpc('report_project',{report:r})).isError,true);assert.equal((await call('/api/site/agent-access',{projectId:pid,enabled:true,confirmSeparate:true})).status,200);
  const got=await rpc('report_project',{report:r});assert.ok(!got.isError,got.content?.[0]?.text);assert.equal(JSON.parse(got.content[0].text).createPermit,false);
  const d=(await get()).issues[0];const payload={projectId:pid,issueId:d.id,draftRevision:d.draftRevision,title:d.title,body:d.body,confirmHandoff:true};assert.equal((await call('/api/actions',{revision:(await get()).revision,type:'issue.approve',payload},false)).status,403);
- const final=await action('issue.approve',payload);assert.equal(final.issues[0].external.externalId,'50018');assert.equal(final.issues[0].attempt,undefined);assert.equal(final.issues[0].queued,true);assert.equal((await get()).issues.length,1);
+ const final=await action('issue.approve',payload);assert.equal(final.issues[0].external.externalId,'50018');assert.equal(final.issues[0].attempt,undefined);assert.equal(final.projects[0].queueControl.autoImplementation,true);assert.equal(final.projects[0].queueControl.autoOrder,true);assert.equal(final.projects[0].queueControl.activeIssueId,final.issues[0].id);assert.equal(final.projects[0].worker,undefined);assert.equal((await get()).issues.length,1);
  }finally{db.close()}
 });
 test('safe adoption while a selected worker exists, explicit idle requeue without disabling automation',async()=>{

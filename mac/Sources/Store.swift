@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
     var id:String{rawValue}
     var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
@@ -17,6 +17,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var section:Section = .today
     @Published var selected:String?
     @Published var projectLayerOpen=false
+    @Published var reviewLayerOpen=false
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
     @Published var showConflict=false
@@ -57,7 +58,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         for r in pending{result.append(CommandAttention(id:"r:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"visual",actionLabel:"Compare Options",createdAt:""))}
         return result
     }
-    func openAttention(_ a:CommandAttention){if a.kind=="issue_draft"{selectIssues(a.projectId)}else{selectReview(a.targetId)}}
+    func openAttention(_ a:CommandAttention){selectReview(a.targetId)}
     func nextAction(_ id:String)->CommandProjectAction?{state.commandDeck?.projectActions.first{$0.projectId==id}}
     var pendingPM:[PMReview]{(state.pmReviews ?? []).filter{$0.status=="pending"}}
     var pendingQuestions:[StructuredQuestion]{(state.questions ?? []).filter{$0.status=="pending"}}
@@ -68,19 +69,19 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
-    func changeSection(_ s:Section){projectLayerOpen=false;section=s;selected=nil
+    func changeSection(_ s:Section){projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
         switch s{case .reviews:selected=firstReviewId;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
-    func selectReview(_ id:String){projectLayerOpen=false;section = .reviews;selected=id}
-    func selectProject(_ id:String){section = .projects;selected=id;projectLayerOpen=true}
-    func selectIssues(_ id:String){projectLayerOpen=false;section = .issues;selected=id}
+    func selectReview(_ id:String){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=id}
+    func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
+    func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
     func client()throws->APIClient{APIClient(base:try APIEndpoint(baseURL),token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
         if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false
+        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false;reviewLayerOpen=false
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }
@@ -140,7 +141,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
             case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
-            case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}){selected=firstReviewId}
+            case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}) && !(state.issues ?? []).contains(where:{$0.id==selected}){selected=firstReviewId;reviewLayerOpen=false}
             case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
             case .today:break

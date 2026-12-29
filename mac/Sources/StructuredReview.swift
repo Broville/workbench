@@ -95,7 +95,7 @@ struct PMDecisionSheet:View{
     var draftKey:String{"pm:"+r.id+":"+r.candidate+":"+outcome}
     func saveDraft(){m.stageDraft(draftKey,["grade":grade,"notes":notes])}
     var approve:Bool{outcome=="approved"}
-    var body:some View{SheetShell(title:approve ? "Confirm?":"Request Changes",help:m.projectName(r.projectId)+" · PM Testing · Revision "+String(r.revision)){
+    var body:some View{SheetShell(title:approve ? "Approve PM Testing?":"Request Changes",help:r.title+" · "+m.projectName(r.projectId)+" · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
         if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
         Text(approve ? (r.mergeAfterPM ? "Approve exact candidate; normal exact-head merge scope only, no production approval.":"Approve exact candidate; no merge or production authority."):"Keep the same issue and PR, then present a fresh revision.").small()
