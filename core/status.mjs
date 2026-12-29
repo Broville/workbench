@@ -1,3 +1,4 @@
+import {effectiveCIPolicy} from "./ci-policy.mjs";
 import {commandDeck} from "./command-deck.mjs";
 import {reconcileStatus} from "./reconciliation.mjs";
 import {projectObservation} from "./lifecycle.mjs";
@@ -19,7 +20,7 @@ export function observation(workstream, now = new Date().toISOString()) {
   };
 }
 export function presentRecord(kind, value, now, hasPendingReview=false) {
-  if(kind === "projects")return {...value,reconciliation:reconcileStatus(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
+  if(kind === "projects")return {...value,ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {

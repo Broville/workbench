@@ -473,6 +473,7 @@ struct WorkbenchSettingsSheet:View{
     @ObservedObject var m:WorkbenchStore
     @Environment(\.dismiss) var dismiss
     @State var connection=false
+    @State var configuringCI=false
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
     @State var projectId=""
     @State var autoImplementation=true
@@ -481,6 +482,7 @@ struct WorkbenchSettingsSheet:View{
     var project:Project?{m.state.projects.first{$0.id==projectId}}
     var body:some View{
         if connection{ConnectionSheet(m:m)}
+        else if configuringCI,let p=project{CISettingsSheet(m:m,p:p){configuringCI=false}.id(p.id)}
         else{SheetShell(title:"Settings",help:"Configure the Workbench service and individual project queue controls."){
             Picker("Accent",selection:$selectedAccent){ForEach(["violet","blue","sage","amber"],id:\.self){Text($0.capitalized).tag($0)}}
             ButtonP(title:"Connection",icon:"gearshape"){connection=true}
@@ -488,10 +490,44 @@ struct WorkbenchSettingsSheet:View{
             Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}
             if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder)
                 ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder])}}
+                ButtonP(title:"CI Settings",disabled:!m.writable){configuringCI=true}
                 if p.guide==nil{TextField("Expected Current Environments",text:$environments);ButtonP(title:"Configure Field Guide",disabled:!m.writable){Task{_ = await m.write("guide.configure",["projectId":p.id,"environments":environments.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)}])}}}
             };Text(m.message).caption();ButtonP(title:"Close"){dismiss()}
         }.onChange(of:projectId){_ in autoImplementation=project?.queueControl?.autoImplementation ?? true;autoOrder=project?.queueControl?.autoOrder ?? true}}
     }
+}
+struct CISettingsSheet:View {
+    @ObservedObject var m:WorkbenchStore
+    let p:Project;let back:()->Void
+    @State private var policy:CIProjectPolicy
+    let initialGuard:String?
+    init(m:WorkbenchStore,p:Project,back:@escaping()->Void){self.m=m;self.p=p;self.back=back;_policy=State(initialValue:p.ciPolicy ?? CIProjectPolicy());initialGuard=m.guardFor("ci.configure",["projectId":p.id])}
+    var body:some View{SheetShell(title:"CI Settings",help:"Choose required compatibility checks and eligible runner routes; no access, installation, execution or provider override."){
+        Text(p.name).font(.headline)
+        CIRunnerFields(title:"Standard Linux",route:$policy.standardLinux,optional:false)
+        CIRunnerFields(title:"Linux Native",route:$policy.compatibility.linux,optional:true)
+        CIRunnerFields(title:"macOS Native",route:$policy.compatibility.macos,optional:true)
+        CIRunnerFields(title:"Windows Native",route:$policy.compatibility.windows,optional:true)
+        Text(m.message).caption()
+        HStack{ButtonP(title:"Back"){back()};Spacer();ButtonP(title:"Save CI Settings",prominent:true,disabled:!m.writable){Task{await save()}}}
+    }}
+    func save()async{
+        let payload:[String:Any]=["projectId":p.id,"policyRevision":policy.revision,"standardLinux":policy.standardLinux.payload,"compatibility":policy.compatibility.payload]
+        if await m.write("ci.configure",payload,precondition:initialGuard){back()}
+    }
+}
+struct CIRunnerFields:View {
+    let title:String;@Binding var route:CIRunnerRoute;let optional:Bool
+    var required:Bool{!optional || route.required==true}
+    var status:String{if required && !route.github && !route.local{return "Blocked: No Allowed Runner For This Required Check"};if !required{return "Optional Compatibility Disabled; Repository Requirements Still Apply"};if !route.github{return "Local Only · Authorization Still Required"};if !route.local{return "GitHub Only"};return "Both Allowed · Qualified Fallback Only"}
+    var body:some View{Card{VStack(alignment:.leading,spacing:9){
+        Text(title).font(.headline)
+        if optional{Toggle("Require "+title,isOn:Binding(get:{route.required==true},set:{route.required=$0}))}else{Text("Required code, lint, test and package verification; not native Linux compatibility.").caption()}
+        Toggle(title+" Allow GitHub Actions",isOn:$route.github)
+        Toggle(title+" Allow Qualified Local",isOn:$route.local)
+        Picker(title+" Priority",selection:$route.priority){Text("GitHub First").tag("github");Text("Local First").tag("local")}
+        Text(status).caption()
+    }}}
 }
 struct ConnectionSheet:View{
     @ObservedObject var m:WorkbenchStore

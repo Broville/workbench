@@ -1,3 +1,4 @@
+import {effectiveCIPolicy} from "./ci-policy.mjs";
 import {applyAction,APIError} from './state.mjs';
 import {actionKey} from '../web/action-keys.mjs';
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -12,6 +13,7 @@ function records(s){
   out['project-edit:'+id]={source:src(p),name:p.name,description:p.description,objective:p.objective,sourceReceipt:p.sourceReceipt};
   out['project-life:'+id]={source:src(p),worker:worker(p.worker),activeIssueId:p.queueControl?.activeIssueId};
   out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch};
+  out['ci:'+id]={source:src(p),policy:effectiveCIPolicy(p)};
   out['guide:'+id]={source:src(p),guide:p.guide};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};
  }

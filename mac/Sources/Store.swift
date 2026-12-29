@@ -103,6 +103,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         let id=p["id"] as? String ?? "",project=p["projectId"] as? String ?? "",issue=p["issueId"] as? String ?? ""
         if type=="project.create"{return "create"};if type=="project.update"{return "project-edit:"+id}
         if ["project.shelf","project.unshelf","worker.control"].contains(type){return "project-life:"+(id.isEmpty ? project:id)}
+        if type=="ci.configure"{return "ci:"+project}
         if type.hasPrefix("queue."){return "queue:"+project}
         if type=="issue.retire"{return "retirement:"+issue}
         if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}

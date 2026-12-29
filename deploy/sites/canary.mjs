@@ -2,6 +2,7 @@
 import {SqlStore,reportSelectors} from "../../server/store.mjs";
 import {AttachmentStore} from "../../server/attachments.mjs";
 import {sha256} from "../../core/attachment-validation.mjs";
+import {defaultCIPolicy} from "../../core/ci-policy.mjs";
 import {applyAction,APIError} from "../../core/state.mjs";
 import {applyReport} from "../../core/report.mjs";
 import {evidenceCandidate} from "../../core/pm-review.mjs";
@@ -26,6 +27,10 @@ async function fixture(db,sourceCommit){
   const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":name==="Retirement"?"999999999999996":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":name==="Retirement"?"retirement":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
  }
  await act("project.shelf",{id:ids.Shelved});
+ await group(async()=>{
+  const p=defaultCIPolicy();p.standardLinux.priority="local";p.compatibility.macos.required=true;p.compatibility.macos.local=false;p.compatibility.windows.required=true;p.compatibility.windows.github=false;p.compatibility.windows.local=false;
+  await act("ci.configure",{projectId:ids["On Hold"],policyRevision:0,standardLinux:p.standardLinux,compatibility:p.compatibility});
+ });
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});

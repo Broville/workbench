@@ -44,6 +44,21 @@ try{
     await cardById(i.id).getByRole("button",{name:"Move Up",exact:true}).focus();await page.keyboard.press("Enter");await page.waitForFunction(id=>document.querySelector('article[data-issue-id="'+id+'"] h3')?.textContent.startsWith("1."),i.id);
    }
    await proof("queue",cardById(i.id));await page.getByRole("button",{name:"Settings",exact:true}).filter({visible:true}).click();await review().getByLabel("Project",{exact:true}).selectOption(fixture.local);await review().getByRole("button",{name:"Queue Settings",exact:true}).click();await dialog().getByLabel("Auto-Order",{exact:true}).check();await proof("settings",dialog());await dialog().getByRole("button",{name:"Save Settings",exact:true}).click();await dialog().waitFor({state:"hidden"});await review().getByRole("button",{name:"Close",exact:true}).click();
+   await page.getByRole("button",{name:"Settings",exact:true}).filter({visible:true}).click();
+   await review().getByLabel("Project",{exact:true}).selectOption(fixture.local);
+   await review().getByRole("button",{name:"CI Settings",exact:true}).click();
+   await dialog().getByLabel("Standard Linux Priority",{exact:true}).selectOption("local");
+   await dialog().getByLabel("Require macOS Native",{exact:true}).check();
+   await dialog().getByLabel("macOS Native Allow Qualified Local",{exact:true}).uncheck();
+   await dialog().getByLabel("Require Windows Native",{exact:true}).check();
+   await dialog().getByLabel("Windows Native Allow GitHub Actions",{exact:true}).uncheck();
+   await dialog().getByLabel("Windows Native Allow Qualified Local",{exact:true}).uncheck();
+   await dialog().getByText("Blocked: No Allowed Runner For This Required Check",{exact:true}).waitFor();
+   await proof("CI-Policy",dialog());await dialog().getByRole("button",{name:"Save CI Settings",exact:true}).click();await dialog().waitFor({state:"hidden"});
+   const ciState=await state(),savedCI=ciState.projects.find(p=>p.id===fixture.local).ciPolicy,otherCI=ciState.projects.find(p=>p.id===fixture.remote).ciPolicy;
+   assert.equal(savedCI.revision,1);assert.equal(savedCI.standardLinux.priority,"local");assert.equal(savedCI.compatibility.macos.required,true);assert.equal(savedCI.compatibility.macos.local,false);assert.equal(savedCI.compatibility.windows.required,true);assert.equal(savedCI.compatibility.windows.local,false);assert.equal(savedCI.compatibility.windows.github,false);
+   assert.equal(otherCI.revision,0);assert.equal(otherCI.standardLinux.priority,"github");assert.equal(otherCI.compatibility.macos.required,false);
+   await review().getByRole("button",{name:"CI Settings",exact:true}).click();assert.equal(await dialog().getByLabel("Standard Linux Priority",{exact:true}).inputValue(),"local");assert.equal(await dialog().getByLabel("Require macOS Native",{exact:true}).isChecked(),true);await dialog().getByRole("button",{name:"Back",exact:true}).click();await review().getByRole("button",{name:"Close",exact:true}).click();
    s=await state();q=s.projects.find(p=>p.id===fixture.local).queueControl;assert.equal(q.autoImplementation,false);assert.equal(q.autoOrder,true);
    await confirm(cardById(i.id),"Unqueue");await cardById(i.id).getByRole("button",{name:"Queue Issue",exact:true}).waitFor();await confirm(cardById(i.id),"Queue Issue");
    await confirm(cardById(i.id),"Start");await cardById(i.id).getByText("Selected Root",{exact:true}).waitFor();s=await state();assert.equal(s.projects.find(p=>p.id===fixture.local).queueControl.activeIssueId,i.id);assert.equal(s.projects.find(p=>p.id===fixture.local).lifecycle.activeWorker,false);await proof("selected",cardById(i.id));
