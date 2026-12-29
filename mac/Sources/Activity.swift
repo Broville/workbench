@@ -20,13 +20,13 @@ struct ActivityMilestone:Identifiable {
 }
 enum ActivityProjection {
     static let workTypes=Set(["workstream.create","workstream.update","agent.progress"])
-    static let statuses=Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","reported","captured","stale","unavailable","verification_pending"])
+    static let statuses=Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","acknowledged","handled","reported","captured","stale","unavailable","verification_pending"])
     static let palette:[Color]=[
         Color(red:0.66,green:0.73,blue:0.96),Color(red:0.89,green:0.65,blue:0.75),Color(red:0.51,green:0.79,blue:0.81),Color(red:0.72,green:0.64,blue:0.91),
         Color(red:0.85,green:0.77,blue:0.63),Color(red:0.56,green:0.76,blue:0.66),Color(red:0.68,green:0.72,blue:0.80),Color(red:0.83,green:0.66,blue:0.62)]
     static func paletteIndex(_ id:String?)->Int{var h:UInt32=2166136261;for byte in (id ?? "").utf8{h=(h ^ UInt32(byte)) &* 16777619};return Int(h % UInt32(palette.count))}
     static func tint(_ status:String)->Color{switch status{
-    case "verified","decided":return P.green
+    case "verified","decided","acknowledged","handled":return P.green
     case "running":return Color(red:0.62,green:0.74,blue:0.97)
     case "queued","waiting","pending","stale":return P.amber
     case "blocked":return P.red
@@ -54,7 +54,7 @@ enum ActivityProjection {
         }}
         if !statuses.contains(status){status="reported"}
         let current=work && !entity.isEmpty ? state.workstreams.first{$0.id==entity && $0.projectId==e.projectId}:nil
-        let prefix=work ? "work:" : (e.type.hasPrefix("review.") || e.type=="agent.review.request" ? "review:":"project:")
+        let prefix=work ? "work:" : (e.type.hasPrefix("review.") || (e.type=="agent.review.request" || e.type=="agent.decision.receipt") ? "review:":"project:")
         let key=entity.isEmpty ? "":prefix+(e.projectId ?? "")+":"+entity
         return ActivityEntry(event:e,title:title.isEmpty ? e.summary:title,status:status,entityKey:key,nextStep:e.nextStep ?? "",currentStep:e.nextStep==nil ? current?.nextStep ?? "":"",project:state.projects.first{$0.id==e.projectId}?.name ?? "Unassigned",palette:paletteIndex(e.projectId))
     }

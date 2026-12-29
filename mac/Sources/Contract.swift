@@ -26,6 +26,7 @@ struct ManagedIssueTarget:Codable,Equatable{let identity:ProjectIdentity;let sou
 struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
+    var nextAction:String?=nil;var nextActionAt:String?=nil
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
@@ -52,7 +53,10 @@ struct VisualRating:Codable,Equatable {let optionId:String;var grade:String;var 
 struct RatingDraft:Codable,Equatable {let ratings:[VisualRating];let optionId:String;let notes:String;let savedAt:String}
 struct PrivateArtifactBinding:Codable,Equatable,Identifiable {let id:String;let name:String;let mime:String;let size:Int;let sha256:String;let width:Int?;let height:Int?;let verified:Bool}
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String;var ratings:[VisualRating]?=nil}
-struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil}
+struct DecisionReceipt:Codable,Equatable {let at:String;let actor:String;let source:String;let note:String;let evidenceUrl:String}
+struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil;var reviewUrl:String?=nil;var receipts:[String:DecisionReceipt]?=nil
+    var receiptLabel:String {receipts?["handled"] != nil ? "Handled" : receipts?["acknowledged"] != nil ? "Acknowledged" : "Pending acknowledgment"}
+}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
 struct WorkbenchState:Codable,Equatable {

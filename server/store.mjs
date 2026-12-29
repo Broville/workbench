@@ -181,7 +181,7 @@ export function actionSelectors(action){
   if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;
  }
- const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
+ const targets={"workstream.update":"workstreams","review.decide":"reviews","review.receipt":"reviews","review.pin":"reviews","project.nextAction":"projects","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
  const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
  if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id]);
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
@@ -197,6 +197,7 @@ export function reportSelectors(p,grant){
   if(typeof p?.receipt?.externalId==="string"&&typeof p?.receipt?.provider==="string")rows.push(["externalIdentity",JSON.stringify([p.receipt.provider,p.receipt.externalId])]);
   return rows;
  }
+ if(p?.type==="decision.receipt")return [["projects",project],["reviews",trim(p.reviewId)],["reportReceipts",JSON.stringify([gid,trim(p.reportId)])]];
  const id=key ? "agent:"+gid+":"+project+":"+key : trim(p?.workstreamId);
  return [["projects",project],["workstreams",id],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
 }

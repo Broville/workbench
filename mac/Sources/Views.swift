@@ -85,14 +85,14 @@ struct MiddlePane:View{
                         metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
                     case .projects:
-                        ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
+                        ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.nextAction?.isEmpty == false ? p.nextAction!:p.objective,m.projectLabel(p),p.id)}}}
                     case .issues:
                         ForEach(m.state.projects.filter{$0.identity != nil}){p in row(p.name,"\((m.state.issues ?? []).filter{$0.projectId==p.id}.count) issue records",(p.queueControl?.pendingDrafts ?? 0)>0 ? "Issue Draft Approval":nil,p.id)}
                     case .reviews:
                         ForEach((m.state.issues ?? []).filter{$0.status=="draft"}){i in Button{m.selectIssues(i.projectId)}label:{VStack(alignment:.leading,spacing:4){Text(i.title).small();Text("Issue Draft Approval").caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(8)}.buttonStyle(.plain)}
                         ForEach((m.state.pmReviews ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
                         ForEach((m.state.questions ?? []).sorted{$0.status=="pending" && $1.status != "pending"}){q in row(q.title,"Response Required · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
-                        ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
+                        ForEach(m.state.reviews.sorted{$0.status == "pending" && $1.status != "pending"}){r in row(r.title,m.projectName(r.projectId),r.mode != "workshop" && r.status=="decided" ? r.receiptLabel:r.status,r.id)}
                     case .activity:
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
                     case .capture:
@@ -124,12 +124,20 @@ struct TodayDetail:View {
             ForEach(m.pendingPM){r in Card{HStack{VStack(alignment:.leading){Text(r.title).font(.system(size:15,weight:.semibold));Text("PM Testing · "+m.projectName(r.projectId)).small()};Spacer();ButtonP(title:"Open Showcase",prominent:true){m.selectReview(r.id)}}}}
             ForEach(m.pendingQuestions){q in Card{HStack{VStack(alignment:.leading){Text(q.title).font(.system(size:15,weight:.semibold));Text("Response Required · "+m.projectName(q.projectId)).small()};Spacer();ButtonP(title:"Answer Question"){m.selectReview(q.id)}}}}
             ForEach(m.pending){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · \(r.options.count) options").small()};Spacer();ButtonP(title:"Compare",icon:"arrow.right",prominent:true){m.selectReview(r.id)}}}}
+            heading("Decision follow-through","Recorded preferences awaiting confirmed handling")
+            let outstanding=m.state.reviews.filter{$0.mode != "workshop" && $0.status=="decided" && $0.receipts?["handled"] == nil}
+            if outstanding.isEmpty{Text("No outstanding receipts.").small()}
+            ForEach(outstanding){r in Card{HStack{VStack(alignment:.leading,spacing:5){Text(r.title).font(.system(size:15,weight:.semibold));Text(m.projectName(r.projectId)+" · "+r.receiptLabel).small()};Spacer();ButtonP(title:"Receipt"){m.selectReview(r.id)}}}}
             heading("Worker Status","Attributed lease and recovery evidence")
             if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
             ForEach(m.activelyWorkingProjects+m.verificationPendingProjects){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(m.projectReason(p)).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)));ButtonP(title:"Open"){m.selectProject(p.id)}}}}
             heading("Needs attention","Blocked, waiting or stale reported work")
             if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
             ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption()};Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status));ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
+            heading("Project next actions","Owner-recorded priorities")
+            let nextActions=m.state.projects.filter{$0.nextAction?.isEmpty == false}
+            if nextActions.isEmpty{Text("No project next actions set.").small()}
+            ForEach(nextActions){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(p.nextAction ?? "").small()};Spacer();ButtonP(title:"Open"){m.selectProject(p.id)}}}}
             heading("Recent activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
@@ -169,6 +177,8 @@ struct ReviewDetail:View{
     @State var grade=""
     @State var notes=""
     @State var warning=""
+    @State var receiptStage:String?=nil
+    @State var pinning=false
     init(m:WorkbenchStore,r:Review){
         self.m=m;self.r=r
         _chosen=State(initialValue:m.fixture && r.id=="r1" ? "a":r.decision?.optionId ?? "")
@@ -180,13 +190,42 @@ struct ReviewDetail:View{
         FlowScroll{
             VStack(alignment:.leading,spacing:16){
                 HStack{VStack(alignment:.leading,spacing:5){LabelCaps(value:m.projectName(r.projectId)+" / Review");Text(r.title).font(.system(size:27,weight:.semibold));NativeMarkdown(raw:r.description);CopyMarkdown(value:visualMarkdown(r));if let label=r.reporterLabel{Text("Reported by "+label).caption()}};Spacer();Badge(value:r.status)}
+                HStack{
+                    if let url=r.reviewUrl,!url.isEmpty{ButtonP(title:"Open pinned Pages version",icon:"arrow.up.right.square"){m.openURL(url)}}
+                    if r.status=="pending"{ButtonP(title:r.reviewUrl?.isEmpty == false ? "Edit pinned version":"Pin Pages version",disabled:!m.writable){pinning=true}}
+                    Spacer()
+                }
+                if r.reviewUrl?.isEmpty == false{Text("Opens separately with Pages access unchanged. Missing or expired versions may be unavailable.").caption()}
                 HStack{LabelCaps(value:"Compare candidates");Spacer();Text("Select an option to record your decision").caption()}
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:12),GridItem(.flexible(),spacing:12)],alignment:.leading,spacing:12){ForEach(r.options){o in candidate(o)}}
                 if let decision=r.decision{Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Recorded decision");Text(r.options.first{$0.id==decision.optionId}?.label ?? decision.optionId).font(.system(size:18,weight:.semibold));Text("Grade: "+(decision.grade.isEmpty ? "Not graded":decision.grade)).small();NativeMarkdown(raw:decision.notes);Text(Stamp.display(decision.createdAt)).caption()}.frame(maxWidth:.infinity,alignment:.leading)}}
                 else if r.status=="pending" {decisionPanel}
+                if r.decision != nil {receiptPanel}
                 Text("Review decisions record feedback only; they do not authorize deployment or tool execution.").caption()
             }.padding(24)
         }.onAppear{if chosen.isEmpty{chosen=r.decision?.optionId ?? ""}}
+        .sheet(isPresented:$pinning){ReviewPin(m:m,r:r)}
+        .sheet(isPresented:Binding(get:{receiptStage != nil},set:{if !$0{receiptStage=nil}})){if let stage=receiptStage{ReceiptEdit(m:m,r:r,stage:stage)}}
+    }
+    var receiptPanel:some View {
+        Card{VStack(alignment:.leading,spacing:10){
+            HStack{LabelCaps(value:"Decision receipt");Spacer();Text(r.receiptLabel).small()}
+            Text("Recording a decision does not imply that it was delivered or executed.").caption()
+            ForEach(["acknowledged","handled"],id:\.self){stage in
+                if let rec=r.receipts?[stage]{
+                    Divider()
+                    Text(stage.capitalized).font(.system(size:14,weight:.semibold))
+                    Text(Stamp.display(rec.at)+" · "+(rec.source=="owner" ? "Owner attested":"Reported by "+rec.actor)).caption()
+                    Text(rec.note).small()
+                    if !rec.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(rec.evidenceUrl)}}
+                }
+            }
+            if r.receipts?["handled"] == nil{
+                let stage=r.receipts?["acknowledged"] == nil ? "acknowledged":"handled"
+                ButtonP(title:stage=="acknowledged" ? "Record confirmed acknowledgment":"Record completed handling",disabled:!m.writable){receiptStage=stage}
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)}
+
     }
     func candidate(_ o:ReviewOption)->some View{
         let selected=chosen==o.id || r.decision?.optionId==o.id
@@ -220,6 +259,7 @@ struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
     @State var newWork=false
+    @State var nextEditing=false
     @State var showGuide=false
     @State var configureGuide=false
     @State var guideEnvironment="Production"
@@ -248,9 +288,10 @@ struct ProjectDetail:View{
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$configureGuide){VStack{Text("Expected Current Environments").font(.headline);TextField("Production, Canary",text:$guideEnvironment);ButtonP(title:"Configure",disabled:!m.writable){Task{let env=guideEnvironment.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)};if await m.write("guide.configure",["projectId":p.id,"environments":env]){configureGuide=false}}};ButtonP(title:"Cancel"){configureGuide=false}}.padding(24).frame(width:400).background(P.side)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$configureGuide){VStack{Text("Expected Current Environments").font(.headline);TextField("Production, Canary",text:$guideEnvironment);ButtonP(title:"Configure",disabled:!m.writable){Task{let env=guideEnvironment.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)};if await m.write("guide.configure",["projectId":p.id,"environments":env]){configureGuide=false}}};ButtonP(title:"Cancel"){configureGuide=false}}.padding(24).frame(width:400).background(P.side)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$nextEditing){ProjectNextEdit(m:m,p:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
+        HStack{LabelCaps(value:"Next action");Spacer();ButtonP(title:"Edit next action",disabled:!m.writable){nextEditing=true}};Text(p.nextAction?.isEmpty == false ? p.nextAction!:"Not set").small();if let at=p.nextActionAt{Text("Updated "+Stamp.display(at)).caption()}
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
         if !p.sourceUrl.isEmpty{ButtonP(title:"Open Source",icon:"arrow.up.right.square"){m.openURL(p.sourceUrl)}}
         if let receipt=p.sourceReceipt{Text("Owner-Attested Source").caption();ButtonP(title:"Source Evidence"){m.openURL(receipt.evidenceUrl)}}else if !p.sourceUrl.isEmpty{Text("Source link supplied; not independently verified.").caption()}
@@ -541,14 +582,46 @@ struct ReviewCreate:View{
     @Environment(\.dismiss) var dismiss
     @State var project="";@State var title="";@State var description=""
     @State var a="";@State var ad="";@State var am=""
-    @State var b="";@State var bd="";@State var bm=""
+    @State var b="";@State var bd="";@State var bm="";@State var reviewUrl=""
     var body:some View{SheetShell(title:"New comparison",help:"Create a two-option review with labels, notes and optional image links. This does not execute a task."){
         Picker("Project",selection:$project){ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}
-        TextField("Review title",text:$title);TextField("Description",text:$description)
+        TextField("Review title",text:$title);TextField("Description",text:$description);TextField("Pinned Pages reader URL (optional)",text:$reviewUrl)
         LabelCaps(value:"Candidate A");TextField("Label",text:$a);TextField("Description",text:$ad);TextField("Media URL (optional)",text:$am)
         LabelCaps(value:"Candidate B");TextField("Label",text:$b);TextField("Description",text:$bd);TextField("Media URL (optional)",text:$bm)
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create review",prominent:true,disabled:!m.writable || project.isEmpty || title.isEmpty || a.isEmpty || b.isEmpty){Task{
-            if await m.write("review.create",["projectId":project,"title":title,"description":description,"options":[["id":"a","label":a,"description":ad,"mediaUrl":am],["id":"b","label":b,"description":bd,"mediaUrl":bm]]]){dismiss()}
+            if await m.write("review.create",["projectId":project,"title":title,"description":description,"reviewUrl":reviewUrl,"options":[["id":"a","label":a,"description":ad,"mediaUrl":am],["id":"b","label":b,"description":bd,"mediaUrl":bm]]]){dismiss()}
         }}}
     }.textFieldStyle(.roundedBorder).onAppear{project=m.state.projects.first?.id ?? ""}}
+}
+
+struct ProjectNextEdit:View{
+    @ObservedObject var m:WorkbenchStore
+    let p:Project
+    @Environment(\.dismiss) var dismiss
+    @State var next=""
+    var body:some View{SheetShell(title:"Project next action",help:"Set one concrete next action. Leave blank to clear."){
+        TextField("Next action",text:$next)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save",prominent:true,disabled:!m.writable){Task{if await m.write("project.nextAction",["id":p.id,"nextAction":next]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder).onAppear{next=p.nextAction ?? ""}}
+}
+struct ReviewPin:View{
+    @ObservedObject var m:WorkbenchStore
+    let r:Review
+    @Environment(\.dismiss) var dismiss
+    @State var value=""
+    var body:some View{SheetShell(title:"Pin Pages version",help:"Use an exact reader URL containing version and ETag from the configured Pages origin. Leave blank to clear."){
+        TextField("Pinned reader URL",text:$value)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save",prominent:true,disabled:!m.writable){Task{if await m.write("review.pin",["id":r.id,"reviewUrl":value]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder).onAppear{value=r.reviewUrl ?? ""}}
+}
+struct ReceiptEdit:View{
+    @ObservedObject var m:WorkbenchStore
+    let r:Review;let stage:String
+    @Environment(\.dismiss) var dismiss
+    @State var note="";@State var evidence=""
+    var body:some View{SheetShell(title:stage=="acknowledged" ? "Confirm acknowledgment":"Confirm handling",help:stage=="acknowledged" ? "Only record after actual confirmation from the intended recipient.":"Only record after the agreed handling actually occurred. This is an owner attestation."){
+        TextField(stage=="acknowledged" ? "Who acknowledged it, and how?":"What actually happened?",text:$note)
+        TextField("Evidence URL (optional)",text:$evidence)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Record",prominent:true,disabled:!m.writable || note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{if let d=r.decision,await m.write("review.receipt",["id":r.id,"stage":stage,"optionId":d.optionId,"decidedAt":d.createdAt,"note":note,"evidenceUrl":evidence]){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder)}
 }

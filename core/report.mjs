@@ -1,7 +1,7 @@
 import {isGuideReport,guideReport} from "./field-guide.mjs";
 import {isAdapterReport,adapterReport} from "./reconciliation.mjs";
 import {isStructuredReport,structuredReport} from "./pm-review.mjs";
-import {APIError} from "./state.mjs";
+import {APIError,recordDecisionReceipt} from "./state.mjs";
 import {isPipelineReport,pipelineReport,refreshPipelineSummary} from "./pipeline.mjs";
 import {applyWorkerReport,workerReceipt} from "./lifecycle.mjs";
 
@@ -32,8 +32,8 @@ async function hash(value){
 function normalize(payload,grant,now){
  const p=obj(payload);const type=p.type;
  const common=["type","reportId","projectId","observedAt","summary","evidenceUrl"];
- const extra=type==="progress"?["workstreamId","workstreamKey","title","status","nextStep"]:type==="review.request"?["title","description","options"]:type==="worker.lifecycle"?["workstreamId","workstreamKey","op","taskId","runId","generation","seq","checkpointId","controlId","holdReason","resumeCondition"]:[];
- if(!["progress","event","review.request","worker.lifecycle"].includes(type))throw new APIError("Unsupported report type");
+ const extra=type==="progress"?["workstreamId","workstreamKey","title","status","nextStep"]:type==="review.request"?["title","description","options"]:type==="decision.receipt"?["reviewId","optionId","decidedAt","stage"]:type==="worker.lifecycle"?["workstreamId","workstreamKey","op","taskId","runId","generation","seq","checkpointId","controlId","holdReason","resumeCondition"]:[];
+ if(!["progress","event","review.request","worker.lifecycle","decision.receipt"].includes(type))throw new APIError("Unsupported report type");
  keys(p,[...common,...extra]);
  const projectId=id(p.projectId,"projectId");
  if(!grant.projects.includes(projectId)||!grant.types.includes(type))throw new APIError("Report outside scope",403);
@@ -56,6 +56,10 @@ function normalize(payload,grant,now){
   if(p.checkpointId!==undefined)x.checkpointId=id(p.checkpointId,"checkpointId");
   if(p.controlId!==undefined)x.controlId=id(p.controlId,"controlId");
   if(p.op==="hold"){x.holdReason=plain(p.holdReason,"holdReason",300);x.resumeCondition=plain(p.resumeCondition,"resumeCondition",300);}
+ }
+ if(type==="decision.receipt"){
+  x.reviewId=plain(p.reviewId,"reviewId",240);x.optionId=plain(p.optionId,"optionId",80);
+  x.decidedAt=plain(p.decidedAt,"decidedAt",40);x.stage=plain(p.stage,"stage",20);
  }
  if(type==="review.request"){
   x.title=plain(p.title,"title",160);x.description=plain(p.description,"description",2000,false);
@@ -123,6 +127,12 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel},now);worker=applied.worker;
   if(applied.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId:p.reportId,worker}};
   context=applied.context;
+ }
+ if(p.type==="decision.receipt"){
+  const review=state.reviews.find(r=>r.id===p.reviewId&&r.projectId===p.projectId&&r.reporterId===reporterId);
+  if(!review)throw new APIError("Receipt outside scope",403);
+  recordDecisionReceipt(review,{...p,note:p.summary},{now,source:"reporter",actor:reporterId});
+  context={entityId:review.id,title:review.title,status:p.stage};
  }
  if(p.type==="review.request"){
   context={entityId:"review:"+eventId,title:p.title,status:"pending",nextStep:"Review options"};

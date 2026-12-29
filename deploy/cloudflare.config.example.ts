@@ -23,7 +23,8 @@ export default defineConfig({
    REPORT_AUDIENCE:bindings.text(process.env.REPORT_AUDIENCE||""),
    REPORTER_GRANTS:bindings.text(process.env.REPORTER_GRANTS||"[]"),
    DECISION_AUDIENCE:bindings.text(process.env.DECISION_AUDIENCE||""),
-   DECISION_GRANTS:bindings.text(process.env.DECISION_GRANTS||"[]")
+   DECISION_GRANTS:bindings.text(process.env.DECISION_GRANTS||"[]"),
+   PAGES_REVIEW_ORIGIN:bindings.text(process.env.PAGES_REVIEW_ORIGIN||"")
   }
  }
 });
