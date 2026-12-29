@@ -40,7 +40,7 @@ import UniformTypeIdentifiers
     let m=WorkbenchStore(fixture:true)
     render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
     m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
-    m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900)
+    m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900);if let id=m.selected{m.selectProject(id);render(RootView(m:m),"03b-Project-Details-FIXTURE",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
     m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
     m.changeSection(.reviews);render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
@@ -74,7 +74,10 @@ import UniformTypeIdentifiers
     verify(ActivityProjection.groups(m.state,raw:true).count==4,"raw mode preserves every event")
     m.changeSection(.activity);verify(m.selected==groups.first?.id,"activity selects most recent milestone");m.activityRaw=true;verify(m.activityMilestones.count==4,"raw history toggle");m.activityRaw=false;verify(m.activityMilestones.count==3,"milestone toggle restores grouping")
 
-    m.changeSection(.projects);verify(m.selected=="p1","default project selection")
+    m.changeSection(.projects);verify(m.selected=="p1" && !m.projectLayerOpen,"default project selection preserves list")
+    m.selectProject("p1");verify(m.projectLayerOpen && m.selected=="p1","open project layer on exact selected identity")
+    m.projectLayerOpen=false;verify(m.section == .projects && m.selected=="p1","close project layer preserves selection")
+    m.selectProject("p1");m.selectIssues("p1");verify(!m.projectLayerOpen && m.section == .issues,"navigation from project dismisses layer")
     m.selectReview("r2");verify(m.section == .reviews && m.selected=="r2","review navigation")
     let real=WorkbenchStore();verify(real.link == .disconnected && !real.writable && real.state.projects.isEmpty,"production starts empty and disconnected")
     print("No network, secret storage, or writes in core test.")
@@ -314,7 +317,7 @@ import UniformTypeIdentifiers
     }
     if let fixtureWorker=m.state.projects.first(where:{$0.id=="forge" && $0.worker != nil}){
         m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
-        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id,"actual native hidden worker project layout and identity")
+        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id && m.projectLayerOpen,"actual native hidden worker project layer and identity")
     }
     if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
     if let r=m.state.reviews.first(where:{$0.mode=="workshop"}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}

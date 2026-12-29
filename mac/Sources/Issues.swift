@@ -38,7 +38,7 @@ struct IssueLibraryDetail:View{
     }.sheet(isPresented:$request){IssueRequestSheet(m:m,projectId:p.id)}
      .sheet(isPresented:$adopt){AdoptIssueSheet(m:m,p:p)}
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
-     .sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}}
+     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
@@ -67,14 +67,21 @@ struct IssueLibraryDetail:View{
             ButtonP(title:"Move Down",disabled:!m.writable || n==rows.count-1){move(n,n+1)}
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
         else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
-        DisclosureGroup("Source And Exact Draft"){VStack(alignment:.leading,spacing:8){
+        ButtonP(title:"Source And Exact Draft"){op(i,"source")}
+    }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
+struct IssueSourceSheet:View{
+    @ObservedObject var m:WorkbenchStore;let i:ManagedIssue
+    @Environment(\.dismiss) var dismiss
+    var body:some View{SheetShell(title:"Source And Exact Draft",help:i.title){
+
             Text("Issue Identity: "+i.id).caption().textSelection(.enabled)
             if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(verbatim:r.input.text).small().fixedSize(horizontal:false,vertical:true);if !r.input.artifactIds.isEmpty{PrivateAttachmentList(m:m,ids:r.input.artifactIds)}}
             DraftText(bodyText:i.body)
             if let a=i.approval{Text("Approved "+Stamp.display(a.approvedAt)).caption()}
             if let u=i.external?.receipt.evidenceUrl{ButtonP(title:"Verified Receipt"){m.openURL(u)}}
-        }}
-    }.frame(maxWidth:.infinity,alignment:.leading)}}
+            ButtonP(title:"Close",prominent:true){dismiss()}.keyboardShortcut(.cancelAction)
+    }}
 }
 struct AdoptionSummary:View{
     @ObservedObject var m:WorkbenchStore;let a:AdoptionEvidence

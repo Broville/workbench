@@ -16,6 +16,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var token=""
     @Published var section:Section = .today
     @Published var selected:String?
+    @Published var projectLayerOpen=false
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
     @Published var showConflict=false
@@ -66,19 +67,19 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
-    func changeSection(_ s:Section){section=s;selected=nil
+    func changeSection(_ s:Section){projectLayerOpen=false;section=s;selected=nil
         switch s{case .reviews:selected=firstReviewId;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
-    func selectReview(_ id:String){section = .reviews;selected=id}
-    func selectProject(_ id:String){section = .projects;selected=id}
-    func selectIssues(_ id:String){section = .issues;selected=id}
+    func selectReview(_ id:String){projectLayerOpen=false;section = .reviews;selected=id}
+    func selectProject(_ id:String){section = .projects;selected=id;projectLayerOpen=true}
+    func selectIssues(_ id:String){projectLayerOpen=false;section = .issues;selected=id}
     func client()throws->APIClient{APIClient(base:try APIEndpoint(baseURL),token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
         if base != baseURL || bearer != token{sessionDrafts.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil
+        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }

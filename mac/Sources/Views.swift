@@ -5,8 +5,9 @@ import AppKit
 struct RootView:View {
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
+    @FocusState private var layerCloseFocused:Bool
     var body:some View{
-        VStack(spacing:0){
+        ZStack{VStack(spacing:0){
             header
             HStack(spacing:0){
                 Sidebar(m:m).frame(width:175)
@@ -16,7 +17,20 @@ struct RootView:View {
                 detail.frame(maxWidth:.infinity,maxHeight:.infinity)
             }.frame(maxHeight:.infinity)
             footer
-        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
+        }.disabled(m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }).accessibilityHidden(m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected })
+        if m.projectLayerOpen,m.section == .projects,let p=m.state.projects.first(where:{$0.id==m.selected}){
+            GeometryReader{g in
+                ZStack{
+                    Color.black.opacity(0.66).ignoresSafeArea().accessibilityHidden(true)
+                    VStack(spacing:0){
+                        HStack{Text("Project Details And Controls").font(.system(size:19,weight:.semibold));Spacer();Button("Close"){m.projectLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused).accessibilityLabel("Close Project Details")}.padding(18)
+                        Divider().overlay(P.stroke)
+                        ProjectDetail(m:m,p:p).id(p.id)
+                    }.frame(width:min(820,max(340,g.size.width-48)),height:min(760,max(350,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel("Project Details And Controls").onAppear{layerCloseFocused=true}
+                }
+            }
+        }
+        }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
         .sheet(isPresented:$m.settingsOpen){ConnectionSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
         .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
@@ -41,7 +55,7 @@ struct RootView:View {
     @ViewBuilder var detail:some View{
         switch m.section {
         case .today:TodayDetail(m:m)
-        case .projects:if let p=m.state.projects.first(where:{$0.id==m.selected}){ProjectDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"folder",title:"Select a project",detail:"Connect to a Workbench service or create a project when connected.")}
+        case .projects:EmptyPanel(icon:"folder",title:"Choose A Project",detail:"Select a project to open its details and controls.")
         case .reviews:if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
@@ -65,6 +79,7 @@ struct Sidebar:View {
 struct MiddlePane:View{
     @ObservedObject var m:WorkbenchStore
     @State private var showProject=false
+    @FocusState private var focusedProject:String?
     @State private var showReview=false
     @State private var showWorkshop=false
     var body:some View{
@@ -106,13 +121,13 @@ struct MiddlePane:View{
                 }.padding(11)
             }
             if m.link != .connected && !m.fixture{Text("No live connection. Data may be stale.").caption().padding(12)}
-        }.background(P.pane).sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
+        }.background(P.pane).onChange(of:m.projectLayerOpen){open in if !open && m.section == .projects{focusedProject=m.selected}}.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showReview){ReviewCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
     }
     func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,action:@escaping()->Void)->some View{
         Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain)
     }
     func row(_ title:String,_ sub:String,_ status:String?,_ id:String)->some View{
-        Button{m.selected=id}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).accessibilityLabel(title)
+        Button{if m.section == .projects{m.selectProject(id)}else{m.selected=id}}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).focused($focusedProject,equals:id).accessibilityLabel(title)
     }
 }
 struct TodayDetail:View {
@@ -277,7 +292,8 @@ struct WorkerPanel:View{
         if let hold=w.hold,["paused","hold_ready","resume_requested"].contains(w.phase){Text("Hold Reason: "+hold.reason).small();Text("Resume Condition: "+hold.resumeCondition).small();if hold.requiresOwnerResume==true{Text("Owner Resume Required").caption()}}
         Text(w.reporterLabel+" · "+(!m.projectActive(p) && w.phase=="running" ? "Last Reported Running · Lease Unverified":w.phase.replacingOccurrences(of:"_",with:" "))).caption()
         if m.projectActive(p),let expiry=w.leaseExpiresAt{Text("Lease expires "+Stamp.display(expiry)).caption()}
-        DisclosureGroup("Task And Evidence"){
+        VStack(alignment:.leading,spacing:7){
+            Text("Task And Evidence").font(.system(size:14,weight:.semibold))
             VStack(alignment:.leading,spacing:6){
                 Text("Task: "+w.taskId).small();Text("Run: "+w.runId+" · Generation "+String(w.generation)).small()
                 Text("Last Worker Observation: "+Stamp.display(w.lastObservedAt)).caption()
@@ -366,7 +382,6 @@ struct MilestoneRow:View {
 struct MilestoneDetail:View{
     @ObservedObject var m:WorkbenchStore
     let group:ActivityMilestone
-    @State private var historyOpen=false
     var body:some View{FlowScroll{
         let e=group.latest
         VStack(alignment:.leading,spacing:20){
@@ -388,11 +403,12 @@ struct MilestoneDetail:View{
             }.frame(maxWidth:.infinity,alignment:.leading)}
             Text((e.event.reporterLabel.map{"Reported by "+$0+". "} ?? "")+"Links and reported statuses are not independent verification.").caption()
             if group.events.count>1 || m.activityRaw{
-                DisclosureGroup(isExpanded:$historyOpen){
+                VStack(alignment:.leading,spacing:8){
+                    Text("Related History (\(group.events.count))").font(.system(size:13,weight:.semibold))
                     VStack(alignment:.leading,spacing:12){ForEach(group.events,id:\.event.id){v in
                         VStack(alignment:.leading,spacing:5){Text(Stamp.display(v.event.createdAt)+" · "+v.event.type).caption();Text(v.event.summary).small();if !v.event.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(v.event.evidenceUrl)}}}.frame(maxWidth:.infinity,alignment:.leading)
                     }}.padding(.top,8)
-                }label:{Text("Related history (\(group.events.count))").font(.system(size:13,weight:.semibold))}
+                }
             }
         }.padding(28).frame(maxWidth:.infinity,alignment:.leading)
     }}
@@ -424,7 +440,7 @@ struct CaptureDetail:View{
 }
 struct SheetShell<Content:View>:View{
     let title:String;let help:String;@ViewBuilder var content:()->Content
-    var body:some View{VStack(alignment:.leading,spacing:15){Text(title).font(.system(size:24,weight:.semibold));Text(help).small().fixedSize(horizontal:false,vertical:true);content()}.padding(24).frame(width:500).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)}
+    var body:some View{VStack(alignment:.leading,spacing:12){Text(title).font(.system(size:24,weight:.semibold));Text(help).small().fixedSize(horizontal:false,vertical:true);ScrollView{VStack(alignment:.leading,spacing:15){content()}.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)}}.padding(24).frame(width:500).frame(maxHeight:640).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)}
 }
 struct ConnectionSheet:View{
     @ObservedObject var m:WorkbenchStore
