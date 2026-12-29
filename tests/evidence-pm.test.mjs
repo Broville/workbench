@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
 import {applyReport} from "../core/report.mjs";
 import {evidenceCandidate} from "../core/pm-review.mjs";
+import {commandDeck} from "../core/command-deck.mjs";
 const now="2026-06-01T00:00:00.000Z",source="https://github.com/example/atlas",head="a".repeat(40),proof="https://example.test/fictional-audit";
 const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now});
 const grant={id:"audit-fixture",label:"Fictional Auditor",projects:["atlas"],types:["issue.adapter","worker.lifecycle","pm.showcase","pm.observe","pm.merge_scope","pm.evidence_scope"],workstreams:[]};
@@ -28,7 +29,7 @@ const scope=(s,type="pm.evidence_scope",extra={})=>{const r=s.pmReviews.at(-1);r
 test("exact no-code review permits verified provider closure but never merge or release",async()=>{
  let s=await selected();s=(await lookup(s)).state;assert.throws(()=>act(s,"pm.publish",pub(s,{mergeAfterPM:true})),/no merge/);
  assert.throws(()=>act(s,"pm.publish",pub(s,{evidenceUrl:"https://example.test/wrong"})),/terminal success/);
- s=act(s,"pm.publish",pub(s));const r=s.pmReviews[0];assert.equal(r.candidateType,"evidence_only");assert.equal(r.evidenceManifest.source.sourceRevision,head);assert.equal(r.evidenceManifest.worker.terminal.evidenceUrl,proof);
+ s=act(s,"pm.publish",pub(s));const r=s.pmReviews[0];assert.equal(r.candidateType,"evidence_only");assert.equal(r.evidenceManifest.source.sourceRevision,head);assert.equal(r.evidenceManifest.worker.terminal.evidenceUrl,proof);assert.equal(commandDeck(s).attention.find(a=>a.targetId===r.id).actionLabel,"Open Showcase");const stale=structuredClone(s);stale.projects[0].worker.terminal.evidenceUrl="https://example.test/other";assert.equal(commandDeck(stale).attention.find(a=>a.targetId===r.id).actionLabel,"Review Stale Candidate");
  await assert.rejects(scope(s),/No exact/);await assert.rejects(lookup(s,{},"closed","early-close"),/approved current/);
  s=decision(s);assert.equal(s.pmReviews[0].decision.closureAuthorized,true);assert.equal(s.pmReviews[0].decision.mergeAuthorized,false);
  await assert.rejects(scope(s,"pm.merge_scope",{prUrl:"https://github.com/example/atlas/pull/1"}),/merge scope/);

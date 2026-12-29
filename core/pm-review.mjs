@@ -56,6 +56,11 @@ function evidenceCurrent(s,p,i,r,e=i.external){
  const m=r.evidenceManifest;
  return !!m&&evidenceOnlyScope(i)&&e?.provider==="github"&&!!e.noCode&&!e.prUrl&&!e.prHead&&!e.checksUrl&&!p.queueControl?.activeBatch&&!i.batchRootId&&validTerminal(p,i)&&equal(m.approvedDraft,approvedBinding(i))&&equal(m.source,e.noCode)&&equal(m.worker,terminalBinding(p))&&m.evidenceUrl===p.worker.terminal.evidenceUrl&&r.evidenceUrl===m.evidenceUrl&&equal(r.artifactIds,m.artifacts.map(a=>a.id))&&r.candidate===evidenceCandidate(e,p.worker,r.revision);
 }
+// Owner-facing attention projection must recognize evidence-only candidates using
+// the same immutable source, approved-draft and worker checks as the approval gate.
+export function evidenceCandidateCurrent(s,p,i,r){
+ return !!p&&!!i&&evidenceType(r)&&i.projectId===p.id&&r.projectId===p.id&&r.issueId===i.id&&p.queueControl?.activeIssueId===i.id&&i.status==="open"&&!p.shelfRequested&&p.status!=="shelved"&&sameTarget(p,i)&&i.pm?.id===r.id&&i.pm?.revision===r.revision&&i.pm?.candidate===r.candidate&&r.source?.externalId===i.external?.externalId&&r.source?.repositoryId===i.external?.repositoryId&&equal(r.source?.target,i.target)&&evidenceCurrent(s,p,i,r);
+}
 const sourceMatches=(s,p,i,r,e=i.external)=>r.source.externalId===e?.externalId&&(r.source.provider!=="github"||r.source.repositoryId===e?.repositoryId)&&r.source.provider===e?.provider&&equal(r.source.target,i.target)&&(evidenceType(r)?evidenceCurrent(s,p,i,r,e):r.source.prUrl===(e.prUrl??"")&&(r.source.provider!=="github"||r.candidate===e.prHead));
 const current=(s,p,i,r)=>{active(p,i);if(!r||i.pm?.id!==r.id||i.pm?.revision!==r.revision||i.pm?.candidate!==r.candidate||i.pm?.status!==r.status||!sameTarget(p,i)||!sourceMatches(s,p,i,r)||!batchCurrent(s,p,r))fail("Candidate is stale or superseded",409);return r};
 const findPM=(s,id)=>{const r=(s.pmReviews||[]).find(x=>x.id===id);if(!r)fail("PM Testing review not found",404);return r};

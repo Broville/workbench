@@ -312,6 +312,7 @@ import UniformTypeIdentifiers
             guard let audit=m.state.pmReviews?.first(where:{$0.evidenceOnly}),let manifest=audit.evidenceManifest else{fatalError("native evidence-only fixture missing")}
             verify(audit.candidate.hasPrefix("evidence:") && audit.source.prUrl.isEmpty && audit.source.checksUrl.isEmpty && audit.checks.isEmpty && manifest.worker.terminal.outcome=="succeeded" && audit.markdown.contains("No Repository Changes"),"native evidence-only candidate, source, terminal and copyable content")
             verify(PMReviewDetail(m:m,r:audit).actionable,"native evidence-only exact candidate actionable")
+            verify(m.attention.first(where:{$0.targetId==audit.id})?.actionLabel=="Open Showcase","native evidence-only attention does not mislabel current candidate as stale")
             let auditAccepted=await m.write("pm.decide",["projectId":audit.projectId,"issueId":audit.issueId,"id":audit.id,"revision":audit.revision,"candidate":audit.candidate,"outcome":"approved","grade":"A","notes":"Fictional findings accepted","artifactIds":[String]()])
             await m.refresh()
             let acceptedAudit=m.state.pmReviews?.first(where:{$0.id==audit.id})
