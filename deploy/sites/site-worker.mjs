@@ -1,3 +1,5 @@
+import {ensureCanary} from "./canary.mjs";
+import {reviewIdentifiers,lookupReview} from "../../server/review-ids.mjs";
 import {createWorker} from "../../server/worker.mjs";
 import {SqlStore,actionSelectors,reportSelectors} from "../../server/store.mjs";
 import {AttachmentStore} from "../../server/attachments.mjs";
@@ -10,8 +12,8 @@ const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const key=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const validKey=(id)=>typeof id==="string"&&key.test(id);
-const scopeTypes=["progress","event","review.request","worker.lifecycle","issue.adapter","issue.order","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.observe","question.observe","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"];
-const artifactKinds=["review","pm_showcase","guide_capture","issue_draft"];
+const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.observe","question.observe","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"];
+const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture"];
 const shape=(properties,required=Object.keys(properties))=>({type:"object",properties,required,additionalProperties:false});
 const str={type:"string"},obj={type:"object",additionalProperties:true};
 const tool=(name,description,inputSchema)=>({name,description,inputSchema});
@@ -19,6 +21,9 @@ const tools=[
  tool("list_projects","List projects in this separate private workspace, including whether the owner enabled agent access. No external actions.",shape({})),
  tool("get_project","Read current project, issue queue, reviews, decisions, evidence and worker status only for an explicitly enabled project.",shape({projectId:str})),
  tool("request_issue","Record the owner's explicit request from this conversation as an immutable intake/draft, without approving or creating an external issue.",shape({projectId:str,sourceId:str,text:str})),
+ tool("capture_note","Save an explicitly owner-requested chat/voice note within an enabled project; does not create an issue.",shape({projectId:str,sourceId:str,text:str,channel:str,artifactIds:{type:"array",items:str}},["projectId","sourceId","text","channel"])),
+ tool("lookup_review","Resolve a case-insensitive short review identifier or exact unambiguous current title in an enabled project. Reference only; not approval authority.",shape({projectId:str,reference:str})),
+ tool("list_notes","Read saved notes only for an explicitly enabled project.",shape({projectId:str})),
  tool("report_project","Send a source-scoped report/verified provider receipt. An exact issue reservation grants only one provider-create attempt after owner draft approval. Never invent evidence. Any external action requires its own authorization.",shape({report:obj})),
  tool("prepare_attachments","Prepare private agent evidence for an enabled project; exact PM/Guide/draft/review source scope required.",shape({key:str,scope:obj,files:{type:"array",items:obj}})),
  tool("upload_chunk","Upload one exact base64 chunk (46,080 raw bytes; last shorter).",shape({setId:str,fileId:str,index:{type:"integer"},base64:str})),
@@ -55,18 +60,21 @@ async function report(db,p){
  for(let attempt=0;attempt<3;attempt++){
   const g=await grant(db,p?.projectId),current=await g.store.readMutation(reportSelectors(p,g.grant));if(!await access(db,current.projects.find(x=>x.id===p.projectId)))fail("Agent grant changed",403);const applied=await applyReport(current,p,g.grant);
   if(applied.readOnly||applied.receipt.duplicate)return applied.receipt;
-  if(await g.store.commit(current,applied.state))return applied.receipt;
+  if(await g.store.commit(current,applied.state,{agentGrant:{projectId:p.projectId,identityKey:identityKey(g.p)}}))return applied.receipt;
  }
  fail("Concurrent update; retry same report ID",409);
 }
 async function intake(db,a){
  const g=await grant(db,a.projectId);const action={type:"intake.request",payload:{projectId:a.projectId,channel:"chat",sourceId:a.sourceId,text:a.text}};
- for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v))return {revision:v.revision,intakes:(v.intakes||[]).filter(x=>x.source.sourceId===a.sourceId),issues:(v.issues||[]).filter(x=>x.requestId==="chat:"+a.sourceId)}}fail("Concurrent update; retry exact source ID",409);
+ for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,intakes:(v.intakes||[]).filter(x=>x.source.sourceId===a.sourceId),issues:(v.issues||[]).filter(x=>x.requestId==="chat:"+a.sourceId)}}fail("Concurrent update; retry exact source ID",409);
 }
 async function invoke(db,name,a){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
  if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,agentEnabled:await access(db,p)})))}}
- if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=presentState(s),projectId=p.id;return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)]))}}
+ if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id;return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)]))}}
+ if(name==="lookup_review"){const {s,p}=await grant(db,a.projectId);return lookupReview(db,s,p.id,a.reference)}
+ if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id)}}
+ if(name==="capture_note"){const g=await grant(db,a.projectId);if(!["chat","voice"].includes(a.channel))fail("Agent must identify chat or voice source");const action={type:"capture.create",payload:{projectId:a.projectId,sourceId:a.sourceId,channel:a.channel,text:a.text,artifactIds:a.artifactIds||[]}};for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,note:v.captures.find(c=>c.id==="note:"+a.sourceId)}}fail("Concurrent update; retry exact capture source",409)}
  if(name==="request_issue")return intake(db,a);
  if(name==="report_project")return report(db,a.report);
  const store=new AttachmentStore(db);
@@ -101,12 +109,16 @@ async function mcp(request,db,email){
   const out=await invoke(db,q.params.name,q.params.arguments??{});return rpc(id,{content:[{type:"text",text:JSON.stringify(out)}]});
  }catch(e){return rpc(id,{isError:true,content:[{type:"text",text:e instanceof APIError?e.message:"Operation failed"}]})}
 }
-export function createSiteWorker({ownerEmail,sourceCommit,assets}){
+export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null}){
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!(/^[a-f0-9]{40}$/.test(sourceCommit)))throw Error("Private Site owner and source config required");
  const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null});
  return {async fetch(request,env){
   try{
    const url=new URL(request.url);
+   if(canary){
+    if(url.pathname==="/mcp")return json({error:"Canary has no agent or provider execution authority"},403);
+    if(url.pathname.startsWith("/api/")){if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);const seed=await ensureCanary(env.DB,canary,sourceCommit);if(url.pathname==="/api/site/provenance")return json({...seed,workspace:"disposable-canary",storage:"D1",agentAccess:"disabled",providerExecution:"disabled"});if(url.pathname==="/api/site/agent-access"&&request.method!=="GET")return json({error:"Canary agent grants disabled"},403)}
+   }
    if(url.pathname==="/mcp")return await mcp(request,env.DB,ownerEmail);
    if(url.pathname==="/api/site/provenance"||url.pathname==="/api/site/agent-access"){
     if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);

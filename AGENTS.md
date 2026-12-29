@@ -1,0 +1,9 @@
+# Workbench Agent And Contributor Guidance
+
+- Use the exact user-approved issue as scope. Preserve current main, contributor work, and separate project ownership. Draft approval and PM Testing are the only routine owner gates.
+- Assess reusable Workbench skill impact on every issue/PR. If material, link a separate issue and PR in [Broville Skills](https://github.com/Broville/skills), with its own owner draft approval and PM Testing; validate against current behavior. Work in parallel where safe. Record no skill impact when appropriate. Never duplicate work, overwrite another contributor branch, or merge without its exact approval.
+- Build an exact candidate, use the isolated private synthetic Canary for hands-on PM Testing, and present a direct link, PR, candidate, per-issue changes and acceptance/test expectations, checks and limitations. A changed candidate requires new exact PM approval.
+- Related approved issues can share a compatible batch with explicit membership and one worker, one PR, per-issue acceptance and closure. Preserve granular commits and separate incompatible issues.
+- **Workbench only:** after exact PM approval and ordinary verified merge, deploy latest verified main, including collaborator changes. Verify source, persistent private data, owner permissions and release health, retain last-known-good immutable rollback. Do not apply this release authority to any other project.
+- After verified merge and safe deployment, clean only the owned merged feature branch when authorized: check exact tip, no unique commits and no protected/shared or outstanding PR use. Never force a merge or delete another contributor branch. Stop if any check cannot be verified.
+- See [delivery](docs/delivery.md), [hosting](docs/sites-hosting.md), [pipeline](docs/pipeline.md) and [deployment](docs/deployment.md). No private identities, credentials or real workspace artifacts in the public repo.

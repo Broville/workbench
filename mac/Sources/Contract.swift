@@ -12,10 +12,11 @@ struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let ge
 struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
 enum ProjectLanes {
     static let order=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"]
-    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Me";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
-struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?}
+struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
+struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
@@ -23,7 +24,11 @@ struct IssueApproval:Codable,Equatable {let draftRevision:Int;let approvedAt:Str
 struct IssueReceipt:Codable,Equatable {let observedAt:String;let source:String;let evidenceUrl:String?}
 struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt;var prHead:String?=nil}
 struct ManagedIssueTarget:Codable,Equatable{let identity:ProjectIdentity;let sourceUrl:String}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil}
+struct AdoptionEvidence:Codable,Equatable {let number:Int;let handoffUrl:String;let handoffNote:String;let external:ExternalIssue?;let observedAt:String?;let priorWork:AdoptionPriorWork?;let priorReview:AdoptionPriorReview?;let priorChecks:[AdoptionPriorCheck]?}
+struct AdoptionPriorCheck:Codable,Equatable {let label:String;let candidate:String;let status:String;let required:Bool;let evidenceUrl:String}
+struct AdoptionPriorWork:Codable,Equatable {let status:String;let candidate:String?;let summary:String;let evidenceUrl:String}
+struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:String;let summary:String;let evidenceUrl:String}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil
@@ -52,16 +57,16 @@ struct VisualRating:Codable,Equatable {let optionId:String;var grade:String;var 
 struct RatingDraft:Codable,Equatable {let ratings:[VisualRating];let optionId:String;let notes:String;let savedAt:String}
 struct PrivateArtifactBinding:Codable,Equatable,Identifiable {let id:String;let name:String;let mime:String;let size:Int;let sha256:String;let width:Int?;let height:Int?;let verified:Bool}
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String;var ratings:[VisualRating]?=nil}
-struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil}
-struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
+struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil;var displayId:String?=nil}
+struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String;var channel:String?=nil;var sourceId:String?=nil;var artifactIds:[String]?=nil}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
-struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetId:String;let projectId:String;let title:String;let kind:String;let actionLabel:String;let createdAt:String
+struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetId:String;let projectId:String;let title:String;let kind:String;let actionLabel:String;let createdAt:String;var displayId:String?=nil
     var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}
 }
 struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
 struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction]}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {
@@ -121,8 +126,9 @@ struct APIClient {
         return r
     }
     func fetch()async throws->WorkbenchState{try await decode(request(base.endpoint("state")))}
-    func action(revision:Int,type:String,payload:[String:Any])async throws->WorkbenchState{
-        let data=try JSONSerialization.data(withJSONObject:["revision":revision,"type":type,"payload":payload])
+    func action(revision:Int,type:String,payload:[String:Any],guardToken:String?=nil,actionId:String?=nil)async throws->WorkbenchState{
+        var input:[String:Any]=["revision":revision,"type":type,"payload":payload];if let guardToken,let actionId{input["guardToken"]=guardToken;input["actionId"]=actionId}
+        let data=try JSONSerialization.data(withJSONObject:input)
         return try await decode(request(base.endpoint("actions"),method:"POST",body:data))
     }
     func decode(_ r:URLRequest)async throws->WorkbenchState{

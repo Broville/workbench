@@ -52,3 +52,30 @@
 .project-lane{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}.project-lane .lane-heading{grid-column:1/-1}
 .project-card{margin:0;min-width:0}.project-card h2{font-size:1.05rem!important}.project-details{margin-top:10px}.project-details>summary{cursor:pointer;min-height:44px;color:var(--muted);font-weight:650}.project-details[open]>summary{margin-bottom:12px}
 @media(max-width:640px){.project-lane{grid-template-columns:1fr}.project-card{padding:14px}}
+
+/* GH22: one responsive detail layer, separate from the existing mutation form. */
+.project-card{cursor:pointer}.project-title-button{background:transparent!important;border:0;padding:0;min-height:44px;color:var(--ink);font:inherit;text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}.project-title-button:hover{color:var(--accent)}
+#detail-layer{width:min(820px,calc(100vw - 40px));max-height:calc(100dvh - 40px);overflow:hidden;margin:auto;color:var(--ink)}
+#detail-layer[open] .layer-inner{display:flex;flex-direction:column;max-height:calc(100dvh - 42px);min-height:0}
+.layer-inner>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);flex:none;background:var(--surface)}
+.layer-inner>header h2{margin:0;font-size:1.3rem;overflow-wrap:anywhere}
+#detail-content{overflow:auto;overscroll-behavior:contain;min-height:0;padding:20px 24px 26px;overflow-wrap:anywhere}
+.project-layer-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.project-layer-heading h3{font-size:1.55rem;margin:0}.layer-section{padding-top:15px;margin-top:16px;border-top:1px solid var(--line)}.layer-section h3{margin:0 0 10px;font-size:1.05rem}.layer-section .row-list{border-top:0}.milestone-detail{padding:0!important;border:0!important}.milestone-raw h3{padding:14px 0 8px}.milestone .text-button{min-height:44px}.layer-inner button:focus-visible{outline-offset:2px}
+body:has(dialog[open]){overflow:hidden}
+@media(max-width:1024px){#detail-layer{width:min(780px,calc(100vw - 28px));max-height:calc(100dvh - 28px)}#detail-layer[open] .layer-inner{max-height:calc(100dvh - 30px)}}
+@media(max-width:600px){#detail-layer{width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}#detail-layer[open] .layer-inner{height:100%;max-height:100%}.layer-inner>header{padding:14px 16px}.layer-inner>header h2{font-size:1.12rem}#detail-content{padding:16px 16px calc(24px + env(safe-area-inset-bottom));flex:1}.project-layer-heading h3{font-size:1.32rem}#dialog[open]{max-height:calc(100dvh - 12px);width:calc(100vw - 12px)}#dialog .dialog-inner>header{position:sticky;top:0;background:var(--surface);z-index:1;padding:6px 0}}
+
+.brand{font-size:1.32rem;align-items:center}.mobile-brand{font-size:1.12rem}
+
+#settings-desktop{display:flex;min-height:44px;width:100%;justify-content:flex-start;margin-bottom:9px}#settings-mobile{display:none;font-size:1.25rem}.topbar{justify-content:flex-end}@media(max-width:780px){#settings-mobile{display:inline-flex}.topbar{justify-content:space-between}.mobile-nav .nav-item{white-space:normal;text-align:center;line-height:1.1}}
+
+/* Approved D4 bitmap: fixed neutral foreground, selected accent alpha layer. */
+.brand-mark{position:relative;display:inline-block;flex:none;width:38px;height:38px;border-radius:0;background:none}
+.brand-mark img,.brand-mark .brand-accent{position:absolute;inset:0;width:100%;height:100%;border-radius:0;background:none}
+.brand-mark img{z-index:1;object-fit:contain}
+.brand-mark .brand-accent{background:var(--accent);mask-image:url('/assets/workbench-icon-accent.png');mask-size:contain;mask-repeat:no-repeat;mask-position:center;-webkit-mask-image:url('/assets/workbench-icon-accent.png');-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center}
+.mobile-brand .brand-mark{width:31px;height:31px}
+@supports not (mask-image:url('/assets/workbench-icon-accent.png')){.brand-mark img,.brand-mark .brand-accent{display:none}.brand-mark{background:var(--brand-fallback,url('/assets/workbench-icon.png')) center / contain no-repeat}}
+:root[data-accent=blue]{--brand-fallback:url('/assets/workbench-icon-blue.png')}
+:root[data-accent=sage]{--brand-fallback:url('/assets/workbench-icon-sage.png')}
+:root[data-accent=amber]{--brand-fallback:url('/assets/workbench-icon-amber.png')}

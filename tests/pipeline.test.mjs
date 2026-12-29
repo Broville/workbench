@@ -156,3 +156,9 @@ test("explicit legacy source marker is receipt-only, never a fresh provider POST
  const r=actual(i,9,{marker:x.legacyMarker,body:i.body+"\n\n"+x.legacyMarker});
  s=(await send(s,i,"lookup","verified-legacy",{receipt:r})).state;assert.equal(s.issues[0].status,"open");assert.equal(s.issues[0].attempt,undefined);assert.equal(s.issues[0].external.number,9);
 });
+test("structured Markdown keeps one authored Acceptance Criteria and short input remains proportional",()=>{
+ const s=base(),p=s.projects.find(x=>x.identity),raw="# Improve Search\n\n## Goal\nRetain [source](https://example.com).\n\n## Acceptance Criteria\n- [ ] Exact matching\n- [ ] Clear state";
+ const made=applyAction(s,{type:"intake.request",revision:s.revision,payload:{projectId:p.id,channel:"workbench",sourceId:"structured-source",text:raw}}),draft=made.issues.find(x=>x.requestId==="workbench:structured-source");
+ assert.equal(draft.title,"Improve Search");assert.equal((draft.body.match(/^## Acceptance/gm)||[]).length,1);assert.ok(draft.body.includes("- [ ] Exact matching"));assert.ok(draft.body.includes("[source](https://example.com)"));
+ const short=applyAction(made,{type:"intake.request",revision:made.revision,payload:{projectId:p.id,channel:"workbench",sourceId:"brief-source",text:"Improve text spacing"}}).issues.find(x=>x.requestId==="workbench:brief-source");assert.ok(short.body.includes("Acceptance Criteria"));assert.ok(!short.body.includes("Current Behavior"));
+});

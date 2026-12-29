@@ -5,6 +5,7 @@ mkdir -p build/Workbench.app/Contents/MacOS build/Workbench.app/Contents/Resourc
 swiftc -O -parse-as-library -swift-version 5 Sources/*.swift -framework AppKit -framework SwiftUI -o build/Workbench.app/Contents/MacOS/Workbench
 cp Info.plist build/Workbench.app/Contents/Info.plist
 if [[ -f ../web/assets/workbench-icon.png ]]; then
+  cp ../web/assets/workbench-icon-accent.png ../web/assets/workbench-icon-neutral.png build/Workbench.app/Contents/Resources/
   mkdir -p build/Workbench.iconset
   for n in 16 32 128 256 512; do
     sips -z "$n" "$n" ../web/assets/workbench-icon.png --out "build/Workbench.iconset/icon_${n}x${n}.png" >/dev/null

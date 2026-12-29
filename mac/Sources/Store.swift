@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
     var id:String{rawValue}
     var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
@@ -16,6 +16,8 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var token=""
     @Published var section:Section = .today
     @Published var selected:String?
+    @Published var projectLayerOpen=false
+    @Published var reviewLayerOpen=false
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
     @Published var showConflict=false
@@ -26,6 +28,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw).filter{g in activityQuery.isEmpty || g.events.contains{e in [e.event.summary,e.event.evidenceUrl,e.title,e.project,e.status].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery)}}}
 
     private var sessionDrafts:[String:[String:String]]=[:]
+    private var pendingMutationIDs:[String:String]=[:]
     func savedDraft(_ key:String)->[String:String]{sessionDrafts[baseURL+"|"+key] ?? [:]}
     func stageDraft(_ key:String,_ value:[String:String]){sessionDrafts[baseURL+"|"+key]=value}
     func clearDraft(_ key:String){sessionDrafts.removeValue(forKey:baseURL+"|"+key)}
@@ -55,30 +58,30 @@ enum LinkState {case disconnected,connecting,connected,failed}
         for r in pending{result.append(CommandAttention(id:"r:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"visual",actionLabel:"Compare Options",createdAt:""))}
         return result
     }
-    func openAttention(_ a:CommandAttention){if a.kind=="issue_draft"{selectIssues(a.projectId)}else{selectReview(a.targetId)}}
+    func openAttention(_ a:CommandAttention){selectReview(a.targetId)}
     func nextAction(_ id:String)->CommandProjectAction?{state.commandDeck?.projectActions.first{$0.projectId==id}}
     var pendingPM:[PMReview]{(state.pmReviews ?? []).filter{$0.status=="pending"}}
     var pendingQuestions:[StructuredQuestion]{(state.questions ?? []).filter{$0.status=="pending"}}
-    var pendingCount:Int{attention.filter{$0.kind != "issue_draft"}.count}
+    var pendingCount:Int{attention.count}
     var firstReviewId:String?{pendingPM.first?.id ?? pendingQuestions.first?.id ?? pending.first?.id ?? state.pmReviews?.first?.id ?? state.questions?.first?.id ?? state.reviews.first?.id}
     var pending:[Review]{state.reviews.filter{$0.status=="pending"}}
     var running:[Workstream]{state.workstreams.filter{$0.status=="running" && !$0.stale}}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
-    func changeSection(_ s:Section){section=s;selected=nil
+    func changeSection(_ s:Section){projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
         switch s{case .reviews:selected=firstReviewId;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
-    func selectReview(_ id:String){section = .reviews;selected=id}
-    func selectProject(_ id:String){section = .projects;selected=id}
-    func selectIssues(_ id:String){section = .issues;selected=id}
+    func selectReview(_ id:String){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=id}
+    func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
+    func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
     func client()throws->APIClient{APIClient(base:try APIEndpoint(baseURL),token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
-        if base != baseURL || bearer != token{sessionDrafts.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil
+        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
+        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false;reviewLayerOpen=false
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }
@@ -96,11 +99,29 @@ enum LinkState {case disconnected,connecting,connected,failed}
             if updated != state{state=updated;repairSelection()};lastSynced=Date();if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
         }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
     }
-    func write(_ type:String,_ payload:[String:Any])async->Bool {
+    func guardKey(_ type:String,_ p:[String:Any])->String?{
+        let id=p["id"] as? String ?? "",project=p["projectId"] as? String ?? "",issue=p["issueId"] as? String ?? ""
+        if type=="project.create"{return "create"};if type=="project.update"{return "project-edit:"+id}
+        if ["project.shelf","project.unshelf","worker.control"].contains(type){return "project-life:"+(id.isEmpty ? project:id)}
+        if type.hasPrefix("queue."){return "queue:"+project}
+        if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}
+        if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if type=="workstream.update"{return "workstream:"+id}
+        if type=="review.workshop_save"{let k="review:workshop:"+(p["draftId"] as? String ?? "");return state.actionGuards?[k] != nil ? k:"project-source:"+project}
+        if type.hasPrefix("review.") && type != "review.create"{return "review:"+id}
+        if type.hasPrefix("guide."){return "guide:"+project};if type.hasPrefix("adapter."){return "adapter:"+project}
+        if ["capture.create","event.record"].contains(type) && project.isEmpty{return "unassigned"}
+        return project.isEmpty ? nil:"project-source:"+project
+    }
+    func guardFor(_ type:String,_ p:[String:Any])->String?{guard let k=guardKey(type,p) else{return nil};return state.actionGuards?[k]}
+    func write(_ type:String,_ payload:[String:Any],precondition:String?=nil)async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
-        do{let updated=try await client().action(revision:state.revision,type:type,payload:payload);guard generation==g else{return false}
+        let token=precondition ?? guardFor(type,payload)
+        let key=(try? JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"precondition":token ?? ""],options:.sortedKeys)).flatMap{String(data:$0,encoding:.utf8)} ?? UUID().uuidString
+        let actionId=token.map{_ in pendingMutationIDs[key] ?? UUID().uuidString};if let actionId{pendingMutationIDs[key]=actionId}
+        do{let updated=try await client().action(revision:state.revision,type:type,payload:payload,guardToken:token,actionId:actionId);guard generation==g else{return false}
+            pendingMutationIDs.removeValue(forKey:key)
             state=updated;lastSynced=Date();message="Saved · revision \(updated.revision)";repairSelection();return true
         }catch APIError.conflict(_,let detail){
             if generation==g{
@@ -120,7 +141,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         switch section{
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
             case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
-            case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}){selected=firstReviewId}
+            case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}) && !(state.issues ?? []).contains(where:{$0.id==selected}){selected=firstReviewId;reviewLayerOpen=false}
             case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
             case .today:break

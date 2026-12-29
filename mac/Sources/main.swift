@@ -5,10 +5,20 @@ import UniformTypeIdentifiers
 @MainActor func verify(_ result:@autoclosure()->Bool,_ label:String){
     guard result() else{fputs("FAIL: \(label)\n",stderr);exit(1)};print("PASS: \(label)")
 }
+@MainActor func writeProof(_ data:Data,_ name:String){
+    let directory=URL(fileURLWithPath:"proofs",isDirectory:true)
+    let path=directory.appendingPathComponent(name+".png")
+    do{
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        try data.write(to:path,options:.atomic)
+        let saved=try Data(contentsOf:path)
+        verify(saved==data && NSBitmapImageRep(data:saved) != nil,"Native proof raster written and decoded: "+name)
+    }catch{fatalError("Unable to save native proof "+name+": "+error.localizedDescription)}
+}
 @MainActor func render<V:View>(_ v:V,_ name:String,_ w:CGFloat,_ h:CGFloat){
     let renderer=ImageRenderer(content:v.frame(width:w,height:h).environment(\.proofRender,true).environment(\.colorScheme,.dark));renderer.scale=1.5
     guard let im=renderer.nsImage,let tiff=im.tiffRepresentation,let rep=NSBitmapImageRep(data:tiff),let data=rep.representation(using:.png,properties:[:]) else{fatalError("render failed")}
-    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    writeProof(data,name)
     print("Rendered \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
 }
 // Capture the actual AppKit-hosted SwiftUI controls and ScrollView, not ImageRenderer placeholders.
@@ -32,7 +42,7 @@ import UniformTypeIdentifiers
         }
     }
     verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
-    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    writeProof(data,name)
     print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
     window.orderOut(nil);window.contentView=nil;window.close()
 }
@@ -40,13 +50,14 @@ import UniformTypeIdentifiers
     let m=WorkbenchStore(fixture:true)
     render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
     m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
-    m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900)
+    m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900);if let id=m.selected{m.selectProject(id);render(RootView(m:m),"03b-Project-Details-FIXTURE",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
     m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
-    m.changeSection(.reviews);render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
+    m.changeSection(.reviews);if let id=m.selected{m.selectReview(id)};render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
     print("Generic fixture views only; no live source, write or visible native window.")
 }
 @MainActor func coreTests(){
+    verify(WorkbenchBrandMark.asset("workbench-icon-accent") != nil && WorkbenchBrandMark.asset("workbench-icon-neutral") != nil,"Approved D4 native raster masks bundled and decoded")
     let ep=try! APIEndpoint("http://127.0.0.1:8765")
     verify(ep.endpoint("state").absoluteString=="http://127.0.0.1:8765/api/state","loopback API route")
     verify((try? APIEndpoint("http://example.com"))==nil,"unencrypted remote not accepted")
@@ -74,7 +85,10 @@ import UniformTypeIdentifiers
     verify(ActivityProjection.groups(m.state,raw:true).count==4,"raw mode preserves every event")
     m.changeSection(.activity);verify(m.selected==groups.first?.id,"activity selects most recent milestone");m.activityRaw=true;verify(m.activityMilestones.count==4,"raw history toggle");m.activityRaw=false;verify(m.activityMilestones.count==3,"milestone toggle restores grouping")
 
-    m.changeSection(.projects);verify(m.selected=="p1","default project selection")
+    m.changeSection(.projects);verify(m.selected=="p1" && !m.projectLayerOpen,"default project selection preserves list")
+    m.selectProject("p1");verify(m.projectLayerOpen && m.selected=="p1","open project layer on exact selected identity")
+    m.projectLayerOpen=false;verify(m.section == .projects && m.selected=="p1","close project layer preserves selection")
+    m.selectProject("p1");m.selectIssues("p1");verify(!m.projectLayerOpen && m.section == .issues,"navigation from project dismisses layer")
     m.selectReview("r2");verify(m.section == .reviews && m.selected=="r2","review navigation")
     let real=WorkbenchStore();verify(real.link == .disconnected && !real.writable && real.state.projects.isEmpty,"production starts empty and disconnected")
     print("No network, secret storage, or writes in core test.")
@@ -129,9 +143,9 @@ import UniformTypeIdentifiers
     do{try process.run();process.waitUntilExit();verify(process.terminationStatus==0,"Actual scoped fictional adapter follow-up "+mode)}catch{fatalError("Fixture adapter: "+error.localizedDescription)}
 }
 @MainActor func liveProofs(_ base:String)async {
+    render(VStack(spacing:16){ForEach(["violet","blue","sage","amber"],id:\.self){name in HStack(spacing:16){Text(name.capitalized).frame(width:80,alignment:.leading);ForEach([CGFloat(24),31,38],id:\.self){size in WorkbenchBrandMark(accent:P.accentColor(name),size:size)}}}}.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text),"Approved-D4-Native-Accent-Fixture",440,270)
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
-    try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
     m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
     if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
@@ -154,8 +168,7 @@ import UniformTypeIdentifiers
             }
         }
         if let capId=r.pages(screen:screen,mode:"Full",orientation:"landscape").first?.id,let capture=index.captures[capId],let assetID=g.assets?[capture.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}),let image=NSImage(data:try await c.privateArtifact(binding)){
-            try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
-            await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
+                    await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
         }
         guard let old=g.archives.first(where:{$0.complete && $0.id != r.id}) else{fatalError("Missing archived release")}
         let saved=try await c.guide(p.id,archive:old.id);verify(saved.mode=="historical" && saved.selectedArchive==old.id,"Native historical archive distinct from current")
@@ -182,8 +195,12 @@ import UniformTypeIdentifiers
     let second=WorkbenchStore();await second.configure(base,"")
     let decided=await m.write("review.decide",["id":r.id,"optionId":option.id,"grade":"A-","notes":"Native integration fixture only"])
     verify(decided && m.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","actual decision POST")
-    let conflict=await second.write("capture.create",["text":"Stale client must not save","projectId":NSNull()])
-    verify(!conflict && second.showConflict && !second.state.captures.contains{$0.text=="Stale client must not save"} && second.state.revision==m.state.revision,"409 refresh without retry or stale write")
+    let conflict=await second.write("review.decide",["id":r.id,"optionId":option.id,"grade":"F","notes":"Stale choice"])
+    verify(!conflict && second.showConflict && second.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","Changed exact target fails without overwrite")
+    let third=WorkbenchStore();await third.configure(base,"")
+    let later=await m.write("capture.create",["text":"Native unrelated update","projectId":NSNull()])
+    let independent=await third.write("capture.create",["text":"Native independently unchanged target","projectId":NSNull()])
+    verify(later && independent && third.state.captures.contains{$0.text=="Native independently unchanged target"},"Unrelated revisions reconcile unchanged exact action")
     let project=await m.write("project.create",["name":"Native fixture project","description":"Test","objective":"Test","sourceUrl":""])
     verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
     guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
@@ -314,7 +331,7 @@ import UniformTypeIdentifiers
     }
     if let fixtureWorker=m.state.projects.first(where:{$0.id=="forge" && $0.worker != nil}){
         m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
-        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id,"actual native hidden worker project layout and identity")
+        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id && m.projectLayerOpen,"actual native hidden worker project layer and identity")
     }
     if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
     if let r=m.state.reviews.first(where:{$0.mode=="workshop"}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}

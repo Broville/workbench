@@ -103,6 +103,7 @@ extension APIClient {
         guard !started && !busy else{return};for f in values{guard files.count<5,files.reduce(0,{$0+$1.bytes.count})+f.bytes.count<=20*1024*1024 else{message="Maximum five files and 20 MiB total";return};files.append(f)}
         message=""
     }
+    func resetAfterSave(){guard !busy else{return};files=[];message="";started=false;key=UUID().uuidString;scope=nil;set=nil;sealed=nil}
     func remove(_ id:UUID){if !started && !busy{files.removeAll{$0.id==id}}}
     func seal(_ client:APIClient,_ input:UploadScope)async throws->[UploadFileReceipt]{
         if let scope,scope != input{throw NativeUploadError(message:"Source changed; cancel staged upload first")}

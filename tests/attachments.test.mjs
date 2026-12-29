@@ -126,3 +126,23 @@ test("feedback and draft attachment bindings preserve prior evidence on issue re
  const d=await upload(a,"draft-file",source("atlas","issue_draft",i.id+":1"),[["draft.txt","text/plain",new TextEncoder().encode("Fictional revised proof")]]);
  s=await action(store,"issue.revise",{projectId:"atlas",issueId:i.id,draftRevision:1,title:"Revised",body:"Revised fixture",artifactIds:[d.files[0].id]});assert.deepEqual(s.issues[0].draftArtifacts,[d.files[0].id]);assert.deepEqual(s.events.at(-1).prior.feedbackArtifacts,[f.files[0].id]);db.close();
 });
+test("Capture privately seals unassigned and scoped raster originals, dedupes source, never creates issue",async()=>{
+ const {store,attachments:a}=setup(),raw=png(),up=await upload(a,"capture-note",source("unassigned","capture","fictional-note"),[["capture.png","image/png",raw]]);
+ const args={projectId:null,sourceId:"fictional-note",channel:"workbench",text:"",artifactIds:[up.files[0].id]};
+ let s=await action(store,"capture.create",args),n=s.captures.find(c=>c.id==="note:fictional-note");
+ assert.deepEqual(n.artifactIds,args.artifactIds);assert.equal(n.projectId,null);assert.deepEqual((await a.readArtifact(n.artifactIds[0])).bytes,raw);assert.equal(s.issues?.length??0,0);
+ const rev=s.revision;s=await action(store,"capture.create",args);assert.equal(s.revision,rev);
+ await assert.rejects(action(store,"capture.create",{...args,projectId:"atlas"}),/another source/);
+ const n2={projectId:"atlas",sourceId:"voice-receipt",channel:"voice",text:"Owner-requested fictional note",artifactIds:[]};s=await action(store,"capture.create",n2);assert.equal(s.captures.find(c=>c.sourceId==="voice-receipt").channel,"voice");await assert.rejects(action(store,"capture.create",{...n2,text:"changed"}),/different content/);
+});
+test("scoped agent submits verified private workshop atomically with stable source and owner-only decision",async()=>{
+ const {store,attachments:a}=setup(),sourceId="agent-private-workshop",up=await upload(a,"agent-private",source("atlas","review",sourceId),[["one.png","image/png",png(4,3,33)],["two.png","image/png",png(4,3,99)]]),options=up.files.map((f,n)=>({label:"Option "+n,description:"Fictional",artifactId:f.id}));
+ const {applyReport}=await import("../core/report.mjs"),{reportSelectors}=await import("../server/store.mjs"),grant={id:"fixture-agent",label:"Fixture Agent",projects:["atlas"],types:["review.workshop"],workstreams:[]},p={type:"review.workshop",projectId:"atlas",reportId:"workshop-report",observedAt:new Date().toISOString(),sourceId,title:"Private Alternatives",description:"Select only",options};
+ async function send(report,g=grant){const s=await store.readMutation(reportSelectors(report,g)),r=await applyReport(s,report,g);if(r.state!==s)assert.ok(await store.commit(s,r.state));return r.receipt}
+ const r=await send(p);assert.equal(r.approval,false);assert.equal(r.visualIds.length,2);assert.equal(new Set(r.visualIds).size,2);assert.equal((await send(p)).duplicate,true);assert.equal((await send({...p,reportId:"replayed-new-id"})).duplicate,true);
+ await assert.rejects(send({...p,reportId:"changed",title:"Changed"}),/changed scope/);await assert.rejects(send({...p,projectId:"forge"}),/outside scope/);await assert.rejects(send({...p,reportId:"new",sourceId:"different"}),/another source/);
+ await assert.rejects(send({...p,reportId:"bad",sourceId:"bad",options:[options[0],options[0]]}),/another source|distinct/);
+ await assert.rejects(send({type:"review.workshop_decide",projectId:"atlas",reportId:"bad",observedAt:p.observedAt}),/Unsupported report type/);
+ const s=await store.readSnapshot(),w=s.reviews.find(x=>x.id===r.reviewId);assert.equal(w.status,"pending");assert.equal(w.agentSubmission.reporterId,"fixture-agent");assert.equal(s.issues?.length??0,0);
+ const decided=await action(store,"review.workshop_decide",{id:r.reviewId,draftRevision:1,ratingRevision:0,optionId:r.visualIds[0],ratings:[],notes:"Owner choice"});assert.equal(decided.reviews.find(x=>x.id===r.reviewId).status,"decided");
+});

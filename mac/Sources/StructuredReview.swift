@@ -5,8 +5,9 @@ struct PMPointer:Codable,Equatable{let id:String;let revision:Int;let candidate:
 struct PMSource:Codable,Equatable{let provider:String;let repositoryId:String;let externalId:String;let issueNumber:Int?;let issueUrl:String;let prUrl:String;let checksUrl:String}
 struct PMCheck:Codable,Equatable{let label:String;let status:String;let required:Bool;let evidenceUrl:String}
 struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool}
+struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let issueId:String;let issueNumber:Int;let issueUrl:String;let title:String;let acceptance:String;let evidenceUrl:String}
 struct PMReview:Codable,Identifiable,Equatable{
-    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil
     var markdown:String{
         let checked=checks.map{"- "+$0.label+" — "+$0.status+($0.required ? " (required)":"")}.joined(separator:"\n")
         return ["# "+title,description,"## Changes",changes.map{"- "+$0}.joined(separator:"\n"),"## What To Test",whatToTest.map{"- "+$0}.joined(separator:"\n"),"## Verified Checks",checked,"## Limitations",limitations.map{"- "+$0}.joined(separator:"\n"),"Candidate: "+candidate,"Issue: "+source.issueUrl,"PR: "+source.prUrl,"Checks: "+source.checksUrl,"App: "+appUrl,"Guide: "+guideUrl].joined(separator:"\n")
@@ -14,7 +15,7 @@ struct PMReview:Codable,Identifiable,Equatable{
 }
 struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
 struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;let createdAt:String}
-struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?}
+struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var displayId:String?=nil}
 func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";default:return status.capitalized}}
 func visualMarkdown(_ r:Review)->String{
     let options=r.options.map{"## "+$0.label+"\n"+$0.description+($0.visualId.map{"\nVisual ID: "+$0} ?? "")}.joined(separator:"\n\n")
@@ -72,6 +73,7 @@ struct PMReviewDetail:View{
         Card{VStack(alignment:.leading,spacing:7){Text("Exact Candidate · Revision "+String(r.revision)).font(.system(size:14,weight:.semibold));Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled);Text(r.source.provider+" · "+r.source.externalId+" · "+r.reporterLabel).caption();CopyMarkdown(value:r.markdown)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link("Source Evidence",r.evidenceUrl)}
         }.frame(maxWidth:.infinity,alignment:.leading)}
+        if let members=r.batchIssues,!members.isEmpty{Text("Combined Approved Scope").font(.system(size:17,weight:.semibold));ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("Issue #"+String(x.issueNumber)+" · "+x.title).small();NativeMarkdown(raw:x.acceptance);link("Issue",x.issueUrl);link("Evidence",x.evidenceUrl)}}}}
         Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
         Text("What To Test").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.whatToTest.map{"- "+$0}.joined(separator:"\n"))
         Text("Verified Checks").font(.system(size:17,weight:.semibold));ForEach(Array(r.checks.enumerated()),id:\.offset){_,c in HStack{Text(c.label).small();Spacer();Badge(value:c.status.replacingOccurrences(of:"_",with:" ").capitalized,tint:c.status=="passed" ? P.green:P.amber);Text(c.required ? "Required":"Optional").caption();link("Evidence",c.evidenceUrl)}}
@@ -93,7 +95,7 @@ struct PMDecisionSheet:View{
     var draftKey:String{"pm:"+r.id+":"+r.candidate+":"+outcome}
     func saveDraft(){m.stageDraft(draftKey,["grade":grade,"notes":notes])}
     var approve:Bool{outcome=="approved"}
-    var body:some View{SheetShell(title:approve ? "Confirm?":"Request Changes",help:m.projectName(r.projectId)+" · PM Testing · Revision "+String(r.revision)){
+    var body:some View{SheetShell(title:approve ? "Approve PM Testing?":"Request Changes",help:r.title+" · "+m.projectName(r.projectId)+" · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
         if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
         Text(approve ? (r.mergeAfterPM ? "Approve exact candidate; normal exact-head merge scope only, no production approval.":"Approve exact candidate; no merge or production authority."):"Keep the same issue and PR, then present a fresh revision.").small()
@@ -101,7 +103,7 @@ struct PMDecisionSheet:View{
         LabelCaps(value:approve ? "Comments (Optional)":"Actionable Feedback");TextEditor(text:$notes).frame(height:90)
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:180)
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)]){m.clearDraft(draftKey);dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let guardToken=m.guardFor("pm.decide",["id":r.id]);guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)],precondition:guardToken){m.clearDraft(draftKey);dismiss()}}}}
     }.onAppear{let d=m.savedDraft(draftKey);grade=d["grade"] ?? "";notes=d["notes"] ?? ""}.onChange(of:grade){_,_ in saveDraft()}.onChange(of:notes){_,_ in saveDraft()}}
 }
 struct QuestionDetail:View{

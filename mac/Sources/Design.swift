@@ -10,8 +10,9 @@ enum P {
     static let text=Color(red:0.94,green:0.94,blue:0.95)
     static let muted=Color(red:0.68,green:0.70,blue:0.74)
     static let dim=Color(red:0.53,green:0.55,blue:0.59)
-    static let accent=Color(red:0.72,green:0.63,blue:1.00)
-    static let accentText=Color(red:0.83,green:0.77,blue:1.00)
+    static var accent:Color{accentColor(UserDefaults.standard.string(forKey:"Workbench.accent") ?? "violet")}
+    static var accentText:Color{switch UserDefaults.standard.string(forKey:"Workbench.accent") ?? "violet"{case "blue":return Color(red:217/255,green:237/255,blue:1);case "sage":return Color(red:220/255,green:245/255,blue:227/255);case "amber":return Color(red:1,green:232/255,blue:196/255);default:return Color(red:235/255,green:226/255,blue:1)}}
+    static func accentColor(_ value:String)->Color{switch value{case "blue":return Color(red:159/255,green:203/255,blue:1);case "sage":return Color(red:167/255,green:209/255,blue:182/255);case "amber":return Color(red:232/255,green:198/255,blue:142/255);default:return Color(red:184/255,green:160/255,blue:1)}}
     static let green=Color(red:0.50,green:0.83,blue:0.65)
     static let amber=Color(red:0.94,green:0.72,blue:0.42)
     static let red=Color(red:0.99,green:0.49,blue:0.50)
@@ -74,4 +75,14 @@ struct MapProof:View{
             ctx.draw(Text("ATLAS / FIELD MAP").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(label),at:CGPoint(x:12,y:15),anchor:.leading)
         }
     }
+}
+
+struct WorkbenchBrandMark:View{
+    let accent:Color
+    var size:CGFloat=38
+    static func asset(_ name:String)->NSImage?{guard let u=Bundle.main.url(forResource:name,withExtension:"png") else{return nil};return NSImage(contentsOf:u)}
+    var body:some View{ZStack{
+        if let mask=Self.asset("workbench-icon-accent"){accent.mask(Image(nsImage:mask).resizable().scaledToFit())}
+        if let neutral=Self.asset("workbench-icon-neutral"){Image(nsImage:neutral).resizable().scaledToFit()}
+    }.frame(width:size,height:size).accessibilityHidden(true)}
 }

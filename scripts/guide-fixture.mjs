@@ -36,9 +36,9 @@ try {
    let fullIds=[];
    for(const [mode,width,height] of profiles){
      const page=await browser.newPage({viewport:{width,height},hasTouch:mode!=="Full",isMobile:mode.startsWith("Mobile")});
-     await page.goto(base+"/#reviews/"+encodeURIComponent(fixture.questionId));await page.getByRole("heading",{name:"Choose Fictional Workflow",exact:true}).waitFor();
+     await page.goto(base+"/#reviews/"+encodeURIComponent(fixture.questionId));await page.locator("#detail-layer").getByRole("heading",{name:"Choose Fictional Workflow",exact:true}).waitFor();
      const measured=await page.evaluate(()=>{const main=document.querySelector("main");return {scrolls:[...document.querySelectorAll("*")].filter(e=>e.scrollHeight>e.clientHeight+5&&["auto","scroll"].includes(getComputedStyle(e).overflowY)).map(e=>({class:e.className,tag:e.tagName,height:e.clientHeight,total:e.scrollHeight})),w:innerWidth,h:innerHeight}});
-     const references=[["WB001",page.getByRole("heading",{name:"Choose Fictional Workflow",exact:true})],["WB002",page.getByRole("heading",{name:"What is required?",exact:true})],["WB003",page.getByRole("button",{name:"Send Response",exact:true})]];
+     const references=[["WB001",page.locator("#detail-layer").getByRole("heading",{name:"Choose Fictional Workflow",exact:true})],["WB002",page.locator("#detail-layer").getByRole("heading",{name:"What is required?",exact:true})],["WB003",page.getByRole("button",{name:"Send Response",exact:true})]];
      const pages=[];for(const [pageIndex,target] of [0,2].entries()){if(pageIndex)await references[target][1].scrollIntoViewIfNeeded();
        const key="CAP-"+(await sha256(new TextEncoder().encode(rid+mode+pageIndex))).slice(0,24),placements={},order=[];
        for(const [ref,loc] of references){const b=await loc.boundingBox();if(b&&b.x>=0&&b.y>=0&&b.x+b.width<=width+.1&&b.y+b.height<=height+.1&&b.width>0&&b.height>0){placements[ref]={bounds:[b.x/width*100,b.y/height*100,b.width/width*100,b.height/height*100],verified:true,geometryEvidence:"Actual browser element bounding rectangle"};order.push(ref)}}
@@ -61,6 +61,7 @@ try {
  for(const [mode,width,height] of profiles){
    const page=await browser.newPage({viewport:{width,height},hasTouch:mode!=="Full",isMobile:mode.startsWith("Mobile")});const errors=[];page.on("pageerror",e=>errors.push(e.message));
    await page.goto(base+"/field-guide/index.html?project="+pid);await page.getByText("Verified Current Guide",{exact:false}).first().waitFor();
+   await page.locator('#buildDetail').click();await page.locator('#release-provenance').waitFor({state:'visible'});assert.equal(await page.locator('dialog[open]').count(),1);await page.screenshot({path:path.join(dir,mode+'-release-provenance.png')});await page.keyboard.press('Escape');await page.locator('#release-provenance').waitFor({state:'hidden'});await page.getByRole('button',{name:'Capture Provenance',exact:true}).first().click();await page.locator('#captureProvenance').waitFor({state:'visible'});assert.ok((await page.locator('#captureProvenanceBody').textContent()).length>0);await page.locator('#closeCaptureProvenance').click();await page.locator('#captureProvenance').waitFor({state:'hidden'});assert.equal(await page.locator('details,summary').count(),0);
    const img=page.locator("img").first(),loadImage=async(expected)=>{await img.scrollIntoViewIfNeeded();await img.evaluate(async x=>{await x.decode()});assert.deepEqual(await img.evaluate(x=>[x.naturalWidth,x.naturalHeight]),expected);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);};
    await loadImage([1440,900]);
    const [device,orientation]=mode.split(".");

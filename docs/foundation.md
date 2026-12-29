@@ -1,6 +1,6 @@
 # Persistence, Backup And Rollback
 
-This document explains compatibility and recovery of the structured persistence foundation. Current private uploads, pipeline records and Guide evidence extend the same store; see [Using Workbench](usage.md). Workbench remains one owner per instance, with separate least-privilege reporters and read-only decision readers and no direct execution authority. It retains Today, Projects, Review Studio, Activity, Capture, native/web clients, choice and grade behavior.
+This document explains compatibility and recovery of the structured persistence foundation. Current private uploads, pipeline records and Guide evidence extend the same store; see [Using Workbench](usage.md). Workbench remains one owner per instance, with separate least-privilege reporters and read-only decision readers and no direct execution authority. It retains Command Deck, Projects, Review Studio, Activity, Capture, native/web clients, choice and grade behavior.
 
 ## Storage and compatibility
 
@@ -42,7 +42,7 @@ Same-origin media may render inline. Browser external HTTPS previews now require
 ## Verification
 
 - `npm test` includes original tests and synthetic structured migration, interrupted batch, replay, backup/restore, size and paging, artifact metadata, JWT role isolation and stale observations.
-- `node scripts/qa-browser.mjs` with a previously installed Playwright runtime (optionally PLAYWRIGHT_MODULE) and CHROMIUM_PATH for Chromium. Launches disposable fictional legacy JSON instances, migrates during actual local service start, exercises desktop/tablet/phone Today, Projects, Review choice/grade, Capture and Activity, rejects automatic external media requests. No cloud login or live deployment. Screenshot output stays ignored under .tmp or a supplied WORKBENCH_PROOF_DIR.
+- `node scripts/qa-browser.mjs` with a previously installed Playwright runtime (optionally PLAYWRIGHT_MODULE) and CHROMIUM_PATH for Chromium. Launches disposable fictional legacy JSON instances, migrates during actual local service start, exercises desktop/tablet/phone Command Deck, Projects, Review choice/grade, Capture and Activity, rejects automatic external media requests. No cloud login or live deployment. Screenshot output stays ignored under .tmp or a supplied WORKBENCH_PROOF_DIR.
 - Existing macOS CI builds the real SwiftUI client, runs its original core/auth tests plus shared expiry/provenance tests, and exercises native hidden smoke and API integration against a disposable demo service. Synthetic proof views are not physical-device or live-user acceptance.
 
 The hosted transaction contract follows [Cloudflare D1 batch documentation](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch); backup and export operators should use [D1's official recovery guidance](https://developers.cloudflare.com/d1/reference/time-travel/). These references describe the provider, not evidence of a live deployment.
