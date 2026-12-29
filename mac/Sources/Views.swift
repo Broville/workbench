@@ -238,7 +238,7 @@ struct ProjectDetail:View{
                 ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
             }
             if p.guide != nil{ButtonP(title:"Development Field Guide"){showGuide=true}}else{ButtonP(title:"Configure Field Guide",disabled:!m.writable){configureGuide=true}}
-            ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind+" · "+r.effectiveStatus+" · "+r.reason).caption()}
+            ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.effectiveStatus.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
             ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}

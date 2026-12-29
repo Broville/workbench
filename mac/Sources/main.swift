@@ -118,6 +118,7 @@ import UniformTypeIdentifiers
         verify(p.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.status=="verified"})==true,"Native verified source receipt projection")
         let rollback=await m.write("guide.rollback",["projectId":p.id,"archiveId":old.id,"expectedRevision":g.guideRevision,"reason":"Synthetic native archive pointer"])
         verify(rollback,"Native archive pointer rollback")
+        verify(m.state.projects.first(where:{$0.id==p.id})?.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.effectiveStatus=="verification_pending"})==true,"Native source pointer invalidates previous verified observation immediately")
         let unavailable=try await c.guide(p.id);verify(unavailable.mode=="unavailable" && unavailable.availability["Production"]?.status=="historical" && unavailable.archives.filter{$0.complete}.count==2,"Native unavailable current preserves archives")
     }catch{fatalError("Native guide integration failed: "+String(describing:error))}
 }

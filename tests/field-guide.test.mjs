@@ -34,3 +34,17 @@ test("reconciliation due and events immutable, no fabricated verified or deploym
  await assert.rejects(rep(s,"adapter.observe",{kind:"deployment",status:"verified",environment:"Production",reason:"Fake"}),/not independently verified/);
  r=await rep(s,"adapter.observe",{kind:"deployment",status:"reported",environment:"Production",reason:"Fictional provider report"});assert.equal(r.receipt.executionPermit,false);assert.equal(r.state.projects[0].adapter.observations.deployment.status,"reported");
 });
+test("source disappearance and pointer restoration immediately invalidate prior guide observation without discarding last verified",async()=>{
+ let s=act(demoState(),"guide.configure",{environments:["Production"]});s=act(s,"adapter.configure",{kinds:["field_guide"],intervalMinutes:60,deploymentEnvironments:[]});
+ const p=s.projects[0];p.guide.availability.Production={status:"verified",archiveId:"complete-a",manifestDigest:"receipt-a"};
+ s.guideRecords=[{id:"atlas:release:complete-a",projectId:pid,kind:"release",key:"complete-a",complete:true,environment:"Production",manifestDigest:"receipt-a"}];
+ s=(await rep(s,"adapter.observe",{kind:"field_guide",status:"verified",sourceRevision:"receipt-a",reason:"Exact synthetic retained receipt"})).state;
+ const old=s.projects[0].adapter.observations.field_guide.lastVerified;
+ s=(await rep(s,"guide.unavailable",{environment:"Production",reason:"Current verification lost"},{expectedRevision:1})).state;
+ assert.equal(s.projects[0].adapter.observations.field_guide.status,"verification_pending");
+ assert.deepEqual(s.projects[0].adapter.observations.field_guide.lastVerified,old);
+ s=act(s,"guide.rollback",{archiveId:"complete-a",reason:"Historical pointer only",expectedRevision:2});
+ assert.deepEqual(s.projects[0].adapter.observations.field_guide.lastVerified,old);
+ assert.equal((await rep(s,"adapter.due",{})).receipt.due[0].due,true);
+ await assert.rejects(rep(s,"adapter.observe",{kind:"field_guide",status:"verified",sourceRevision:"receipt-a",reason:"Historical not current"},{observedAt:"2026-01-01T00:00:01.000Z"}),/independently retained/);
+});
