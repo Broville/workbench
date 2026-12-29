@@ -52,11 +52,15 @@ try{
    await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
    await page.getByRole("link",{name:"Open External Preview",exact:true}).waitFor();
    assert.equal(remote.length,0);
+   if(name==="phone"){
+    for(let n=0;n<3;n++){await page.goto(base+"/#reviews/style");await page.locator("#detail-layer").getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);}
+   }
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();
    const area=page.locator("textarea:visible").first();await area.fill("Fictional browser idea");
    await page.locator('form button[type="submit"]:visible').first().click();
    await page.getByText("Fictional browser idea",{exact:true}).waitFor();
    await page.goto(base+"/#activity");await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+   await page.locator("#capture-global").click();const layer=page.locator("#detail-layer");await layer.getByRole("heading",{name:"Capture",exact:true}).waitFor();await layer.getByLabel("Note",{exact:true}).fill("Fictional global capture");await layer.getByRole("button",{name:"Save note",exact:true}).click();await layer.getByText("Fictional global capture",{exact:true}).waitFor();await layer.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Activity overflow");
    const saved=await (await page.request.get(base+"/api/state")).json();
    assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.text==="Fictional browser idea"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
