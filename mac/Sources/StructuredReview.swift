@@ -19,8 +19,10 @@ struct PMReview:Codable,Identifiable,Equatable{
 }
 struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
 struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;let createdAt:String}
-struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var displayId:String?=nil}
-func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";default:return status.capitalized}}
+struct QuestionScope:Codable,Equatable{let issueId:String;let candidate:String?;let checkpointId:String;let reason:String;let issueUrl:String?;let prUrl:String?;let checksUrl:String?}
+struct QuestionResolution:Codable,Equatable{let reason:String;let evidenceUrl:String?}
+struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var scope:QuestionScope?=nil;var resolution:QuestionResolution?=nil;var displayId:String?=nil}
+func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";case "obsolete":return "No Longer Required";default:return status.capitalized}}
 func visualMarkdown(_ r:Review)->String{
     let options=r.options.map{"## "+$0.label+"\n"+$0.description+($0.visualId.map{"\nVisual ID: "+$0} ?? "")}.joined(separator:"\n\n")
     var output=["# "+r.title,r.description,options].joined(separator:"\n\n")
@@ -120,12 +122,13 @@ struct QuestionDetail:View{
     var draftKey:String{"question:"+q.id}
     func saveDraft(){if q.status=="pending"{m.stageDraft(draftKey,["selected":selected,"response":response])}}
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
-        LabelCaps(value:m.projectName(q.projectId)+" / Response Required");HStack{Text(q.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:q.status=="pending" ? "Awaiting Response":"Responded")}
+        LabelCaps(value:m.projectName(q.projectId)+" / Response Required");HStack{Text(q.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:q.status=="pending" ? "Awaiting Response":structuredLabel(q.status))}
         Text("What Is Being Asked?").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:q.prompt);CopyMarkdown(value:q.prompt);Text("This is a question, not a development approval.").caption()
+        if let scope=q.scope{Text("Exact Issue Decision").font(.system(size:17,weight:.semibold));Text(scope.reason).small();Text("Candidate: "+(scope.candidate ?? "No Designated PR Yet")+" · Checkpoint: "+scope.checkpointId).caption();ButtonP(title:"Open Selected Issue"){m.selectIssues(q.projectId)};if let v=scope.issueUrl,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=scope.prUrl,let u=URL(string:v){Link("Pull Request",destination:u)};if let v=scope.checksUrl,let u=URL(string:v){Link("Checks",destination:u)}}
         if q.status=="pending"{if q.responseType=="choice"{ForEach(q.options){o in Card{VStack(alignment:.leading,spacing:7){HStack{Text(o.label).font(.system(size:15,weight:.semibold));Spacer();ButtonP(title:selected==o.id ? "Selected":"Choose",prominent:selected==o.id,disabled:!m.writable){selected=o.id}};NativeMarkdown(raw:o.description)}}}}
             Text(q.responseType=="text" ? "Response":"Comments (Optional)").small();TextEditor(text:$response).frame(height:115)
             ButtonP(title:"Send Response",prominent:true,disabled:!m.writable || (q.responseType=="choice" ? selected.isEmpty:response.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)){Task{if await m.write("question.respond",["projectId":q.projectId,"id":q.id,"optionId":selected,"response":response]){m.clearDraft(draftKey)}}}
-        }else if let r=q.response{Text("Recorded Response").font(.system(size:17,weight:.semibold));Text(q.options.first(where:{$0.id==r.optionId})?.label ?? "").small();NativeMarkdown(raw:r.text)}
+        }else if q.status=="obsolete"{Text("No Longer Required").font(.system(size:17,weight:.semibold));Text(q.resolution?.reason ?? "Exact scope changed.").small();if let v=q.resolution?.evidenceUrl,let u=URL(string:v){Link("Verified Evidence",destination:u)}}else if let r=q.response{Text("Recorded Response").font(.system(size:17,weight:.semibold));Text(q.options.first(where:{$0.id==r.optionId})?.label ?? "").small();NativeMarkdown(raw:r.text)}
         Text(m.message).caption()
     }.padding(24)}.onAppear{let d=m.savedDraft(draftKey);selected=d["selected"] ?? "";response=d["response"] ?? ""}.onChange(of:selected){_,_ in saveDraft()}.onChange(of:response){_,_ in saveDraft()}}
 }

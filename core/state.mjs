@@ -1,6 +1,6 @@
 import {isGuideAction,guideAction} from "./field-guide.mjs";
 import {isAdapterAction,adapterAction} from "./reconciliation.mjs";
-import {isStructuredAction,structuredAction} from "./pm-review.mjs";
+import {isStructuredAction,structuredAction,reconcileQuestions} from "./pm-review.mjs";
 import {registerSource} from "./projects.mjs";
 import {boundArtifacts,isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
@@ -36,14 +36,14 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     const r=isGuideAction(action.type)?guideAction(state,action.type,p,now):adapterAction(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isStructuredAction(action.type)){
-    const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
+    const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));reconcileQuestions(state,state.projects.find(x=>x.id===r.projectId),now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isWorkshopAction(action.type)){
     const r=applyWorkshop(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isPipelineAction(action.type)){
     const result=pipelineAction(state,action.type,p,now,uuid);if(result.duplicate)return current;
-    const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project);
+    const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project);reconcileQuestions(state,project,now);
     state.events.push({id:uuid(),projectId:p.projectId,type:action.type,summary:result.summary,createdAt:now,evidenceUrl:"",...result.context});state.revision++;return state;
   }
   switch(action.type){
@@ -107,6 +107,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     }
     default:throw new APIError("Unsupported action");
   }
+  reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   const type=action.type==="event.record"?"reported."+text(p.type,"type",80,true):action.type;
   state.events.push({id:uuid(),projectId,type,summary,createdAt:now,evidenceUrl,...context});
   state.revision++;

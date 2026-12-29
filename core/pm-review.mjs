@@ -107,25 +107,47 @@ function showcase(s,p,i,input,now,reporter){
  s.pmReviews.push(r);i.pmRequired=true;i.pm={id,revision,candidate,status:r.status,prUrl:r.source.prUrl,latestGrade:previous?.decision?.grade??i.pm?.latestGrade??""};i.updatedAt=now;
  return result(p,r,"PM Testing Showcase ready for exact owner decision");
 }
+// A decision is bound to the selected approved root, exact provider revision and
+// retained worker checkpoint. The reporter cannot attest an owner's response.
+export function questionScopeCurrent(s,p,r){
+ if(!r?.scope)return true; // Historical/general questions remain readable.
+ const b=r.scope,i=s.issues?.find(x=>x.id===b.issueId&&x.projectId===p.id),w=p.worker;
+ return !!i&&i.status==="open"&&!i.retirement&&!p.shelfRequested&&p.status!=="shelved"&&p.queueControl?.activeIssueId===i.id&&sameTarget(p,i)&&equal(i.approval?.target,i.target)&&i.draftRevision===b.draftRevision&&i.approval?.draftRevision===b.draftRevision&&(!b.approvedAt||i.approval.approvedAt===b.approvedAt)&&(!b.target||equal(b.target,i.target))&&(!b.prUrl||i.external?.prUrl===b.prUrl)&&i.external?.externalId===b.externalId&&(i.external?.prHead??null)===b.candidate&&equal(p.queueControl?.activeBatch?.issueIds??[i.id],b.batchIssueIds)&&w?.taskId===i.id&&w.runId===b.runId&&w.generation===b.generation&&w.checkpoint?.id===b.checkpointId&&["paused","hold_ready","resume_requested"].includes(w.phase);
+}
+export function reconcileQuestions(s,p,now){
+ for(const r of s.questions||[])if(r.projectId===p?.id&&r.status==="pending"&&r.scope&&!questionScopeCurrent(s,p,r)){
+  r.status="obsolete";r.resolution={reason:"Selected issue, source or retained checkpoint changed",createdAt:now,authority:"verified-scope-reconciliation"};
+ }
+}
 function question(s,p,input,now,reporter){
- keys(input,["projectId","id","title","prompt","responseType","options"]);
+ keys(input,["projectId","id","title","prompt","responseType","options","scope"]);
+ let scope;
+ if(input.scope!==undefined){
+  const b=input.scope;keys(b,["issueId","draftRevision","externalId","candidate","batchIssueIds","runId","generation","checkpointId","reason"]);
+  scope={...structuredClone(b),reason:text(b.reason,"decision reason",300,true)};
+  if(!questionScopeCurrent(s,p,{scope})||reporter&&p.worker.reporterId!==reporter.id)fail("Question requires exact current owner-input checkpoint and selected issue",409);
+  if((s.questions||[]).some(q=>q.status==="pending"&&q.projectId===p.id&&q.scope&&q.scope.issueId===scope.issueId&&q.scope.runId===scope.runId&&q.scope.generation===scope.generation&&q.scope.checkpointId===scope.checkpointId))fail("Current checkpoint already has a pending decision",409);
+  const exact=s.issues.find(i=>i.id===scope.issueId&&i.projectId===p.id);scope={...scope,target:structuredClone(exact.target),approvedAt:exact.approval.approvedAt,issueUrl:exact.external.url??null,prUrl:exact.external.prUrl??null,checksUrl:exact.external.checksUrl??null};
+ }else if(reporter&&p.worker?.taskId===p.queueControl?.activeIssueId&&p.worker?.phase==="paused")fail("Owner-input hold requires exact selected issue, candidate and checkpoint",409);
  const id="question:"+key(input.id,"question ID"),responseType=input.responseType;
  if(!["choice","text"].includes(responseType))fail("Explicit response type required");
  let options=input.options??[];if(!Array.isArray(options)||options.length>8||responseType==="choice"&&options.length<2||responseType==="text"&&options.length)fail("Invalid question options");
  options=options.map(o=>{keys(o,["id","label","description"]);return {id:key(o.id,"option ID"),label:text(o.label,"option label",160,true),description:text(o.description,"option description",1500)}});
  if(new Set(options.map(x=>x.id)).size!==options.length)fail("Duplicate response option");
  s.questions??=[];if(s.questions.some(x=>x.id===id))fail("Question already exists",409);
- const r={id,projectId:p.id,kind:"question",status:"pending",title:text(input.title,"question title",160,true),prompt:text(input.prompt,"requested response",6000,true),responseType,options,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner"};
+ const r={id,projectId:p.id,kind:"question",status:"pending",title:text(input.title,"question title",160,true),prompt:text(input.prompt,"requested response",6000,true),responseType,options,...scope?{scope}:{},createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner"};
  s.questions.push(r);return result(p,r,"Response requested (not an approval)");
 }
 export function structuredAction(s,type,x,now){
  if(type==="question.create"){const p=project(s,x);return question(s,p,x,now,null)}
  if(type==="question.respond"){
-  keys(x,["projectId","id","optionId","response"]);const p=project(s,x),r=(s.questions||[]).find(q=>q.id===x.id&&q.projectId===p.id);
-  if(!r||r.status!=="pending")fail("Question unavailable or already answered",409);
+  keys(x,["projectId","id","optionId","response","channel","sourceId"]);const p=project(s,x),r=(s.questions||[]).find(q=>q.id===x.id&&q.projectId===p.id);
+  if(!r||r.status!=="pending"||!questionScopeCurrent(s,p,r))fail("Question unavailable, stale or already answered",409);
   const choice=text(x.optionId,"choice",160),response=text(x.response,"response",4000,r.responseType==="text");
   if(r.responseType==="choice"&&!r.options.some(o=>o.id===choice)||r.responseType==="text"&&choice)fail("Choose the requested response type");
-  r.status="answered";r.response={optionId:choice,text:response,createdAt:now};return result(p,r,"Response recorded; no approval or execution authority");
+  const channel=x.channel??"workbench";if(!["workbench","chat","voice"].includes(channel)||channel!=="workbench"&&!x.sourceId)fail("Authenticated owner response requires exact channel reference");
+  const sourceId=x.sourceId===undefined?null:key(x.sourceId,"owner response source");if(sourceId&&(s.questions||[]).some(q=>q.response?.sourceId===sourceId))fail("Owner response source already recorded",409);
+  r.status="answered";r.response={optionId:choice,text:response,createdAt:now,authority:"authenticated-instance-owner",channel,sourceId};return result(p,r,"Response recorded; no approval or execution authority");
  }
  const p=project(s,x),i=issue(s,p,x.issueId);
  if(type==="pm.publish")return showcase(s,p,i,x,now,null);
@@ -141,8 +163,17 @@ export function structuredReport(s,x,grant,now){
  fresh(x.observedAt,now);const p=project(s,x);
  if(!grant.projects.includes(p.id)||!grant.types.includes(x.type))fail("Report outside scope",403);
  const {type,reportId,observedAt,...input}=x;
- if(type==="question.request"){const a=question(s,p,input,now,grant);return {event:a,receipt:{questionId:a.context.entityId,approval:false}}}
- if(type==="question.observe"){keys(input,["projectId","id"]);const q=(s.questions||[]).find(x=>x.id===input.id&&x.projectId===p.id&&x.reporterId===grant.id);if(!q)fail("Question outside reporter scope",403);return {readOnly:true,receipt:{questionId:q.id,status:q.status,response:q.response??null,approval:false}}}
+ if(type==="question.request"){
+  if(input.op==="obsolete"){
+   keys(input,["projectId","id","op","candidate","checkpointId","condition","evidenceUrl"]);
+   const r=(s.questions||[]).find(q=>q.id===input.id&&q.projectId===p.id);
+   if(!r||r.status!=="pending"||r.reporterId!==grant.id||!r.scope||!questionScopeCurrent(s,p,r)||input.candidate!==r.scope.candidate||input.checkpointId!==r.scope.checkpointId||p.worker.phase!=="hold_ready"||p.worker.hold?.readyEvidenceUrl!==input.evidenceUrl)fail("Obsolete question requires exact verified satisfied hold condition",409);
+   r.status="obsolete";r.resolution={reason:text(input.condition,"satisfied condition",300,true),evidenceUrl:link(input.evidenceUrl,"condition evidence"),createdAt:now,authority:"scoped-reporter-observation"};
+   return {event:result(p,r,"Question no longer required; actual condition satisfied without owner response"),receipt:{questionId:r.id,status:r.status,approval:false,executionPermit:false}};
+  }
+  const a=question(s,p,input,now,grant);return {event:a,receipt:{questionId:a.context.entityId,approval:false}}
+ }
+ if(type==="question.observe"){keys(input,["projectId","id"]);const q=(s.questions||[]).find(x=>x.id===input.id&&x.projectId===p.id&&x.reporterId===grant.id);if(!q)fail("Question outside reporter scope",403);return {readOnly:true,receipt:{questionId:q.id,status:q.status,current:questionScopeCurrent(s,p,q),scope:q.scope??null,response:q.response??null,resolution:q.resolution??null,approval:false,executionPermit:false}}}
  const i=issue(s,p,input.issueId);
  if(type==="pm.showcase"){const a=showcase(s,p,i,input,now,grant);return {event:a,receipt:{reviewId:a.context.entityId,approval:false}}}
  if(type==="pm.observe"){keys(input,["projectId","issueId","id","revision","candidate"]);const r=findPM(s,input.id);if(r.projectId!==p.id||r.issueId!==i.id||r.reporterId!==grant.id||input.revision!==r.revision||input.candidate!==r.candidate)fail("Review outside reporter scope",403);return {readOnly:true,receipt:{reviewId:r.id,revision:r.revision,candidate:r.candidate,status:r.status,current:i.pm?.id===r.id&&i.pm.status===r.status&&r.status!=="superseded"&&sameTarget(p,i)&&sourceMatches(s,p,i,r),feedback:r.decision?{outcome:r.decision.outcome,grade:r.decision.grade,notes:r.decision.notes,attachmentCount:r.decision.artifactIds.length,...evidenceType(r)?{closureAuthorized:r.decision.closureAuthorized===true}:{}}:null,executionPermit:false,productionAuthorized:false}}}

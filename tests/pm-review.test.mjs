@@ -57,3 +57,27 @@ test("scoped reporter publishes question and PM, never owner decision or reader 
  const races=await Promise.all([call("/api/v2/actions","owner",{revision,type:"pm.decide",payload:exact}),call("/api/v2/actions","owner",{revision,type:"pm.decide",payload:{...exact,grade:"B+"}})]);assert.deepEqual(races.map(x=>x.status).sort(),[200,409]);snapshot=await store.readSnapshot();assert.ok(["","B+"].includes(snapshot.pmReviews[0].decision.grade));assert.equal(snapshot.pmReviews[0].decision.outcome,"approved");const pmRead=await reportAction({type:"pm.observe",projectId:"atlas",issueId:i.id,id:snapshot.pmReviews[0].id,revision:1,candidate:head,reportId:"read-pm",observedAt:now});assert.equal(pmRead.receipt.feedback.grade,snapshot.pmReviews[0].decision.grade);assert.equal(pmRead.receipt.executionPermit,false);assert.equal(pmRead.receipt.productionAuthorized,false);
  await assert.rejects(store.rollbackSnapshot(),/Cannot downgrade/);db.close();
 });
+
+test("exact owner decision binds current selected checkpoint, expires on satisfied CI without fake answer, other questions survive",async()=>{
+ let s=await selected();const i=s.issues[0],pid="atlas",wkey="issue:"+i.id,g={...grant,types:[...grant.types,"worker.lifecycle"],workstreams:[wkey],projects:["atlas","forge"]};
+ const report=async x=>{const r=await applyReport(s,{observedAt:now,...x},g,{now});s=r.state;return r.receipt;};
+ const w={type:"worker.lifecycle",projectId:pid,workstreamId:wkey,taskId:i.id,runId:"run-exact",generation:1,summary:"Fictional CI qualification"};
+ await report({...w,op:"start",seq:0,reportId:"start-exact"});
+ await report({...w,op:"hold",seq:1,reportId:"hold-exact",checkpointId:"cp",evidenceUrl:"https://example.com/queued",holdReason:"Native CI unavailable",resumeCondition:"Native CI or owner fallback",ownerInputRequired:true});
+ assert.equal(presentState(s,now).commandDeck.projectActions[0].ownerDecisionMissing,true);
+ const scope={issueId:i.id,draftRevision:1,externalId:"999",candidate:head,batchIssueIds:[i.id],runId:"run-exact",generation:1,checkpointId:"cp",reason:"Choose hardware if CI unavailable"};
+ const q={type:"question.request",projectId:pid,id:"ci-hardware",reportId:"q-exact",title:"Fictional fallback",prompt:"Choose a fallback",responseType:"choice",options:[{id:"wait",label:"Wait"},{id:"local",label:"Local"}],scope};
+ await assert.rejects(report({...q,scope:{...scope,candidate:head2}}),/exact current/);
+ await report(q);assert.equal(presentState(s,now).commandDeck.projectActions[0].ownerDecisionMissing,false);
+ await report({...q,projectId:"forge",id:"unrelated",reportId:"unrelated",scope:undefined});
+ assert.equal(presentState(s,now).commandDeck.attention.filter(x=>x.kind==="question").length,2);
+ const local=act(s,"question.respond",{projectId:pid,id:"question:ci-hardware",optionId:"wait",channel:"voice",sourceId:"synthetic-owner-confirmation"});assert.equal(local.questions.find(x=>x.id==="question:ci-hardware").response.authority,"authenticated-instance-owner");
+ assert.throws(()=>act(local,"question.respond",{projectId:pid,id:"question:ci-hardware",optionId:"local"}),/already answered/);
+ // Independently observed provider CI succeeded; actual hold-ready report clears
+ // only the exact pending question, never records an owner response or lease.
+ await report({...w,op:"hold_ready",seq:2,reportId:"ci-ready",checkpointId:"cp",evidenceUrl:"https://example.com/actual-ci-passed"});
+ const obsolete=s.questions.find(x=>x.id==="question:ci-hardware");assert.equal(obsolete.status,"obsolete");assert.equal(obsolete.response,undefined);assert.equal(obsolete.resolution.evidenceUrl,"https://example.com/actual-ci-passed");
+ assert.equal(s.projects[0].worker.phase,"hold_ready");assert.equal(s.projects[0].worker.leaseExpiresAt,null);assert.equal(presentState(s,now).commandDeck.attention.filter(x=>x.kind==="question").length,1);
+ assert.throws(()=>act(s,"question.respond",{projectId:pid,id:obsolete.id,optionId:"local"}),/unavailable/);
+ assert.equal((await report({type:"question.observe",projectId:pid,id:obsolete.id,reportId:"inspect-obsolete"})).executionPermit,false);
+});

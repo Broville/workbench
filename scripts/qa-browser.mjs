@@ -30,17 +30,25 @@ try{
   const base="http://127.0.0.1:"+port;
   try{
    await page.goto(base);await page.getByRole("heading",{name:"Command Deck",exact:true}).waitFor();
-   await page.getByText("Running (reported)",{exact:true}).first().waitFor();
-   await page.getByText("Stale · last reported running",{exact:true}).first().waitFor();
-   await page.getByText("Reported by Fictional Reporter",{exact:true}).first().waitFor();
+   // Demo workstreams aren't managed selected roots or current worker leases.
+   // Command Deck must not imply they're active. Their original diagnostics
+   // still appear intact in Project Details And Controls.
+   await page.getByText("No Selected Work",{exact:true}).waitFor();
+   assert.equal(await page.locator("[data-progress-id]").count(),0);
+   assert.equal(await page.getByText("Running (reported)",{exact:true}).count(),0);
+   assert.equal(await page.getByText("Stale · last reported running",{exact:true}).count(),0);
    assert.equal(remote.length,0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Today overflow");
    await page.screenshot({path:path.join(output,name+"-today.png")});
-   await page.getByText("Stale · last reported running",{exact:true}).first().scrollIntoViewIfNeeded();
-   await page.screenshot({path:path.join(output,name+"-status.png")});
    await page.locator('a[href="#projects"]:visible').first().click();await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
    assert.ok(await page.getByText("Atlas",{exact:true}).count()>0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Projects overflow");
+   await page.getByRole("button",{name:"Atlas",exact:true}).click();const details=page.locator("#detail-layer");
+   await details.getByText("Running (reported)",{exact:true}).waitFor();
+   const stale=details.getByText("Stale · last reported running",{exact:true});await stale.waitFor();
+   assert.equal(await details.getByText("Reported by Fictional Reporter",{exact:true}).count(),2);
+   await stale.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,name+"-status.png")});
+   await details.getByRole("button",{name:"Close",exact:true}).click();
    await page.goto(base+"/#reviews/style");await page.locator("#detail-layer").getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();
    await page.getByRole("radio",{name:"B — Night"}).check();
    await page.getByLabel("Grade (optional)",{exact:true}).selectOption("A+");
