@@ -210,7 +210,7 @@ function issueDraftReview(i){
 }
 function reviewContent(id){const inner=reviewContentBody(id),r=[...(data.issues||[]),...(data.pmReviews||[]),...(data.questions||[]),...data.reviews].find(r=>r.id===id);return el('div',{},reviewIdButton(r?.displayId),inner)}
 function reviewContentBody(id){const i=(data.issues||[]).find(x=>x.id===id);if(i)return issueDraftReview(i);const r=[...data.reviews,...structuredReviews()].find(x=>x.id===id);if(!r)return empty('Review Unavailable','The selected review is not available in this workspace.');return r.kind==='pm_testing'?pmDetail(r):r.kind==='question'?questionDetail(r):r.mode==='workshop'?workshopDetail(r):reviewDetail(r);}
-function openReviewRoute(){if(current==='reviews'&&selectedReview){const id=selectedReview;openDetail('Review Details',()=>reviewContent(id),{review:true});}}
+function openReviewRoute(){if(data&&current==='reviews'&&selectedReview){const id=selectedReview;openDetail('Review Details',()=>reviewContent(id),{review:true});}}
 function reviewDetail(r){
   const key='decision:'+r.id, d=dget(key), resolved=r.status==='decided';
   const fields=el('fieldset',{class:'review-fields'},el('legend',{class:'visually-hidden',text:'Choose one option'}),el('div',{class:'options'},(r.options||[]).map((o,i)=>el('label',{class:'review-option'+(resolved?' decided':'')+(r.decision?.optionId===o.id?' chosen':'')},previewImage(o),el('span',{class:'option-copy'},el('span',{class:'option-heading'},el('strong',{text:o.label||'Option '+(i+1)}),!resolved?el('input',{type:'radio',name:'option',value:o.id,'aria-label':o.label||'Option '+(i+1),required:true,checked:d.optionId===o.id,onChange:()=>dset(key,{optionId:o.id})}):null),o.description?markdownBlock(o.description):null)))));
@@ -462,7 +462,7 @@ async function mutate(type,payload,form,{key='',close=false}={}){
 }
 // Read-only detail layers and existing mutation forms are mutually exclusive. An action
 // temporarily replaces its project layer; cancelling or saving returns to the project.
-let detailState=null, detailSuspended=false, detailOrigin=null, restoreScroll=0, layerScroll=0, closingForAction=false;
+let detailState=null, detailSuspended=false, detailOrigin=null, restoreScroll=0, layerScroll=0;
 function drawDetail(){const d=$('detail-layer');if(!detailState)return;
  $('detail-title').textContent=detailState.title;$('detail-content').replaceChildren(detailState.content());for(const form of $('detail-content').querySelectorAll('form'))form.actionGuards=data.actionGuards;
  if(!d.open)d.showModal();$('detail-content').scrollTop=layerScroll;$('detail-close').focus({preventScroll:true});
@@ -474,10 +474,10 @@ function closeDetail({navigate=false}={}){const d=$('detail-layer'),review=detai
  if(review&&!navigate){selectedReview='';history.replaceState(null,'',routeHref('reviews'));}
  if(!navigate){requestAnimationFrame(()=>{window.scrollTo(0,restoreScroll);if(detailOrigin?.isConnected)detailOrigin.focus({preventScroll:true});else {const id=detailOrigin?.closest('[data-project-id]')?.dataset.projectId;const next=id?[...document.querySelectorAll('article.project-card')].find(el=>el.dataset.projectId===id)?.querySelector('.project-title-button'):null;(next||$('main')).focus({preventScroll:true});}});}
 }
-function suspendDetail(){const d=$('detail-layer');if(d.open&&detailState){layerScroll=$('detail-content').scrollTop;closingForAction=true;detailSuspended=true;d.close();}}
+function suspendDetail(){const d=$('detail-layer');if(d.open&&detailState){layerScroll=$('detail-content').scrollTop;detailSuspended=true;d.close();}}
 $('detail-close').addEventListener('click',()=>closeDetail());
 $('detail-layer').addEventListener('cancel',e=>{e.preventDefault();closeDetail()});
-$('detail-layer').addEventListener('close',()=>{if(closingForAction){closingForAction=false;return;}if(detailState&&!detailSuspended)closeDetail()});
+// All layer close paths are explicit; a queued native close event from a prior route must not close a newly opened layer.
 $('dialog').addEventListener('close',()=>{if(detailSuspended&&detailState){detailSuspended=false;requestAnimationFrame(()=>{if(detailState&&!$('dialog').open)drawDetail()});}});
 function dialog(title,fields,type,makePayload,submitLabel="Save",pickers=[],key=""){
   suspendDetail();const d=$('dialog'),form=el('form',{}),submit=el('button',{type:'submit',class:'primary',disabled:!online},submitLabel);let working=false;
