@@ -253,7 +253,7 @@ import UniformTypeIdentifiers
             let key="native-private-"+UUID().uuidString
             guard let uploaded=await m.upload(d,scope:UploadScope(projectId:p.id,kind:"request",sourceId:"workbench:"+key)),let item=uploaded.first else{fatalError("native upload")}
             verify(item.verified && item.sha256==meta.sha256,"native padded JPEG scoped chunk finish and seal")
-            let sealedBytes=try await client.privateArtifact(item,download:true);verify(sealedBytes==bytes,"native sealed padded JPEG original byte-exact download")
+            guard let sealedBinding=m.state.artifactBindings?.first(where:{$0.id==item.id && $0.verified && $0.sha256==item.sha256}) else{fatalError("Native verified sealed binding missing")};let sealedBytes=try await client.privateArtifact(sealedBinding,download:true);verify(sealedBytes==bytes,"native sealed padded JPEG original byte-exact download")
             let attached=await m.write("intake.request",["projectId":p.id,"channel":"workbench","sourceId":key,"text":"Fictional native attachment request","artifactIds":[item.id]])
             verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
             let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]
