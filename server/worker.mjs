@@ -46,7 +46,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
       const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";
       const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));
-      const next=applyAction(current,action);let response=legacy?presentState(next):{schemaVersion:2,revision:next.revision};
+      const next=applyAction(current,action,{pagesOrigin:env.PAGES_REVIEW_ORIGIN});let response=legacy?presentState(next):{schemaVersion:2,revision:next.revision};
       if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
       if(next.revision!==current.revision&&!await store.commit(current,next))return json({error:"Conflict; refresh current revision",revision:await store.currentRevision()},409);
       if(legacy&&/^(guide|adapter)\./.test(action.type))response=presentState(await store.readSnapshot());return json(response);

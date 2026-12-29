@@ -52,7 +52,7 @@ const endpoint=http.createServer(async(req,res)=>{
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){
       const action=await readJSON(req),legacy=u.pathname==="/api/actions";
-      const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=applyAction(before,action);
+      const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=applyAction(before,action,{pagesOrigin:process.env.PAGES_REVIEW_ORIGIN});
         let response=legacy?presentState(update):{schemaVersion:2,revision:update.revision};if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
         if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type))response=presentState(await store.readSnapshot());return response;});
       chain=next.catch(()=>{});return respond(res,200,await next);

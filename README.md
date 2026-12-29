@@ -50,6 +50,10 @@ Agent authors can adopt the optional [Workbench reporting protocol](skills/workb
 ### Milestone Activity (v0.4)
 Activity combines closely related updates for the same workstream or review into a compact milestone, with the latest status, project, evidence, and next step. Expand an entry for detail and related history; turn on raw history to see every original event. Project and status colors can be toggled independently, and labels remain visible in monochrome. Older events are grouped only when their identity can be determined unambiguously, and a current next step is clearly distinguished from recorded historical context. No audit events are discarded.
 
+### Preference decision follow-through
+
+Owner-attested decision receipts distinguish an unacknowledged preference from acknowledged and handled results. Project next actions and optional exact Pages reader pointers remain owner-scoped; existing structured PM approvals, workshops, and machine decision readers are unchanged. See [decision receipts](docs/decisions.md#preference-decision-receipts).
+
 ### Structured foundation (v0.5)
 [Versioned persistence, private metadata, server-derived status, access boundaries and recovery](docs/foundation.md) preserve the existing clients and reporting protocol without introducing new workflow features.
 

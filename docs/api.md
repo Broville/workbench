@@ -17,7 +17,10 @@ Project status: active, waiting, complete, shelved. Workstream status: queued, r
 - project.create {name,description,objective,sourceUrl}
 - workstream.create {projectId,title,nextStep}
 - workstream.update {id,status,nextStep,evidenceUrl}
-- review.create {projectId,title,description,options:[{id,label,description,mediaUrl}]}
+- review.create {projectId,title,description,reviewUrl?,options:[{id,label,description,mediaUrl}]}
+- review.pin {id,reviewUrl} (pending traditional preference review, exact version and ETag only)
+- review.receipt {id,optionId,decidedAt,stage,note,evidenceUrl?} (owner-attested; acknowledgment before handled)
+- project.nextAction {id,nextAction} (empty string clears; no execution implied)
 - review.decide {id,optionId,grade,notes}
 - capture.create {projectId:null or id,text}
 - event.record {projectId:null or id,type,summary,evidenceUrl}

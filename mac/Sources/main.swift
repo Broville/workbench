@@ -130,14 +130,26 @@ import UniformTypeIdentifiers
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
     guard let r=m.state.reviews.first(where:{$0.status=="pending" && $0.mode != "workshop"}),let option=r.options.first else{fatalError("pending fixture required")}
+    if ProcessInfo.processInfo.environment["PAGES_REVIEW_ORIGIN"]=="https://pages.example.com"{
+        let pin=await m.write("review.pin",["id":r.id,"reviewUrl":"https://pages.example.com/view/revision-a?version=2026-12-28T18%3A00%3A00.000Z&etag=abcdef"])
+        verify(pin && m.state.reviews.first{$0.id==r.id}?.reviewUrl?.contains("etag=abcdef")==true,"actual pinned review POST")
+    }
     let second=WorkbenchStore();await second.configure(base,"")
     let decided=await m.write("review.decide",["id":r.id,"optionId":option.id,"grade":"A-","notes":"Native integration fixture only"])
     verify(decided && m.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","actual decision POST")
     let conflict=await second.write("capture.create",["text":"Stale client must not save","projectId":NSNull()])
     verify(!conflict && second.showConflict && !second.state.captures.contains{$0.text=="Stale client must not save"} && second.state.revision==m.state.revision,"409 refresh without retry or stale write")
+    guard let d=m.state.reviews.first(where:{$0.id==r.id})?.decision else{fatalError("Decision missing")}
+    verify(m.state.reviews.first{$0.id==r.id}?.receipts == nil,"recording preference does not imply acknowledgment")
+    let ack=await m.write("review.receipt",["id":r.id,"stage":"acknowledged","optionId":d.optionId,"decidedAt":d.createdAt,"note":"Synthetic acknowledgment"])
+    verify(ack && m.state.reviews.first{$0.id==r.id}?.receipts?["acknowledged"]?.source=="owner","actual acknowledgment POST")
+    let handled=await m.write("review.receipt",["id":r.id,"stage":"handled","optionId":d.optionId,"decidedAt":d.createdAt,"note":"Synthetic handling"])
+    verify(handled && m.state.reviews.first{$0.id==r.id}?.receiptLabel=="Handled","actual handled POST")
     let project=await m.write("project.create",["name":"Native fixture project","description":"Test","objective":"Test","sourceUrl":""])
     verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
     guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
+    let next=await m.write("project.nextAction",["id":p.id,"nextAction":"Check fixture"])
+    verify(next && m.state.projects.first{$0.id==p.id}?.nextAction=="Check fixture","actual next action POST")
     let work=await m.write("workstream.create",["projectId":p.id,"title":"Native fixture workstream","nextStep":"Verify"])
     verify(work && m.state.workstreams.contains{$0.title=="Native fixture workstream"},"workstream create POST")
     guard let w=m.state.workstreams.first(where:{$0.title=="Native fixture workstream"}) else{fatalError("expected workstream")}

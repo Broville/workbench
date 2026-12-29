@@ -27,7 +27,32 @@ const url = (v,name,media=false) => {
 const find = (list,id,name) => {const x=list.find(x=>x.id===id); if(!x) throw new APIError(name+" not found",404); return x;};
 const project = (state,id,optional=false) => {if(optional&&(id===null||id===undefined||id==="")) return null; return find(state.projects,id,"Project").id;};
 const fields=(o)=>{if(!o||typeof o!=="object"||Array.isArray(o))throw new APIError("Invalid payload");return o;};
-export function applyAction(current, action, {now=new Date().toISOString(),uuid=()=>crypto.randomUUID()}={}) {
+// Accept a Pages reader URL only for the explicitly configured installation.
+// Both version and opaque object ETag are required; never fetch or forward credentials.
+export function pinnedReviewUrl(value,origin){
+  const raw=text(value,"review link",2048);if(!raw)return "";
+  let u,base;try{u=new URL(raw);base=new URL(origin);}catch{throw new APIError("Configure a Pages origin and supply a pinned reader link");}
+  const params=u.searchParams,version=params.get("version"),etag=params.get("etag");
+  if(base.protocol!=="https:"||base.username||base.password||base.pathname!=="/"||base.search||base.hash||
+    u.origin!==base.origin||u.username||u.password||u.hash||!/^\/view\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(u.pathname)||u.pathname.length>106||
+    [...params.keys()].length!==2||params.getAll("version").length!==1||params.getAll("etag").length!==1||
+    !version||!Number.isFinite(Date.parse(version))||new Date(version).toISOString()!==version||
+    !etag||!/^[-a-z0-9]{1,128}$/i.test(etag))throw new APIError("Use a Pages reader link pinned to an exact version and ETag");
+  return u.origin+u.pathname+"?"+new URLSearchParams({version,etag});
+}
+export function recordDecisionReceipt(review,p,{now,actor,source="owner"}){
+  if(review.mode==="workshop"||review.status!=="decided"||!review.decision)throw new APIError("Record a preference first",409);
+  if(p.optionId!==review.decision.optionId||p.decidedAt!==review.decision.createdAt)throw new APIError("Receipt does not match the recorded decision",409);
+  if(!["acknowledged","handled"].includes(p.stage))throw new APIError("Invalid receipt stage");
+  const receipts=review.receipts||{};
+  if(receipts[p.stage])throw new APIError("Receipt already recorded",409);
+  if(p.stage==="handled"&&!receipts.acknowledged)throw new APIError("Acknowledgment must be recorded first",409);
+  const note=text(p.note,"receipt note",1000,true),evidenceUrl=url(p.evidenceUrl,"evidenceUrl");
+  if(source==="reporter"&&p.stage==="handled"&&!evidenceUrl)throw new APIError("Handled reports require evidence");
+  if(source==="reporter"&&receipts.acknowledged&&(receipts.acknowledged.source!=="reporter"||receipts.acknowledged.actor!==actor))throw new APIError("Receipt outside scope",403);
+  review.receipts={...receipts,[p.stage]:{at:now,actor,source,note,evidenceUrl}};
+}
+export function applyAction(current, action, {now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),pagesOrigin}={}) {
   fields(action);
   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision)throw new APIError("Conflict",409,{revision:current.revision});
   const state=structuredClone(current);const p=fields(action.payload);
@@ -67,6 +92,12 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       const control={...p,evidenceUrl:url(p.evidenceUrl,"evidenceUrl")};controlWorker(x,control,now,uuid);
       evidenceUrl=control.evidenceUrl;summary="Worker "+p.action+" requested: "+x.name;context={entityId:x.id,title:x.name,status:"reported",worker:x.worker};break;
     }
+    case "project.nextAction":{
+      const x=find(state.projects,p.id,"Project");projectId=x.id;
+      x.nextAction=text(p.nextAction,"next action",1000);x.nextActionAt=now;
+      summary=x.nextAction?"Next action: "+x.nextAction:"Cleared next action";
+      context={entityId:x.id,title:x.name,status:"reported",nextStep:x.nextAction};break;
+    }
     case "workstream.create":{
       projectId=project(state,p.projectId);const x={id:uuid(),projectId,title:text(p.title,"title",160,true),status:"queued",nextStep:text(p.nextStep,"nextStep"),updatedAt:now,evidenceUrl:""};
       state.workstreams.push(x);summary="Queued: "+x.title;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
@@ -85,7 +116,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
         fields(o);const id=text(o.id,"option id",80,true);if(set.has(id))throw new APIError("Duplicate option id");set.add(id);
         return {id,label:text(o.label,"option label",160,true),description:text(o.description,"option description",1000),mediaUrl:url(o.mediaUrl,"mediaUrl",true)};
       });
-      const x={id:uuid(),projectId,title:text(p.title,"title",160,true),description:text(p.description,"description",2000),status:"pending",options,decision:null};
+      const x={id:uuid(),projectId,title:text(p.title,"title",160,true),description:text(p.description,"description",2000),status:"pending",options,decision:null,reviewUrl:pinnedReviewUrl(p.reviewUrl,pagesOrigin)};
       state.reviews.push(x);summary="Review requested: "+x.title;context={entityId:x.id,title:x.title,status:"pending",nextStep:"Review options"};break;
     }
     case "review.decide":{
@@ -94,6 +125,20 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       const option=find(x.options,p.optionId,"Option");const grade=text(p.grade,"grade",3);
       if(!grades.has(grade))throw new APIError("Unsupported grade");
       x.decision={optionId:option.id,grade,notes:text(p.notes,"notes",3000),createdAt:now};x.status="decided";summary="Decision recorded: "+x.title+" → "+option.label;context={entityId:x.id,title:x.title,status:"decided"};break;
+    }
+    case "review.pin":{
+      const x=find(state.reviews,p.id,"Review");projectId=x.projectId;
+      if(x.mode==="workshop"||x.status!=="pending")throw new APIError("Only pending preference reviews can be pinned",409);
+      x.reviewUrl=pinnedReviewUrl(p.reviewUrl,pagesOrigin);
+      summary=x.reviewUrl?"Pinned exact review version":"Removed review version link";
+      context={entityId:x.id,title:x.title,status:"pending"};break;
+    }
+    case "review.receipt":{
+      const x=find(state.reviews,p.id,"Review");projectId=x.projectId;
+      recordDecisionReceipt(x,p,{now,actor:"Owner"});
+      summary="Owner attested "+p.stage+": "+x.title;
+      evidenceUrl=x.receipts[p.stage].evidenceUrl;
+      context={entityId:x.id,title:x.title,status:p.stage};break;
     }
     case "capture.create":{
       projectId=project(state,p.projectId,true);const x={id:uuid(),projectId,text:text(p.text,"capture",4000,true),createdAt:now};state.captures.push(x);summary="Captured an idea";break;
