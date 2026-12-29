@@ -29,7 +29,7 @@ try{
   await page.route("https://example.com/**",r=>r.abort());
   const base="http://127.0.0.1:"+port;
   try{
-   await page.goto(base);await page.getByRole("heading",{name:"Today",exact:true}).waitFor();
+   await page.goto(base);await page.getByRole("heading",{name:"Command Deck",exact:true}).waitFor();
    await page.getByText("Running (reported)",{exact:true}).first().waitFor();
    await page.getByText("Stale · last reported running",{exact:true}).first().waitFor();
    await page.getByText("Reported by Fictional Reporter",{exact:true}).first().waitFor();
