@@ -8,3 +8,7 @@
 6. Clean only owned verified merged branch using an exact-tip guard when permitted; preserve shared/protected branches and any outstanding work.
 
 Skill impact is a separate Broville Skills issue, linked and validated independently. There is no extra Workbench approval gate and no blanket policy change for other projects.
+
+## Read-Only Evidence Delivery
+
+For an approved GitHub audit without repository changes, use the [evidence-only reporting contract](reporting.md#evidence-only-github-pm-review). Complete the actual audit and preserve its exact unchanged source revision, terminal evidence and sealed findings. Publish the evidence-only PM Showcase without an invented PR, build or deploy. The owner reviews and grades the exact findings; approved scope is verified provider issue closure only. Advance the queue only after independently verified actual closure. Code-bearing changes still use the normal PR/Canary/PM/merge path above.

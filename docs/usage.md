@@ -67,3 +67,7 @@ For example, serve this isolated PM fixture with `node server/local.mjs --port 8
 | File rejected/incomplete | Check file type, raster integrity, limits and exact manifest. Retry missing chunks of the same set or stop safely, not a duplicate issue. |
 | Local service unavailable | Check loopback port and Node.js version. Stop another demo/service using the port; confirm the private JSON and SQLite companion are the intended pair. |
 | Data import/restore | Stop old writers, preserve and verify backups and use a separate private recovery instance. See [migration readiness](migration-readiness.md); no implicit cutover. |
+
+### Evidence-Only PM Testing
+
+Read-only GitHub audit reviews appear directly in Review Studio as **Evidence Only · PM Testing**. Review the issue, verified source revision, terminal evidence, findings and any private attachments; there is no fabricated PR or checks link. Approve the exact candidate (optionally grade), or request changes. Approval permits only verified closure of the existing issue, never merge or release. The issue and queue remain open until the actual provider closure is confirmed. See [reporting](reporting.md#evidence-only-github-pm-review).

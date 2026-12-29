@@ -24,4 +24,8 @@ const input=JSON.parse(report);
   }else if(input.op==="observe"&&!receipt.duplicate){Object.assign(out,{createPermit:false,issueId:receipt.issueId,status:receipt.status,draftRevision:receipt.draftRevision,attemptId:receipt.attemptId,target:receipt.target,title:receipt.title,body:receipt.body,marker:receipt.marker});}
   else{Object.assign(out,{createPermit:false,issueId:receipt.issueId,status:receipt.status,externalId:receipt.externalId,verificationPending:receipt.verificationPending===true,ordered:receipt.ordered===true,recommended:receipt.recommended===true,draftRevision:receipt.draftRevision});}
  }
+ if(input.type==="pm.evidence_scope"&&!receipt.duplicate){
+  const c=receipt.closureScope;if(!c||c.projectId!==input.projectId||c.issueId!==input.issueId||c.reviewId!==input.id||c.reviewRevision!==input.revision||c.candidate!==input.candidate||receipt.executionPermit!==false||c.mergeAuthorized!==false||c.productionAuthorized!==false||c.requiresIndependentProviderChecks!==true)throw Error("Unexpected evidence closure scope receipt");
+  Object.assign(out,{closureScope:c,executionPermit:false});
+ }
  console.log(JSON.stringify(out));

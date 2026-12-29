@@ -22,7 +22,8 @@ struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
 struct IssueApproval:Codable,Equatable {let draftRevision:Int;let approvedAt:String}
 struct IssueReceipt:Codable,Equatable {let observedAt:String;let source:String;let evidenceUrl:String?}
-struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt;var prHead:String?=nil}
+struct NoCodeSource:Codable,Equatable {let startRevision:String;let sourceRevision:String;let sourceUrl:String;let noSourceChanges:Bool}
+struct ExternalIssue:Codable,Equatable {let provider:String;let externalId:String;let number:Int?;let url:String?;let state:String;let prUrl:String?;let checksUrl:String?;let receipt:IssueReceipt;var prHead:String?=nil;var noCode:NoCodeSource?=nil}
 struct ManagedIssueTarget:Codable,Equatable{let identity:ProjectIdentity;let sourceUrl:String}
 struct AdoptionEvidence:Codable,Equatable {let number:Int;let handoffUrl:String;let handoffNote:String;let external:ExternalIssue?;let observedAt:String?;let priorWork:AdoptionPriorWork?;let priorReview:AdoptionPriorReview?;let priorChecks:[AdoptionPriorCheck]?}
 struct AdoptionPriorCheck:Codable,Equatable {let label:String;let candidate:String;let status:String;let required:Bool;let evidenceUrl:String}
