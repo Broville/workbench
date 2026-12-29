@@ -1,5 +1,6 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';import assert from 'node:assert/strict';
-import {classify,qualifiedProof,docsLinks,candidateRange,exactMergedPR} from '../scripts/verify-plan.mjs';
+import {classify,qualifiedProof,docsLinks,candidateRange,exactMergedPR,priorProof,runMatchesPR} from '../scripts/verify-plan.mjs';
 const allowed={known:true,providerUnrestricted:true};
 test('known docs and portable leaf changes avoid native only when provider unrestricted',()=>{
   assert.deepEqual([classify(['docs/usage.md','README.md'],allowed).portable,classify(['docs/usage.md'],allowed).native],['docs','skip']);
@@ -12,20 +13,54 @@ test('known docs and portable leaf changes avoid native only when provider unres
   for(const options of [{known:false,providerUnrestricted:true},{known:true,providerUnrestricted:false},{}])assert.equal(classify(['README.md'],options).native,'full');
   assert.equal(classify([],allowed).native,'full');
 });
-const tree='a'.repeat(40),workflowBlob='b'.repeat(40),checkedCommit='c'.repeat(40),now=Date.parse('2026-12-29T20:00:00Z');
+const tree='a'.repeat(40),workflowBlob='b'.repeat(40),checkedCommit='c'.repeat(40),base='d'.repeat(40),head='e'.repeat(40),repositoryId=123,now=Date.parse('2026-12-29T20:00:00Z');
+const digest='sha256:'+'f'.repeat(64),stamp='2026-12-29T19:00:00Z';
 function evidence(lane='native'){
-  return {tree,workflowBlob,prNumber:55,lane,now,run:{event:'pull_request',status:'completed',conclusion:'success',path:'.github/workflows/verify.yml',pull_requests:[{number:55}],run_attempt:2,id:100,updated_at:'2026-12-29T19:00:00Z'},job:{name:lane,status:'completed',conclusion:'success',steps:[{name:'Seal full qualification provenance',conclusion:'success'}]},artifact:{name:'qualified-'+lane,expired:false,workflow_run:{id:100}},proof:{lane,runId:'100',attempt:2,pr:55,checkedCommit,tree,workflowBlob,policy:'full-verify-v1: hosted ubuntu-latest/macos-latest; Node 22; pinned lock; exact workflow',runnerOS:lane==='native'?'macOS':'Linux',runnerImage:'20261228.1',node:'v22.16.0',toolchain:lane==='native'?'Xcode 27.3':'linux x64'}};
+  return {tree,workflowBlob,base,repositoryId,lane,now,archiveDigest:digest,
+    pr:{number:55,merged_at:'2026-12-29T19:10:00Z',base:{repo:{id:repositoryId}},head:{repo:{id:repositoryId},sha:head}},
+    run:{event:'pull_request',status:'completed',conclusion:'success',path:'.github/workflows/verify.yml',pull_requests:[],head_sha:head,repository:{id:repositoryId},head_repository:{id:repositoryId},run_attempt:2,id:100,updated_at:stamp},
+    job:{id:101,run_id:100,run_attempt:2,head_sha:head,name:lane,status:'completed',conclusion:'success',started_at:stamp,completed_at:stamp,steps:[{name:'Seal full qualification provenance',status:'completed',conclusion:'success',number:10,started_at:stamp,completed_at:stamp},{name:'Run actions/upload-artifact@v4',status:'completed',conclusion:'success',number:11,started_at:stamp,completed_at:stamp}]},
+    artifact:{id:102,name:'qualified-'+lane,expired:false,created_at:stamp,size_in_bytes:100,digest,workflow_run:{id:100,repository_id:repositoryId,head_repository_id:repositoryId,head_sha:head}},
+    history:{sha:checkedCommit,tree:{sha:tree},parents:[{sha:base},{sha:head}]},
+    proof:{lane,runId:'100',attempt:2,pr:55,checkedCommit,tree,workflowBlob,policy:'full-verify-v1: hosted ubuntu-latest/macos-latest; Node 22; pinned lock; exact workflow',runnerOS:lane==='native'?'macOS':'Linux',runnerImage:'20261228.1',node:'v22.16.0',toolchain:lane==='native'?'Xcode 27.3':'linux x64'}};
 }
-test('exact successful hosted input evidence only, never stale, failed, cancelled, wrong checked tree or wrong provider',()=>{
+test('exact successful hosted proof accepts empty closed-PR association only with positive immutable PR and attempt binding',()=>{
   assert.equal(qualifiedProof(evidence()),true);assert.equal(qualifiedProof(evidence('portable')),true);
+  const populated=evidence();populated.run.pull_requests=[{number:55}];assert.equal(qualifiedProof(populated),true);
   for(const change of [
     e=>e.run.conclusion='failure',e=>e.job.conclusion='cancelled',e=>e.job.steps=[],e=>e.job.steps[0].conclusion='skipped',
-    e=>e.run.event='push',e=>e.run.pull_requests=[],e=>e.run.pull_requests[0].number=56,e=>e.run.run_attempt=3,
+    e=>e.run.event='push',e=>delete e.run.pull_requests,e=>e.run.pull_requests=[{number:56}],e=>e.run.pull_requests=[{number:55},{number:56}],e=>e.run.run_attempt=3,
+    e=>e.run.head_sha=base,e=>e.run.head_repository.id=999,e=>e.run.repository.id=999,e=>e.pr.head.repo.id=999,e=>e.pr.head.sha=base,
+    e=>e.job.run_id=999,e=>e.job.run_attempt=1,e=>e.job.head_sha=base,e=>e.job.steps[1].conclusion='skipped',
     e=>e.artifact.expired=true,e=>e.artifact.workflow_run.id=101,e=>e.artifact.name='qualified-portable',
+    e=>e.artifact.workflow_run.head_sha=base,e=>e.artifact.workflow_run.repository_id=999,e=>e.artifact.workflow_run.head_repository_id=999,e=>e.artifact.created_at='2026-12-29T18:59:59Z',e=>e.archiveDigest='sha256:'+'a'.repeat(64),
+    e=>e.history.parents[1].sha=base,e=>e.history.parents[0].sha=head,e=>e.history.tree.sha=base,e=>e.history.sha=base,
     e=>e.tree='d'.repeat(40),e=>e.workflowBlob='d'.repeat(40),e=>e.proof.runnerOS='Linux',e=>e.proof.node='v26.0.0',
     e=>e.proof.checkedCommit='notification-sha',e=>e.proof.toolchain='',e=>e.run.updated_at='2026-12-01T00:00:00Z',
-    e=>e.proof=null,e=>e.artifact=null,e=>e.job=null
-  ]){const e=evidence();change(e);assert.equal(qualifiedProof(e),false)}
+    e=>e.proof.attempt=1,e=>e.proof.pr=56,e=>e.proof=null,e=>e.artifact=null,e=>e.job=null
+  ]){const e=evidence();change(e);assert.equal(qualifiedProof(e),false,change.toString())}
+});
+test('exact-head discovery, direct run and same attempt job/artifact content fail closed independently',()=>{
+  function simulate(mutator=()=>{}){
+    const e=evidence(),zip=Buffer.from(JSON.stringify(e.proof));e.artifact.digest='sha256:'+createHash('sha256').update(zip).digest('hex');
+    const model={candidate:structuredClone(e.run),run:e.run,jobs:[e.job],artifacts:[e.artifact],history:e.history,zip,pr:e.pr};mutator(model);
+    const calls=[];const get=route=>{calls.push(route);
+      if(route.includes('/actions/workflows/'))return{workflow_runs:[model.candidate]};
+      if(route.endsWith('/actions/runs/100'))return model.run;
+      if(route.includes('/attempts/2/jobs'))return{jobs:model.jobs};
+      if(route.endsWith('/artifacts?per_page=100'))return {artifacts:model.artifacts};
+      if(route.includes('/git/commits/'))return model.history;
+      throw Error('unexpected '+route);
+    };
+    const result=priorProof('owner/repo',model.pr,repositoryId,base,tree,workflowBlob,'native',{get,download:()=>model.zip,unpack:b=>JSON.parse(b.toString()),now});
+    assert(calls[0].includes('head_sha='+model.pr.head.sha));return {result,calls};
+  }
+  const pass=simulate();assert.equal(pass.result.attempt,2);assert.equal(pass.result.jobId,101);assert(pass.calls.some(x=>x.includes('/attempts/2/jobs')));
+  for(const change of [
+    m=>m.candidate.head_sha=base,m=>m.candidate.pull_requests=[{number:56}],m=>m.run.pull_requests=[{number:56}],
+    m=>m.run.run_attempt=1,m=>m.jobs.push(m.jobs[0]),m=>m.jobs[0].run_attempt=1,m=>m.jobs[0].conclusion='failure',
+    m=>m.artifacts.push(m.artifacts[0]),m=>m.artifacts[0].expired=true,m=>m.zip=Buffer.from('tampered'),m=>m.history.tree.sha=base
+  ])assert.equal(simulate(change).result,null,change.toString());
 });
 test('relative documentation links checked, including removals; external and fenced examples are not fetched',()=>{
   const files=['docs/usage.md','README.md','docs/api.md','scripts/plan-ci.mjs'];
@@ -40,10 +75,10 @@ test('actual checked PR merge parents and push range, not notification source; d
   assert.deepEqual(candidateRange('pull_request',pr,merge,[base,changed],()=>false),{base:null,known:false});
   assert.deepEqual(candidateRange('push',{after:merge,before:base},merge,[base,head],()=>true),{base,known:true});
   assert.equal(candidateRange('push',{after:merge,before:old},merge,[base,head],()=>false).known,false);
-  const associated={number:55,merged_at:'2026-12-29',merge_commit_sha:merge,base:{ref:'main'},head:{sha:head}};
-  assert.equal(exactMergedPR([associated],merge,base,[base,head]),associated);
-  assert.equal(exactMergedPR([associated],changed,base,[base,head]),null);
-  assert.equal(exactMergedPR([associated],merge,old,[base,head]),null);
-  assert.equal(exactMergedPR([associated],merge,base,[base]),null);
-  assert.equal(exactMergedPR([associated,associated],merge,base,[base,head]),null);
+  const associated={number:55,merged_at:'2026-12-29',merge_commit_sha:merge,base:{ref:'main',repo:{id:repositoryId}},head:{sha:head,repo:{id:repositoryId}}};
+  assert.equal(exactMergedPR([associated],merge,base,[base,head],repositoryId),associated);
+  assert.equal(exactMergedPR([associated],changed,base,[base,head],repositoryId),null);
+  assert.equal(exactMergedPR([associated],merge,old,[base,head],repositoryId),null);
+  assert.equal(exactMergedPR([associated],merge,base,[base],repositoryId),null);
+  assert.equal(exactMergedPR([associated,associated],merge,base,[base,head],repositoryId),null);
 });
