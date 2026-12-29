@@ -6,7 +6,8 @@ test("owner web and native Settings omit reconciliation configuration, retain ac
  const web=source("../web/app.js"),native=source("../mac/Sources/Views.swift");
  for(const ui of [web,native]){
   assert.doesNotMatch(ui,/Evidence Settings|Evidence Reconciliation|adapter\.configure|Deployment Evidence Environments|Interval Minutes/);
-  assert.match(ui,/Configure Field Guide/);
+  assert.doesNotMatch(ui,/Configure Field Guide|Expected Current Environments|guide\.configure/);
+  assert.match(ui,/Development Field Guide/);
   assert.match(ui,/Queue Settings/);
   assert.match(ui,/Agent Access/);
   assert.match(ui,/reconciliation/);
@@ -18,3 +19,5 @@ test("owner web and native Settings omit reconciliation configuration, retain ac
  assert.match(contract,/Stale observation/);
  assert.match(contract,/Evidence does not match independently retained source receipt/);
 });
+
+ test("Guide release status is separately labeled from environment coverage",()=>{const guide=source("../web/field-guide/guide.js");assert.match(guide,/archiveStatus\.id="archive-status"/);assert.match(guide,/archiveContext\.replaceChildren\(archiveStatus\)/);assert.match(guide,/Object\.entries\(projection\.availability/);});

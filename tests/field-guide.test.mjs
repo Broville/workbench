@@ -6,13 +6,15 @@ import {guideProjection} from "../core/field-guide.mjs";
 import {LocalDatabase} from "../server/local-store.mjs";
 import {SqlStore,actionSelectors,reportSelectors} from "../server/store.mjs";
 import {createWorker} from "../server/worker.mjs";
-const now="2026-01-01T00:00:00.000Z",pid="atlas",grant={id:"guide-fixture",label:"Fictional Reporter",projects:[pid],workstreams:[],types:["guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"]};
+const now="2026-01-01T00:00:00.000Z",pid="atlas",grant={id:"guide-fixture",label:"Fictional Reporter",projects:[pid],workstreams:[],types:["guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"]};
+const identified=()=>{const s=demoState();s.projects[0].identity={provider:"github",externalId:"987654321"};return s};
+const topology=(names,buildId="fixture-build")=>({key:"inventory-"+ ++seq,identity:{provider:"github",externalId:"987654321"},environments:names.map(name=>({name,status:"observed",buildId,reason:"Fictional verified topology",evidenceUrl:"https://example.test/"+name}))});
 const act=(s,type,p)=>applyAction(s,{revision:s.revision,type,payload:{projectId:pid,...p}},{now});
 let seq=0;
 const rep=async(s,type,record,ext={})=>applyReport(s,{type,record,projectId:pid,reportId:"r"+ ++seq,observedAt:now,...ext},grant,{now});
 test("guide scope, immutable historical references, explicit unavailable and no downgrade",async()=>{
- const db=new LocalDatabase(":memory:"),store=new SqlStore(db);db.seedLegacy(demoState());await store.migrate();
- const a={type:"guide.configure",payload:{projectId:pid,environments:["Production","Canary"]}},before=await store.readMutation(actionSelectors(a));assert.ok(await store.commit(before,applyAction(before,{...a,revision:before.revision},{now})));
+ const db=new LocalDatabase(":memory:"),store=new SqlStore(db);db.seedLegacy(identified());await store.migrate();
+ const a={type:"guide.inventory",projectId:pid,reportId:"inventory",observedAt:now,record:topology(["Production","Canary"]),expectedRevision:0},before=await store.readMutation(reportSelectors(a,grant));assert.ok(await store.commit(before,(await applyReport(before,a,grant,{now})).state));
  const p=await store.guideProject(pid,null);assert.equal(p.mode,"unavailable");assert.equal(p.availability.Production.status,"unavailable");assert.equal(p.availability.Canary.status,"unavailable");
  const cat={schemaVersion:1,categories:{WB:{name:"Workbench",next:2}},chapters:[{id:"home",name:"Home",screens:["WB000"]}],screens:{WB000:{id:"WB000",category:"WB",chapter:"home",name:"Home",references:["WB001"]}},references:{WB000:{id:"WB000",kind:"screen",screen:"WB000",title:"Whole screen",aliases:[]},WB001:{id:"WB001",kind:"element",screen:"WB000",title:"Title",aliases:[]}}};
  const payload={type:"guide.catalog",projectId:pid,reportId:"catalog",observedAt:now,record:{key:"cat-1",catalog:cat},expectedRevision:1};
@@ -35,9 +37,9 @@ test("reconciliation due and events immutable, no fabricated verified or deploym
  r=await rep(s,"adapter.observe",{kind:"deployment",status:"reported",environment:"Production",reason:"Fictional provider report"});assert.equal(r.receipt.executionPermit,false);assert.equal(r.state.projects[0].adapter.observations.deployment.status,"reported");
 });
 test("source disappearance and pointer restoration immediately invalidate prior guide observation without discarding last verified",async()=>{
- let s=act(demoState(),"guide.configure",{environments:["Production"]});s=act(s,"adapter.configure",{kinds:["field_guide"],intervalMinutes:60,deploymentEnvironments:[]});
+ let s=(await rep(identified(),"guide.inventory",topology(["Production"]),{expectedRevision:0})).state;s=act(s,"adapter.configure",{kinds:["field_guide"],intervalMinutes:60,deploymentEnvironments:[]});
  const p=s.projects[0];p.guide.availability.Production={status:"verified",archiveId:"complete-a",manifestDigest:"receipt-a"};
- s.guideRecords=[{id:"atlas:release:complete-a",projectId:pid,kind:"release",key:"complete-a",complete:true,environment:"Production",manifestDigest:"receipt-a"}];
+ s.guideRecords=[{id:"atlas:release:complete-a",projectId:pid,kind:"release",key:"complete-a",complete:true,environment:"Production",buildId:"fixture-build",manifestDigest:"receipt-a"}];
  s=(await rep(s,"adapter.observe",{kind:"field_guide",status:"verified",sourceRevision:"receipt-a",reason:"Exact synthetic retained receipt"})).state;
  const old=s.projects[0].adapter.observations.field_guide.lastVerified;
  s=(await rep(s,"guide.unavailable",{environment:"Production",reason:"Current verification lost"},{expectedRevision:1})).state;
@@ -47,4 +49,28 @@ test("source disappearance and pointer restoration immediately invalidate prior 
  assert.deepEqual(s.projects[0].adapter.observations.field_guide.lastVerified,old);
  assert.equal((await rep(s,"adapter.due",{})).receipt.due[0].due,true);
  await assert.rejects(rep(s,"adapter.observe",{kind:"field_guide",status:"verified",sourceRevision:"receipt-a",reason:"Historical not current"},{observedAt:"2026-01-01T00:00:01.000Z"}),/independently retained/);
+});
+
+test("scoped agent topology preserves retained archives, rejects silent removal, and blocks partial aggregate verification",async()=>{
+ let s=identified();
+ assert.throws(()=>act(s,"guide.configure",{environments:["Production"]}),/agent-managed/);
+ const initial=topology(["Production"],"build-one"),payload={type:"guide.inventory",projectId:pid,reportId:"unauthorized",observedAt:now,record:initial,expectedRevision:0};
+ await assert.rejects(applyReport(s,payload,{...grant,types:["guide.catalog"]},{now}),/outside scope/);
+ await assert.rejects(applyReport(s,payload,{...grant,projects:["forge"]},{now}),/outside scope/);
+ await assert.rejects(rep(s,"guide.inventory",{...initial,identity:{provider:"github",externalId:"wrong"}},{expectedRevision:0}),/registered project identity/);
+ await assert.rejects(rep(s,"guide.inventory",initial,{expectedRevision:0,observedAt:"2025-12-31T23:58:00Z"}),/Fresh Guide topology/);
+ let r=await rep(s,"guide.inventory",initial,{expectedRevision:0});s=r.state;assert.equal(r.receipt.executionPermit,false);assert.equal(s.projects[0].guide.availability.Production.status,"unavailable");assert.equal((await guideProjection(s,{projectId:pid},null)).mode,"unavailable");
+ const p=s.projects[0];p.guide.availability.Production={status:"verified",archiveId:"verified-one",manifestDigest:"digest-one"};
+ s.guideRecords.push({id:"atlas:release:verified-one",kind:"release",projectId:pid,key:"verified-one",complete:true,environment:"Production",buildId:"build-one",manifestDigest:"digest-one"});
+ const archive=structuredClone(s.guideRecords.at(-1));
+ s=(await rep(s,"guide.inventory",topology(["Production"],"build-one"),{expectedRevision:1})).state;assert.equal(s.projects[0].guide.availability.Production.status,"verified");
+ const multi=topology(["Production"],"build-one");multi.environments.push({name:"Canary",status:"unavailable",reason:"Synthetic Canary unavailable",evidenceUrl:"https://example.test/canary"});
+ s=(await rep(s,"guide.inventory",multi,{expectedRevision:2})).state;assert.equal(s.projects[0].guide.availability.Production.status,"verified");assert.equal(s.projects[0].guide.availability.Canary.reason,"Synthetic Canary unavailable");assert.deepEqual(s.guideRecords.find(x=>x.id===archive.id),archive);
+ await assert.rejects(rep(s,"guide.inventory",topology(["Production"],"build-one"),{expectedRevision:3}),/silently dropped/);
+ await assert.rejects(rep(s,"guide.inventory",multi,{expectedRevision:2}),/revision changed/);
+ s=act(s,"adapter.configure",{kinds:["field_guide"],intervalMinutes:60,deploymentEnvironments:[]});
+ await assert.rejects(rep(s,"adapter.observe",{kind:"field_guide",status:"verified",sourceRevision:"digest-one",reason:"Only one verified environment"}),/independently retained/);
+ const changed=topology(["Production"],"build-two");changed.environments.push(multi.environments[1]);
+ s=(await rep(s,"guide.inventory",changed,{expectedRevision:3})).state;assert.equal(s.projects[0].guide.availability.Production.status,"unavailable");assert.equal(s.projects[0].guide.availability.Production.archiveId,"verified-one");assert.deepEqual(s.guideRecords.find(x=>x.id===archive.id),archive);
+ assert.equal((await guideProjection(s,{projectId:pid},null)).mode,"unavailable");
 });

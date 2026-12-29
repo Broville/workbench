@@ -11,3 +11,9 @@ test "$(git hash-object "$work/release_coverage.py")" = aff96e7fae20eb62b3b78255
 python3 "$work/validate_catalog.py" "$proof/release-1/reference-catalog.json" "$proof/release-1/guide.json"
 python3 "$work/validate_catalog.py" "$proof/current-with-preview/reference-catalog.json" "$proof/current-with-preview/guide.json" --previous-catalog "$proof/release-1/reference-catalog.json" --previous-index "$proof/release-1/guide.json"
 python3 "$work/validate_catalog.py" "$proof/recovered/reference-catalog.json" "$proof/recovered/guide.json" --previous-catalog "$proof/current-with-preview/reference-catalog.json" --previous-index "$proof/current-with-preview/guide.json"
+
+# The pinned canonical validator deliberately rejects a changed designated-environment
+# list in a same-topology comparison. The fixture independently asserts the reviewed
+# additive topology transition preserves every prior catalog, release, and capture;
+# then validate the complete new multi-environment inventory with the pinned validator.
+python3 "$work/validate_catalog.py" "$proof/multi-current/reference-catalog.json" "$proof/multi-current/guide.json"

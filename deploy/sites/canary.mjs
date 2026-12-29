@@ -23,9 +23,11 @@ async function fixture(db,sourceCommit){
  // and per-project queue/worker revision. This keeps D1 subrequests bounded.
  async function group(fn){if(seedBatch)fail("Nested synthetic seed batch");seedBatch=state;try{await fn();const before=seedBatch;state={...state,revision:before.revision+1};if(!await store.commit(before,state))fail("Synthetic grouped fixture conflict");}finally{seedBatch=null;}}
  const ids={};
+ await group(async()=>{
  for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"],["Retirement","active","github"]]){
   const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":name==="Retirement"?"999999999999996":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":name==="Retirement"?"retirement":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
  }
+ });
  await act("project.shelf",{id:ids.Shelved});
  await group(async()=>{
   const p=defaultCIPolicy();p.standardLinux.priority="local";p.compatibility.macos.required=true;p.compatibility.macos.local=false;p.compatibility.windows.required=true;p.compatibility.windows.github=false;p.compatibility.windows.local=false;
@@ -34,7 +36,7 @@ async function fixture(db,sourceCommit){
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"]){
   let state=await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"}),i=state.issues.find(x=>x.projectId===ids[name]);
@@ -64,7 +66,9 @@ async function fixture(db,sourceCommit){
   await report({type:"issue.adapter",reportId:"fixture-provider-receipt-"+number,projectId:pid,issueId:x.id,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:p.identity.externalId,externalId:"999999999"+number,number,url,state:"open",title:x.approval.title,body:x.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:url}});
   return {pid,issueId:x.id};
  }
- await group(async()=>{await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");});
+ await group(async()=>{
+  const guideProject=state.projects.find(x=>x.id===ids["On Hold"]);await report({type:"guide.inventory",reportId:"seed-guide-"+guideProject.id,projectId:guideProject.id,expectedRevision:0,record:{key:"fictional-inventory-"+guideProject.id,identity:guideProject.identity,environments:[{name:"Production",status:"observed",buildId:"fictional-production-2",reason:"Synthetic current environment",evidenceUrl:"https://example.test/fictional-production"},{name:"Canary",status:"unavailable",reason:"Fictional Canary temporarily unavailable",evidenceUrl:"https://example.test/fictional-canary"}]}});
+  await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");});
 
  const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
  await existingScope("Evidence Only","Fictional follow-up");

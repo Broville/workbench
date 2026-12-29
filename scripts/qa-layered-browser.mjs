@@ -37,7 +37,7 @@ for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,7
  }
  // Test the real Settings surface on every viewport and retain existing evidence.
  const settings=await page.locator('#settings-desktop').isVisible()?'#settings-desktop':'#settings-mobile';await page.locator(settings).click();await oneLayer(layer());
- await layer().getByRole('combobox',{name:'Project',exact:true}).selectOption(fixture.pm.pid);await layer().getByRole('button',{name:'Queue Settings',exact:true}).waitFor();await layer().getByRole('button',{name:'Configure Field Guide',exact:true}).waitFor();
+ await layer().getByRole('combobox',{name:'Project',exact:true}).selectOption(fixture.pm.pid);await layer().getByRole('button',{name:'Queue Settings',exact:true}).waitFor();assert.equal(await layer().getByRole('button',{name:'Configure Field Guide',exact:true}).count(),0);assert.equal(await layer().getByText('Expected Current Environments',{exact:true}).count(),0);await layer().getByRole('button',{name:'CI Settings',exact:true}).waitFor();
  assert.equal(await layer().getByRole('button',{name:'Evidence Settings',exact:true}).count(),0);assert.equal(await layer().getByText('Evidence Reconciliation',{exact:true}).count(),0);
  await layer().getByText('Issue · Unavailable · No observation submitted',{exact:true}).waitFor();
  await proof('Settings-No-Reconciliation-Editor');await close();
