@@ -97,13 +97,30 @@ struct RetireIssueSheet:View{
     init(m:WorkbenchStore,p:Project,i:ManagedIssue,all:[ManagedIssue]){self.m=m;self.p=p;self.i=i;self.all=all;initialGuard=m.guardFor("issue.retire",["projectId":p.id,"issueId":i.id])}
     var w:WorkerRecord?{p.worker?.taskId==i.id ? p.worker:nil}
     var candidates:[ManagedIssue]{all.filter{$0.id != i.id && $0.projectId==p.id && $0.status=="open" && $0.queued && $0.approval != nil}}
+    var workerDescription:String {
+        guard let worker=w else{return "No worker has started this root."}
+        let generation=String(worker.generation)
+        let checkpoint=worker.checkpoint?.id ?? "None"
+        return "Worker: \(worker.phase) · Generation \(generation) · Checkpoint \(checkpoint)"
+    }
+    var canApprove:Bool{m.writable && !reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && confirm}
+    func submitRetirement()async {
+        var binding:Any=NSNull()
+        if let worker=w {
+            let values:[String:Any]=["taskId":worker.taskId,"runId":worker.runId,"generation":worker.generation,"phase":worker.phase,"checkpointId":(worker.checkpoint?.id as Any?) ?? NSNull()]
+            binding=values
+        }
+        let replacementValue:Any=replacement.isEmpty ? NSNull() as Any : replacement as Any
+        let payload:[String:Any]=["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"queueRevision":p.queueControl?.revision ?? 0,"externalId":i.external?.externalId ?? "","worker":binding,"reason":reason,"replacementIssueId":replacementValue,"confirmRetirement":confirm]
+        if await m.write("issue.retire",payload,precondition:initialGuard){dismiss()}
+    }
     var body:some View{SheetShell(title:"Retire Selected Root",help:"Not Planned, not PM success. This exact root remains selected until worker stop and actual closure are verified. No merge, release, or delete authority."){
         Text(i.title).font(.headline);Text("Draft Revision "+String(i.draftRevision)).caption()
-        if let w{Text("Worker: "+w.phase+" · Generation "+String(w.generation)+" · Checkpoint "+(w.checkpoint?.id ?? "None")).small()}else{Text("No worker has started this root.").small()}
+        Text(workerDescription).small()
         TextField("Reason",text:$reason)
         Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in Text(v.title).tag(v.id)}}
         Toggle("Confirm this exact issue should be retired",isOn:$confirm)
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Approve Retirement",prominent:true,disabled:!m.writable || reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !confirm){Task{var binding:Any=NSNull();if let w{binding=["taskId":w.taskId,"runId":w.runId,"generation":w.generation,"phase":w.phase,"checkpointId":(w.checkpoint?.id as Any?) ?? NSNull()] as [String:Any]};let payload:[String:Any]=["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"queueRevision":p.queueControl?.revision ?? 0,"externalId":i.external?.externalId ?? "","worker":binding,"reason":reason,"replacementIssueId":replacement.isEmpty ? NSNull() as Any:replacement as Any,"confirmRetirement":confirm];if await m.write("issue.retire",payload,precondition:initialGuard){dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Approve Retirement",prominent:true,disabled:!canApprove){Task{await submitRetirement()}}}
     }}
 }
 struct PrioritizeAdoptedSheet:View{
