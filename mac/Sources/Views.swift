@@ -118,6 +118,7 @@ struct MiddlePane:View{
                     case .today:
                         metric("Issue Draft Approval",(m.state.issues ?? []).filter{$0.status=="draft"}.count,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}
                         metric("Pending Reviews",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        metric("Work In Progress",m.state.commandDeck?.progress?.count ?? 0,"list.bullet.rectangle",P.accentText){m.changeSection(.today)}
                         metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
                         metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
                         metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
@@ -163,12 +164,15 @@ struct TodayDetail:View {
             if m.attention.isEmpty{Text("No Requests Need Your Attention").small()}
             ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();if let id=a.displayId{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}}}}
             if m.attention.count>3{ButtonP(title:"Open Review Studio · "+String(m.attention.count)+" Requests"){m.changeSection(.reviews)}}
-            heading("Worker Status","Attributed lease and recovery evidence")
-            if m.activelyWorkingProjects.isEmpty && m.verificationPendingProjects.isEmpty{Text("No Current Worker Leases").small()}
-            ForEach(m.activelyWorkingProjects+m.verificationPendingProjects){p in Card{HStack{VStack(alignment:.leading,spacing:5){Text(p.name).font(.system(size:15,weight:.semibold));Text(m.projectReason(p)).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)));ButtonP(title:"Open"){m.selectProject(p.id)}}}}
-            heading("Needs Attention","Blocked, waiting or stale reported work")
-            if m.stale.isEmpty && m.blockers.isEmpty{Text("No workstream requires attention in the currently loaded state.").small()}
-            ForEach(m.stale+m.blockers){w in Card{HStack{VStack(alignment:.leading,spacing:5){Text(w.title).font(.system(size:15,weight:.semibold));Text(w.nextStep).small();Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption()};Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status));ButtonP(title:"Open"){m.selectProject(w.projectId)}}}}
+            heading("Work In Progress","")
+            if (m.state.commandDeck?.progress ?? []).isEmpty{Text("No Selected Work").small()}
+            ForEach(m.state.commandDeck?.progress ?? []){w in Card{VStack(alignment:.leading,spacing:7){
+                Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
+                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};Badge(value:working ? "Working":"Pending",tint:working ? P.green:P.amber)}
+                Text(w.working && !m.activelyWorkingProjects.contains{$0.id==w.projectId} ? "Current worker lease cannot be verified":w.reason).small()
+                if !w.working && !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()}
+                HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
+            }}}
             heading("Recent Activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)

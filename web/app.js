@@ -20,7 +20,7 @@ const icons = {
 const routes = [{id:'today',name:'Command Deck',mobile:'Command Deck'},{id:'projects',name:'Projects',mobile:'Projects'},{id:'issues',name:'Issue Library',mobile:'Issues'},{id:'reviews',name:'Review Studio',mobile:'Review'},{id:'activity',name:'Activity',mobile:'Activity'},{id:'capture',name:'Capture',mobile:'Capture'}];
 const states = ['queued','running','waiting','blocked','verified','paused'];
 const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
-let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
+let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', issueRoute = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
 const drafts = new Map();
 const draftStorageKey=k=>'workbench.session.draft.'+k;
 const dget=(key,fallback={})=>{if(drafts.has(key))return drafts.get(key);try{const v=JSON.parse(sessionStorage.getItem(draftStorageKey(key))||'null');if(v&&typeof v==='object'){drafts.set(key,v);return v;}}catch{}return fallback;};
@@ -85,7 +85,7 @@ function sorted(list,field='createdAt'){return [...list].reverse().sort((a,b)=>(
 function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiting:3,queued:4};return sorted(list,'updatedAt').sort((a,b)=>(priority[wsStatus(a)]??5)-(priority[wsStatus(b)]??5));}
 function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):'');}
 function page(name,id=''){location.hash=routeHref(name,id);}
-function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');current=routes.some(x=>x.id===r)?r:'today';try{selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';}}
+function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');current=routes.some(x=>x.id===r)?r:'today';try{selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';issueRoute=current==='issues'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';}}
 function nav(){
   const n=(data?.commandDeck?.attention||[]).length;
   for(const [id,mobile] of [['desktop-nav',false],['mobile-nav',true]]){
@@ -151,11 +151,15 @@ function eventList(groups){
 function today(){
   const active=data.projects.filter(activeWorker).length, staleProjects=data.projects.filter(p=>projectLane(p)==='verification_pending');
   const attention=data.commandDeck?.attention||[],pending=attention;
-  const actual=data.workstreams.filter(w=>['queued','running','waiting','blocked','stale'].includes(wsStatus(w)));
+  const actual=data.commandDeck?.progress||[];
   const stat=(count,label,emphasis=false)=>el('div',{class:'summary-stat'+(emphasis?' emphasis':'')},el('strong',{text:count}),el('span',{text:label}));
-  const left=el('div',{},section('Needs Review · '+pending.length,pending.length?pending.slice(0,3).map(attentionCard):empty('You’re caught up','No requests need your attention.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews','Review Studio'),section('Worker Status',data.projects.filter(p=>activeWorker(p)||projectLane(p)==="verification_pending").length?el("div",{class:"row-list"},data.projects.filter(p=>activeWorker(p)||projectLane(p)==="verification_pending").map(p=>el("article",{class:"row"},el("div",{class:"row-main"},el("h3",{text:p.name}),projectBadge(p),el("p",{text:projectReason(p)})),button("Open Projects",()=>page("projects"),{kind:"row-action"})))):empty("No Current Worker Leases","Reported workstreams below are not active worker receipts."),"projects"),section('Work In Progress',actual.length?el('div',{class:'row-list'},prioritizedWork(actual).slice(0,5).map(w=>workRow(w))):empty('No open workstreams','Create a project and add the next piece of work.',button('Open projects',()=>page('projects'))),'projects'));
+  const left=el('div',{},section('Needs Review · '+pending.length,pending.length?pending.slice(0,3).map(attentionCard):empty('You’re caught up','No requests need your attention.',el('a',{href:'#reviews',class:'text-button'},'Open Review Studio')),'reviews','Review Studio'),section('Work In Progress',actual.length?el('div',{class:'row-list'},actual.map(selectedWorkRow)):empty('No Selected Work','No projects currently have a selected issue.')));
   const right=el('div',{},section('Recent Activity',eventList(activityGroups(data).filter(g=>!pending.some(a=>a.title===g.latest.title||g.events.some(e=>e.entityId===a.targetId))).slice(0,3),true),'activity'),section('Notes To Revisit',data.captures.length?el('div',{class:'row-list'},sorted(data.captures).slice(0,3).map(c=>el('article',{class:'row capture-row'},el('div',{class:'row-main'},el('p',{text:c.text}),el('span',{class:'row-meta',text:projectName(c.projectId)+' · '+when(c.createdAt)}))))):empty('No notes yet','Capture an idea before it slips away.'),'capture','Open capture'));
-  return [head('Command Deck',''),el('div',{class:'summary-strip'},stat(pending.length,'Needs Review',true),stat(active,'Actively Working'),stat(staleProjects.length,'Verification Pending')),el('div',{class:'overview'},left,right)];
+  return [head('Command Deck',''),el('div',{class:'summary-strip'},stat(pending.length,'Needs Review',true),stat(actual.length,'Work In Progress'),stat(active,'Actively Working'),stat(staleProjects.length,'Verification Pending')),el('div',{class:'overview'},left,right)];
+}
+function selectedWorkRow(w){
+ const p=project(w.projectId),working=w.working&&activeWorker(p),reason=w.working&&!working?projectReason(p):w.reason;
+ return el('article',{class:'row','data-progress-id':w.id},el('div',{class:'row-main'},el('span',{class:'row-meta',text:w.projectName+(w.batchCount>1?' · '+w.batchCount+' Related Issues':'')}),el('h3',{text:w.title}),el('span',{class:'status '+(working?'running':'pending'),text:working?'Working':'Pending'}),el('p',{text:reason}),!working&&w.summary&&w.summary!==reason?el('p',{class:'row-meta',text:w.summary}):null,el('div',{class:'project-actions'},el('a',{class:'button-link',href:routeHref('issues',w.id),text:'Open Issue'}),w.reviewId?el('a',{class:'button-link',href:routeHref('reviews',w.reviewId),text:'Open Review'}):null,link('Source Issue',w.sourceIssue),link('PR',w.sourcePR),link('Checks',w.sourceChecks))));
 }
 function attentionAction(a){page('reviews',a.targetId);}
 function reviewIdButton(id){return id?button(id,async()=>{try{await navigator.clipboard.writeText(id);toast('Copied '+id)}catch{toast('Clipboard unavailable',true)}},{kind:'text-button','aria-label':'Copy Review ID '+id}):null}
@@ -304,6 +308,7 @@ function queueSettings(p){
 function issueCard(p,i,{queueIndex=-1,queueRows=[],onMove=null}={}){
  const q=p.queueControl||{},active=q.activeIssueId===i.id,source=(data.intakes||[]).find(r=>r.id===i.requestId),draft=['draft','changes_requested'].includes(i.status);
  const actions=el('div',{class:'project-actions'});
+ if(active){const w=(data.commandDeck?.progress||[]).find(v=>v.id===i.id);if(w){const working=w.working&&activeWorker(p);actions.append(el('span',{class:'status '+(working?'running':'pending'),text:working?'Working':'Pending'}),el('span',{class:'row-meta',text:w.working&&!working?projectReason(p):w.reason}));if(w.reviewId)actions.append(button('Open Review',()=>page('reviews',w.reviewId),{kind:'text-button'}));}}
  if(i.pm)actions.append(button('PM Testing • '+(i.pm.status==='approved'?'Approved':i.pm.status==='changes_requested'?'Changes Requested':i.pm.status==='superseded'?'Superseded':'Review'),()=>page('reviews',i.pm.id),{kind:'text-button'}));
  if(i.pm?.latestGrade)actions.append(el('span',{class:'row-meta',text:'Latest PM Grade: '+i.pm.latestGrade}));
  if(draft){actions.append(button('Review Issue Draft',()=>page('reviews',i.id),{kind:'primary'}));}
@@ -324,7 +329,7 @@ function issueCard(p,i,{queueIndex=-1,queueRows=[],onMove=null}={}){
 }
 function batchDialog(p,all,split){const q=p.queueControl||{},root=q.activeIssueId,rows=split?(q.activeBatch?.issueIds||[]).filter(id=>id!==root).map(id=>all.find(i=>i.id===id)):all.filter(i=>i.queued&&i.status==='open').sort((a,b)=>a.position-b.position);dialog(split?'Split Related Batch':'Group Related Issues',[el('p',{text:split?'Requeue selected companions; the selected root remains.':'Choose individually approved related scopes, preserving queue order; one selected worker and combined PM.'}),root&&!split?el('p',{text:'Selected Root: '+all.find(i=>i.id===root)?.title}):null,...rows.filter(Boolean).map(i=>el('label',{class:'activity-control'},el('input',{type:'checkbox',name:'member',value:i.id}),i.title)),split?null:field('Compatibility And Dependency Reason',area('reason','',true,'Shared source, tests and order',1200))],split?'queue.batch_split':'queue.batch_select',f=>({projectId:p.id,queueRevision:q.revision,issueIds:[...!split&&root?[root]:[],...f.getAll('member')],...split?{}:{reason:f.get('reason')}}),split?'Requeue Selected':'Select Batch');}
 function issues(){
- const eligible=data.projects.filter(p=>p.identity);if(!eligible.some(p=>p.id===issueProject))issueProject=eligible[0]?.id||'';
+ const eligible=data.projects.filter(p=>p.identity);if(issueRoute){const target=(data.issues||[]).find(i=>i.id===issueRoute);issueProject=target?.projectId||issueRoute;issueRoute='';}if(!eligible.some(p=>p.id===issueProject))issueProject=eligible[0]?.id||'';
  const p=project(issueProject),q=p?.queueControl||{revision:0,autoImplementation:false,autoOrder:false},all=(data.issues||[]).filter(i=>i.projectId===issueProject),rows=all.filter(i=>i.queued&&i.status==='open').sort((a,b)=>a.position-b.position);
  const select=el('select',{'aria-label':'Issue Project',onChange:e=>{issueProject=e.target.value;render()}},eligible.map(x=>el('option',{value:x.id,text:x.name,selected:x.id===issueProject})));
  const form=el('form',{class:'queue-controls'},feedback());
