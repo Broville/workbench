@@ -35,6 +35,7 @@ export function controlWorker(project,p,now,uuid=()=>crypto.randomUUID()){
  const w=project.worker;
  if(!ownsRun(w)||!exact(w,p))reject("Worker control does not match the active task and generation");
  const action=p.action;
+ if(project.queueControl?.retiringIssueId===w.taskId&&action!=="cancel")reject("Retirement is stopping this root; no resume or recovery");
  if(action==="pause"){
   if(!["running","resume_requested","recovery_requested"].includes(w.phase))reject("Worker cannot pause in this phase");
   requestPause(w,now,uuid,p.reason,p.resumeCondition);
@@ -59,6 +60,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
  }
  if(op==="start"){
   freshObservation(p,now);
+  if(project.queueControl?.retiringIssueId===p.taskId)reject("Owner retirement fences this selected root");
   if(project.queueControl&&(project.queueControl.activeIssueId!==p.taskId||project.queueControl.activeWorkstreamId!==stream.id))reject("Worker task and workstream must match the selected managed issue root");
   if(project.status==="shelved"||project.shelfRequested)reject("Shelved or transitioning project cannot start work");
   if(ownsRun(w)||stream.workerRun?.retained)reject("Project already has a retained worker; no duplicate dispatch");
@@ -124,11 +126,13 @@ export function projectObservation(project,hasPendingReview,now){
   else if(w.phase==="paused"||w.phase==="resume_requested"){lane="on_hold";reason=w.phase==="paused"?"Checkpoint acknowledged; intentional hold":"Resume requested; checkpointed worker remains on hold";}
   else if(w.phase==="hold_ready"){lane="waiting";reason="Resource ready; awaiting actual worker continuation";}
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
- }else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
+ }else if(project.queueControl?.retiringIssueId){lane="verification_pending";reason="Owner retirement approved; awaiting exact stopped worker and provider closure";}
+ else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
  else if(project.queueControl?.activeIssueId){lane="waiting";reason=project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start";}
  else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
  else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
  else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}
+ else if(project.queueControl?.lastRetirement&&Date.parse(project.queueControl.lastRetirement.completedAt)>=Math.max(Date.parse(w?.terminal?.recordedAt)||0,Date.parse(project.adoptedTerminal?.observedAt)||0)){reason="Selected root retired; not a successful completion";}
  else if(!ownsRun(w)&&project.adoptedTerminal&&(!w?.terminal?.recordedAt||Date.parse(project.adoptedTerminal.observedAt)>=Date.parse(w.terminal.recordedAt))){lane="completed";reason="Adopted exact candidate closed using attributed prior qualification; no fabricated worker run";}
  else if(w?.phase==="succeeded"){lane="completed";reason="Latest task has an attributed terminal success receipt";}
  else if(w?.phase==="failed"){reason="Latest task reported failure";}

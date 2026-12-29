@@ -27,6 +27,15 @@ export async function seedPipelineFixture(file){
  const before=await store.readMutation(reportSelectors(report,grant)),a=await applyReport(before,report,grant);if(!await store.commit(before,a.state))throw Error("Fixture reserve conflict");
  // No external POST performed. This fixture is intentionally unknown and must not silently retry.
  const lost={...report,reportId:"fixture-unknown",op:"unknown",attemptId:a.receipt.attemptId,observedAt:new Date().toISOString()};const b=await store.readMutation(reportSelectors(lost,grant));const result=await applyReport(b,lost,grant);if(!await store.commit(b,result.state))throw Error("Fixture unknown conflict");
- store.db.close();return {local,remote};
+ const retirement=await project("Fictional Retirement", {provider:"github",externalId:"87654322"},"https://github.com/example/retirement");
+ const retiredRoot=await intake(retirement,"fixture-retire-old","Fictional obsolete Mac qualification"),replacement=await intake(retirement,"fixture-retire-new","Fictional web-first candidate");
+ await approve(retiredRoot);await approve(replacement);
+ const retiredGrant={id:"fictional-retirement",label:"Synthetic Retirement",projects:[retirement],types:["issue.adapter","worker.lifecycle"],workstreams:["issue:"+retiredRoot.id,"issue:"+replacement.id]};
+ const send=async payload=>{const report={type:"issue.adapter",projectId:retirement,observedAt:new Date().toISOString(),...payload};const before=await store.readMutation(reportSelectors(report,retiredGrant)),r=await applyReport(before,report,retiredGrant);if(!await store.commit(before,r.state))throw Error("Fictional retirement fixture conflict");return r.receipt};
+ for(const [n,i] of [[1,retiredRoot],[2,replacement]]){const marker="<!-- workbench-request:"+i.id+" -->",url="https://github.com/example/retirement/issues/"+n;await send({reportId:"fixture-retire-source-"+n,issueId:i.id,draftRevision:1,op:"lookup",receipt:{provider:"github",repositoryId:"87654322",externalId:"7654321"+n,number:n,url,state:"open",title:i.title,body:i.body+"\n\n"+marker,marker,matches:1,observedAt:new Date().toISOString(),evidenceUrl:url}})}
+ const common={type:"worker.lifecycle",workstreamId:"issue:"+retiredRoot.id,taskId:retiredRoot.id,runId:"fictional-retirement-run",generation:1,summary:"Synthetic retirement fixture"};
+ await send({...common,reportId:"fixture-retire-start",op:"start",seq:0});
+ await send({...common,reportId:"fixture-retire-hold",op:"hold",seq:1,checkpointId:"fixture-retirement-checkpoint",evidenceUrl:"https://example.test/fictional-retirement-checkpoint",holdReason:"Synthetic obsolete qualification",resumeCondition:"Owner chooses direction"});
+ store.db.close();return {local,remote,retirement,retiredRoot:retiredRoot.id,replacement:replacement.id};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){if(!process.argv[2])throw Error("Specify a new private fixture path");await seedPipelineFixture(path.resolve(process.argv[2]));console.log("Fictional pipeline fixture written; zero external executions.")}

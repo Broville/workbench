@@ -7,6 +7,9 @@ import path from "node:path";
 import net from "node:net";
 import {spawn} from "node:child_process";
 import {seedPipelineFixture} from "./pipeline-fixture.mjs";
+import {localStore} from "../server/local-store.mjs";
+import {reportSelectors} from "../server/store.mjs";
+import {applyReport} from "../core/report.mjs";
 const output=path.resolve(process.env.WORKBENCH_PROOF_DIR||".tmp/pipeline-proofs");await mkdir(output,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});
 try{
@@ -45,6 +48,30 @@ try{
    await confirm(cardById(i.id),"Unqueue");await cardById(i.id).getByRole("button",{name:"Queue Issue",exact:true}).waitFor();await confirm(cardById(i.id),"Queue Issue");
    await confirm(cardById(i.id),"Start");await cardById(i.id).getByText("Selected Root",{exact:true}).waitFor();s=await state();assert.equal(s.projects.find(p=>p.id===fixture.local).queueControl.activeIssueId,i.id);assert.equal(s.projects.find(p=>p.id===fixture.local).lifecycle.activeWorker,false);await proof("selected",cardById(i.id));
    await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.remote);await card("Investigate fictional settings issue").getByText("Verification Pending",{exact:true}).waitFor();await proof("unknown",card("Investigate fictional settings issue"));
+   await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.retirement);
+   const old=cardById(fixture.retiredRoot),next=cardById(fixture.replacement);
+   await old.getByRole("button",{name:"Retire Selected Root",exact:true}).click();
+   await dialog().getByLabel("Reason",{exact:true}).fill("Fictional owner changed direction");
+   await dialog().getByLabel("Replacement Issue (Optional)",{exact:true}).selectOption(fixture.replacement);
+   await dialog().getByRole("checkbox",{name:"I confirm this exact selected issue should be retired.",exact:true}).check();
+   await proof("retirement-owner-decision",dialog());
+   await dialog().getByRole("button",{name:"Approve Retirement",exact:true}).click();await dialog().waitFor({state:"hidden"});
+   await old.getByText("Retirement Pending",{exact:true}).waitFor();await proof("retirement-pending",old);
+   const pendingState=await state(),rp=pendingState.projects.find(p=>p.id===fixture.retirement),ri=pendingState.issues.find(i=>i.id===fixture.retiredRoot);
+   assert.equal(rp.worker.phase,"cancel_requested");assert.equal(rp.queueControl.activeIssueId,ri.id);
+   // Independently simulated trusted adapter result. The provider URLs and
+   // identities are fictional; no external network call or actual closure.
+   const store=localStore(data+".sqlite"),grant={id:"fictional-retirement",label:"Synthetic Retirement",projects:[fixture.retirement],types:["issue.adapter","worker.lifecycle"],workstreams:["issue:"+ri.id]};
+   const send=async payload=>{const report={projectId:fixture.retirement,observedAt:new Date().toISOString(),...payload},before=await store.readMutation(reportSelectors(report,grant)),out=await applyReport(before,report,grant);if(out.state!==before&&!await store.commit(before,out.state))throw Error("Fictional retirement browser fixture conflict");return out.receipt};
+   try{
+    await send({type:"worker.lifecycle",reportId:"browser-retire-stop",workstreamId:"issue:"+ri.id,taskId:ri.id,runId:rp.worker.runId,generation:rp.worker.generation,op:"cancel_ack",seq:rp.worker.lastSeq+1,controlId:rp.worker.control.id,summary:"Fictional stopped worker",evidenceUrl:"https://example.test/retirement-cancelled"});
+    const marker=ri.external.receipt.marker,receipt={provider:"github",repositoryId:rp.identity.externalId,externalId:ri.external.externalId,number:ri.external.number,url:ri.external.url,state:"open",title:ri.title,body:ri.body+"\n\n"+marker,marker,matches:1,observedAt:new Date().toISOString(),evidenceUrl:ri.external.url};
+    const req={type:"issue.adapter",issueId:ri.id,draftRevision:ri.draftRevision,retirementId:ri.retirement.id};
+    const scope=await send({...req,reportId:"browser-retire-scope",op:"retire_scope",receipt});assert.equal(scope.retirementPermit,true);assert.equal(scope.stateReason,"not_planned");
+    const closed=await send({...req,reportId:"browser-retire-lookup",op:"retire_lookup",attemptId:scope.attemptId,receipt:{...receipt,state:"closed",stateReason:"not_planned",observedAt:new Date().toISOString()}});assert.equal(closed.status,"retired");
+   }finally{store.db.close();}
+   await page.reload();await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.retirement);await old.getByText("Retired · Not Planned",{exact:true}).waitFor();await next.getByText("Selected Root",{exact:true}).waitFor();await proof("retired-history",old);
+   const finalState=await state();assert.equal(finalState.issues.find(i=>i.id===ri.id).retirement.terminal.outcome,"cancelled");assert.equal(finalState.projects.find(p=>p.id===fixture.retirement).queueControl.activeIssueId,fixture.replacement);
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();await page.getByRole("button",{name:"Request Issue",exact:true}).click();await dialog().getByLabel("Project",{exact:true}).selectOption(fixture.local);await dialog().getByLabel("Request",{exact:true}).fill("Fictional Capture request");await dialog().getByRole("button",{name:"Prepare Draft",exact:true}).click();await dialog().waitFor({state:"hidden"});assert.ok((await state()).issues.some(i=>i.title==="Fictional Capture request"));
    assert.deepEqual(errors,[]);console.log(name,width+"x"+height,"PASS: actual owner request split, draft feedback/revision/exact approval, local identity, queue order, settings, unqueue/requeue/manual Start, unknown adapter, Capture request");
   }finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true})}

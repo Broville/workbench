@@ -96,7 +96,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const p=obj(payload),reportId=id(p.reportId,"reportId"),projectId=id(p.projectId,"projectId");
   if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);
   const digest=await hash(p),prior=(current.reportReceipts||[]).find(r=>r.reporterId===reporterId&&r.reportId===reportId);
-  if(prior){if(prior.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,createPermit:false}}}
+  if(prior){if(prior.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,createPermit:false,...p.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(p.op)?{retirementPermit:false}:{}}}}
   if(isGuideReport(p.type)||isAdapterReport(p.type))normalizeWhen(p.observedAt,now);
   const state=structuredClone(current),a=isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};

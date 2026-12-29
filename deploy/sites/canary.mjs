@@ -11,22 +11,26 @@ const privateTables=["workbench_records","workbench_pipeline_records","workbench
 // Distinct authored small PNGs, verified by the same production upload processor.
 const PNGS=["iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGMwTZ9OU8QwasGoBaMWjFowasGoBaMWjFowNCwAAIRtmS6yh4zQAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGOIaEmlKWIYtWDUglELRi0YtWDUglELRi0YGhYAAIatwy4CmmgXAAAAAElFTkSuQmCC"];
 async function fixture(db,sourceCommit){
- const store=new SqlStore(db),a=new AttachmentStore(db);let state=await store.readSnapshot(),counter=0;const uuid=()=>("canary-"+String(++counter).padStart(5,"0"));
+ const store=new SqlStore(db),a=new AttachmentStore(db);let state=await store.readSnapshot(),counter=0,seedBatch=null;const uuid=()=>("canary-"+String(++counter).padStart(5,"0"));
  // A claimed disposable seed has a single writer. Reuse its complete verified
  // snapshot for deterministic reducer steps instead of rereading D1 for each action.
  // Each commit still uses the canonical revision guard; private uploads independently
  // seal their actual bytes, then refresh the snapshot before binding them.
- async function act(type,payload){const before=state,next=applyAction(before,{type,payload,revision:before.revision},{uuid});if(next!==before&&!await store.commit(before,next))fail("Synthetic fixture conflict");state=next;return state}
+ async function act(type,payload){const before=state,next=applyAction(before,{type,payload,revision:before.revision},{uuid});if(next!==before&&!seedBatch&&!await store.commit(before,next))fail("Synthetic fixture conflict");state=next;return state}
+ // A deterministic seed is not interactive user state: commit a small group of
+ // fully reduced synthetic records together while retaining every event, receipt,
+ // and per-project queue/worker revision. This keeps D1 subrequests bounded.
+ async function group(fn){if(seedBatch)fail("Nested synthetic seed batch");seedBatch=state;try{await fn();const before=seedBatch;state={...state,revision:before.revision+1};if(!await store.commit(before,state))fail("Synthetic grouped fixture conflict");}finally{seedBatch=null;}}
  const ids={};
- for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"]]){
-  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
+ for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"],["Retirement","active","github"]]){
+  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":name==="Retirement"?"999999999999996":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":name==="Retirement"?"retirement":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
  }
  await act("project.shelf",{id:ids.Shelved});
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
  const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe"],workstreams:[]};
- async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
+ async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"]){
   let state=await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"}),i=state.issues.find(x=>x.projectId===ids[name]);
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);
@@ -47,7 +51,7 @@ async function fixture(db,sourceCommit){
   await report({type:"issue.adapter",reportId:"fixture-provider-receipt-"+number,projectId:pid,issueId:x.id,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:p.identity.externalId,externalId:"999999999"+number,number,url,state:"open",title:x.approval.title,body:x.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:url}});
   return {pid,issueId:x.id};
  }
- await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");
+ await group(async()=>{await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");});
 
  const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
  await existingScope("Evidence Only","Fictional follow-up");
@@ -72,6 +76,12 @@ async function fixture(db,sourceCommit){
  const adoptionId=ids["Provider Adoption"],aState=await act("issue.adopt_request",{projectId:adoptionId,number:199,handoffUrl:"https://example.test/stopped-fictional-work",handoffNote:"Synthetic receipt-only handoff; no actual external task.",confirmStopped:true}),adopt=aState.issues.find(i=>i.projectId===adoptionId&&i.status==="adoption_pending"),ap=aState.projects.find(p=>p.id===adoptionId),u=ap.sourceUrl+"/issues/199";
  await report({type:"issue.adopt",projectId:adoptionId,issueId:adopt.id,reportId:"fixture-adoption-receipt",receipt:{provider:"github",repositoryId:ap.identity.externalId,externalId:"999999999199",number:199,url:u,state:"open",title:"Fictional Existing Adopted Issue",body:"Synthetic existing receipt only.",marker:null,matches:1,observedAt:now,evidenceUrl:u}});
  const prepared=state.issues.find(i=>i.id===adopt.id);await act("issue.approve",{projectId:adoptionId,issueId:prepared.id,draftRevision:prepared.draftRevision,title:prepared.title,body:prepared.body,confirmHandoff:true});
+ await group(async()=>{const obsolete=await existingScope("Retirement","Fictional obsolete Mac qualification");
+ await existingScope("Retirement","Fictional web-first candidate");
+ const retirementWork={type:"worker.lifecycle",projectId:obsolete.pid,workstreamId:"issue:"+obsolete.issueId,taskId:obsolete.issueId,runId:"canary-retirement-"+obsolete.issueId,generation:1,summary:"Synthetic held worker only"};
+ grant.workstreams.push(retirementWork.workstreamId);
+ await report({...retirementWork,reportId:"seed-retirement-start",op:"start",seq:0});
+ await report({...retirementWork,reportId:"seed-retirement-hold",op:"hold",seq:1,checkpointId:"canary-retirement-checkpoint",evidenceUrl:"https://example.test/fictional-stopped-checkpoint",holdReason:"Fictional obsolete qualification",resumeCondition:"Owner chooses new direction"});});
  await report({type:"question.request",reportId:"canary-question",projectId:root,id:"canary-question",title:"Choose Fictional Workflow",prompt:"## What Is Being Asked?\nChoose a synthetic direction.",responseType:"choice",options:[{id:"a",label:"First Direction",description:"Fictional only"},{id:"b",label:"Second Direction",description:"Fictional only"}]});
  // The actual validated upload path is shared, with owner-only original bytes and exact receipt.
  const png=Uint8Array.from(atob(PNGS[0]),c=>c.charCodeAt(0)),scope={projectId:root,kind:"capture",sourceId:"fixture-photo"},files=[{name:"Fictional-Image.png",mime:"image/png",size:png.length,sha256:await sha256(png)}];

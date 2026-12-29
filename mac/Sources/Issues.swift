@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
-func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";default:return "Superseded"}}
+func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";case "retired":return "Retired · Not Planned";default:return "Superseded"}}
 struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
 struct IssueLibraryDetail:View{
     @ObservedObject var m:WorkbenchStore
@@ -42,13 +42,14 @@ struct IssueLibraryDetail:View{
      .sheet(isPresented:$adopt){AdoptIssueSheet(m:m,p:p)}
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
      .sheet(isPresented:$batch){BatchManageSheet(m:m,p:p,all:all)}
-     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
+     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else if op.mode=="retire"{RetireIssueSheet(m:m,p:p,i:op.issue,all:all)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
-        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:p.queueControl?.activeIssueId==i.id ? "Selected Root":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
+        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:i.retirement != nil && i.status != "retired" ? "Retirement Pending":p.queueControl?.activeIssueId==i.id ? "Selected Root":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
+        if let r=i.retirement{Text("Retirement: "+r.reason).small();if let replacement=r.replacement{if let url=replacement.url{ButtonP(title:"Replacement: "+replacement.title){m.openURL(url)}}else{Text("Replacement: "+replacement.title).small()}};Text(i.status=="retired" ? "Not Planned · history retained":"Awaiting actual worker stop and provider verification; no new dispatch.").caption()}
         if i.adoption != nil{Text("Existing Issue · Receipt Only").caption()}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
@@ -68,7 +69,8 @@ struct IssueLibraryDetail:View{
             ButtonP(title:"Move Up",disabled:!m.writable || n==0){move(n,n-1)}
             ButtonP(title:"Move Down",disabled:!m.writable || n==rows.count-1){move(n,n+1)}
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id && i.batchRootId==nil{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
-        else if i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
+        else if i.retirement==nil && i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
+        if i.status=="open" && p.queueControl?.activeIssueId==i.id && p.queueControl?.activeBatch==nil && i.retirement==nil && i.external != nil && i.approval != nil{let retained=p.worker.map{!["succeeded","failed","cancelled"].contains($0.phase)} ?? false;ButtonP(title:"Retire Selected Root",disabled:!m.writable || (retained && (p.worker?.checkpoint==nil || p.worker?.phase=="cancel_requested"))){op(i,"retire")};if retained && p.worker?.checkpoint==nil{Text("Pause worker for a checkpoint before retirement.").caption()}}
         if !["draft","changes_requested"].contains(i.status){ButtonP(title:"Source And Exact Draft"){op(i,"source")}}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
 }
@@ -83,6 +85,25 @@ struct IssueDraftReviewDetail:View{
         if ["draft","changes_requested"].contains(i.status){HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op("approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op("feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op("revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op("split")}}}}
     }.padding(24)}.sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}}
     func op(_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
+}
+struct RetireIssueSheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue;let all:[ManagedIssue]
+    @Environment(\.dismiss) var dismiss
+    @State private var reason=""
+    @State private var replacement=""
+    @State private var confirm=false
+    let initialGuard:String?
+    init(m:WorkbenchStore,p:Project,i:ManagedIssue,all:[ManagedIssue]){self.m=m;self.p=p;self.i=i;self.all=all;initialGuard=m.guardFor("issue.retire",["projectId":p.id,"issueId":i.id])}
+    var w:WorkerRecord?{p.worker?.taskId==i.id ? p.worker:nil}
+    var candidates:[ManagedIssue]{all.filter{$0.id != i.id && $0.projectId==p.id && $0.status=="open" && $0.queued && $0.approval != nil}}
+    var body:some View{SheetShell(title:"Retire Selected Root",help:"Not Planned, not PM success. This exact root remains selected until worker stop and actual closure are verified. No merge, release, or delete authority."){
+        Text(i.title).font(.headline);Text("Draft Revision "+String(i.draftRevision)).caption()
+        if let w{Text("Worker: "+w.phase+" · Generation "+String(w.generation)+" · Checkpoint "+(w.checkpoint?.id ?? "None")).small()}else{Text("No worker has started this root.").small()}
+        TextField("Reason",text:$reason)
+        Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in Text(v.title).tag(v.id)}}
+        Toggle("Confirm this exact issue should be retired",isOn:$confirm)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Approve Retirement",prominent:true,disabled:!m.writable || reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !confirm){Task{var binding:Any=NSNull();if let w{binding=["taskId":w.taskId,"runId":w.runId,"generation":w.generation,"phase":w.phase,"checkpointId":(w.checkpoint?.id as Any?) ?? NSNull()] as [String:Any]};let payload:[String:Any]=["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"queueRevision":p.queueControl?.revision ?? 0,"externalId":i.external?.externalId ?? "","worker":binding,"reason":reason,"replacementIssueId":replacement.isEmpty ? NSNull() as Any:replacement as Any,"confirmRetirement":confirm];if await m.write("issue.retire",payload,precondition:initialGuard){dismiss()}}}}
+    }}
 }
 struct PrioritizeAdoptedSheet:View{
     @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue

@@ -104,6 +104,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if type=="project.create"{return "create"};if type=="project.update"{return "project-edit:"+id}
         if ["project.shelf","project.unshelf","worker.control"].contains(type){return "project-life:"+(id.isEmpty ? project:id)}
         if type.hasPrefix("queue."){return "queue:"+project}
+        if type=="issue.retire"{return "retirement:"+issue}
         if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}
         if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if type=="workstream.update"{return "workstream:"+id}
         if type=="review.workshop_save"{let k="review:workshop:"+(p["draftId"] as? String ?? "");return state.actionGuards?[k] != nil ? k:"project-source:"+project}

@@ -4,9 +4,24 @@ import {reportSelectors} from "../server/store.mjs";
 import {applyReport} from "../core/report.mjs";
 import {revisePMFixture} from "./pm-fixture.mjs";
 const [mode,file,pid,issueId]=process.argv.slice(2);
-if(!["pm-revision","guide-recovery"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
+if(!["pm-revision","guide-recovery","retirement-complete"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
 const store=localStore(file+".sqlite");
 const state=await store.readSnapshot(),project=state.projects.find(p=>p.id===pid);
+if(mode==="retirement-complete"){
+ if(project?.name!=="Fictional Retirement"||project.identity?.externalId!=="87654322"||project.sourceUrl!=="https://github.com/example/retirement"||project.queueControl?.activeIssueId!==issueId||project.worker?.phase!=="cancel_requested")throw Error("Not the exact fictional retained retirement project");
+ const i=state.issues.find(v=>v.id===issueId&&v.projectId===pid),w=project.worker;
+ if(!i?.retirement||i.retirement.authority!=="authenticated-instance-owner"||i.external.externalId!=="76543211")throw Error("Expected actual fictional owner retirement decision first");
+ const grant={id:"fictional-retirement",label:"Synthetic Retirement",projects:[pid],types:["issue.adapter","worker.lifecycle"],workstreams:["issue:"+i.id]};
+ const send=async payload=>{const r={projectId:pid,observedAt:new Date().toISOString(),...payload},before=await store.readMutation(reportSelectors(r,grant)),applied=await applyReport(before,r,grant);if(applied.state!==before&&!await store.commit(before,applied.state))throw Error("Native synthetic retirement conflict");return applied.receipt};
+ await send({type:"worker.lifecycle",reportId:"native-retirement-stop",workstreamId:"issue:"+i.id,taskId:i.id,runId:w.runId,generation:w.generation,op:"cancel_ack",seq:w.lastSeq+1,controlId:w.control.id,summary:"Synthetic stopped worker",evidenceUrl:"https://example.test/native-fictional-stop"});
+ const marker=i.external.receipt.marker,receipt={provider:"github",repositoryId:project.identity.externalId,externalId:i.external.externalId,number:i.external.number,url:i.external.url,state:"open",title:i.title,body:i.body+"\n\n"+marker,marker,matches:1,observedAt:new Date().toISOString(),evidenceUrl:i.external.url};
+ const base={type:"issue.adapter",issueId:i.id,draftRevision:i.draftRevision,retirementId:i.retirement.id};
+ const scope=await send({...base,reportId:"native-retirement-reserve",op:"retire_scope",receipt});
+ if(scope.retirementPermit!==true||scope.stateReason!=="not_planned")throw Error("Missing exact fictional retirement permit");
+ const closed=await send({...base,reportId:"native-retirement-lookup",op:"retire_lookup",attemptId:scope.attemptId,receipt:{...receipt,state:"closed",stateReason:"not_planned",observedAt:new Date().toISOString()}});
+ if(closed.status!=="retired")throw Error("Synthetic retirement did not reconcile");
+ store.db.close();console.log("Fictional native worker stop, not_planned receipt and next selection verified; zero external calls");process.exit(0);
+}
 if(project?.name!=="PM Fixture"||project.identity?.externalId!=="987654321")throw Error("Not a fictional acceptance project");
 if(mode==="pm-revision"){
  if(!(state.issues||[]).some(i=>i.id===issueId&&i.projectId===pid)||!(state.pmReviews||[]).some(r=>r.issueId===issueId&&r.status==="changes_requested"))throw Error("Expected native fictional feedback first");

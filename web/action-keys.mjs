@@ -4,6 +4,7 @@ export function actionKey(type,p,guards={}){
  if(type==='project.update')return 'project-edit:'+p.id;
  if(['project.shelf','project.unshelf','worker.control'].includes(type))return 'project-life:'+(p.id||p.projectId);
  if(type.startsWith('queue.'))return 'queue:'+p.projectId;
+ if(type==='issue.retire')return 'retirement:'+p.issueId;
  if(type.startsWith('issue.')&&type!=='issue.adopt_request')return 'issue:'+p.issueId;
  if(type==='intake.split')return 'issue:'+p.issueId;
  if(type==='pm.decide')return 'pm:'+p.id;
