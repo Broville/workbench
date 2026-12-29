@@ -1,6 +1,6 @@
-# Project Registry and Worker Lifecycle (v0.6)
+# Project Registry and Worker Lifecycle
 
-Phase 2 extends the existing owner API, scoped agent reporting and structured store. Workbench remains a private single-owner, agent-neutral record and decision console. It does not create repositories, launch processes, run commands, grant external authority, or schedule work. Issue intake, queue dispatch, uploads and expanded PM gates remain out of scope.
+The lifecycle contract extends the owner API, scoped agent reporting and structured store. Workbench remains a private single-owner, agent-neutral record and decision console. It does not create repositories, launch processes, run commands, grant external authority, or schedule work. Issue intake, private uploads and PM gates use the shared store and the separately described [queue](pipeline.md) and [review workflow](usage.md). Workbench does not dispatch workers.
 
 ## Registration and source provenance
 

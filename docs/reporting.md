@@ -1,4 +1,4 @@
-# Agent reporting — v0.2
+# Agent Reporting
 
 A provider-neutral, write-scoped reporting contract. Any authorized tool or person can send JSON; no vendor SDK, model, or chat history access is required. It is distinct from the owner API and never executes the report. The hosted transport uses Cloudflare Access service identity; self-hosted integrations may implement another authenticated transport to the same shared reducer.
 
@@ -50,4 +50,4 @@ The generic source includes no real reporter credentials, grant configuration, o
 
 Existing progress/event/review grants and receipt fields are unchanged. An existing explicitly configured reporting principal with the additional `worker.lifecycle` type may report a lease, checkpoint, acknowledgement or terminal outcome for its exact assigned project/workstream. Only this type returns its own bounded worker receipt; observe is read-only, does not advance revision/lease, and cannot read owner workspace state. It never authorizes tool execution. See [registry and lifecycle contract](lifecycle.md) for exact generation, sequence, controlId, operations and recovery semantics.
 
-Optional Phase 3 types `issue.adapter`, `issue.draft` and `issue.order` require explicit grant configuration. See [pipeline contract](pipeline.md) for exact approval, reservation/reconciliation, replay and order-recommendation rules. No existing grant is widened.
+Optional managed-queue types `issue.adapter`, `issue.draft` and `issue.order` require explicit grant configuration. See [pipeline contract](pipeline.md) for exact approval, reservation/reconciliation, replay and order-recommendation rules. No existing grant is widened.

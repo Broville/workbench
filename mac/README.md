@@ -1,10 +1,10 @@
 # Workbench native macOS client
 
-A native SwiftUI/AppKit front end for the agent-neutral Workbench API. Not a WebView; all five work areas are native. This client is standalone and uses the same service revision as the web app, no independent work database.
+A native SwiftUI/AppKit front end for the agent-neutral Workbench API, not a WebView. For current work areas and two-gate workflow see [Using Workbench](../docs/usage.md). This client is standalone and uses the same service revision as the web app, no independent work database.
 
 ## Launch
 
-Run from macOS 14+ with Xcode command-line tools, after starting the shared local service per root README:
+Run from macOS 14+ with Xcode command-line tools, after starting the shared local service per [root README](../README.md#2-standalone-local--native-app). The standalone ChatGPT Site uses its own browser/MCP authentication; this client supports loopback and the separately configured Cloudflare Access service, not copied Site cookies:
 
 ```sh
 cd mac

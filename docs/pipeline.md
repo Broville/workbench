@@ -1,6 +1,6 @@
-# Issue Intake, Library And Managed Queue (0.7)
+# Issue Intake, Library And Managed Queue
 
-Workbench recognizes owner requests, exact draft approvals, verified provider receipts, and selected work roots as distinct events. It never claims that selection launches a worker or that a draft is a provider issue. Production delivery, Showcase grade/review gates, and private byte upload are separate phases.
+Workbench recognizes owner requests, exact draft approvals, verified provider receipts, and selected work roots as distinct events. It never claims that selection launches a worker or that a draft is a provider issue. PM Testing, private attachments and production authority are distinct from draft and queue operations; see [Using Workbench](usage.md).
 
 ## Owner workflow
 - Register a project with its stable provider ID first. Request Issue on Issue Library or Capture prepares a draft immediately. A retained Capture can be converted by its exact ID and unchanged text. Owner-authenticated chat and voice clients submit the same `intake.request` action; the channel is provenance supplied by an already authenticated owner client, **not** authentication by transcript, STT, or speaker identity. No unverified transcript grants access.
@@ -19,11 +19,12 @@ Configured reporter grants must explicitly include the project and new `issue.ad
 - Actual dispatch and recovery remain external worker responsibilities. Selected managed root ID is the worker task ID; selection creates one deterministic queued workstream `issue:<root-id>` (no worker launch), and reporter must be explicitly granted this workstream; exact existing worker generation/run/lease controls apply. Exclusive active root and worker fencing survive restart and stale reports. No scheduled execution or new credentials.
 
 ## Storage and migration
-Phase 3 adds a separate structured intake/issue table and union view; apply the additive `server/schema.sql` before upgraded hosted code. Same existing CAS revision and immutable v1 backup are retained. Paginated `/api/v2/records?kind=intakes|issues` stays owner-only. Older writers must be stopped before upgrade; export/rollback disallowed when managed pipeline records exist. Private artifact references remain metadata only; do not import actual production data into the fixture. No remote D1 or hosted auth deployment is claimed.
+The structured intake/issue table and union view use the additive `server/schema.sql`; prepare the hosted schema before upgraded code. Same existing CAS revision and immutable v1 backup are retained. Paginated `/api/v2/records?kind=intakes|issues` stays owner-only. Older writers must be stopped before upgrade; export/rollback disallowed when managed pipeline records exist. Legacy metadata-only references do not imply private bytes exist. Current requests support source-bound private attachments; see [private files](usage.md#private-files-and-storage). Never import actual production data into the fixture; see [Site hosting](sites-hosting.md) for independent live qualification.
 
 ## Reproduce the synthetic showcase
 Node 22.16+; from a fresh extracted candidate directory:
 ```sh
+npm ci --ignore-scripts
 npm test
 node scripts/pipeline-fixture.mjs .tmp/phase3-fictional.json
 node server/local.mjs --port 8770 --data .tmp/phase3-fictional.json

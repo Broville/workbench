@@ -1,0 +1,67 @@
+# Using Workbench
+
+The owner manages review, queue and project controls; agents supply attributable work, source observations and evidence. The same backend serves responsive web and supported native clients. For setup see [private ChatGPT Sites](sites-hosting.md), [Cloudflare hosting](deployment.md) or the [macOS client](../mac/README.md).
+
+## Project, Status And Queue
+
+- Register canonical provider and stable native ID (for GitHub, the numeric repository ID), with its source URL. Owner-supplied source links are not automatically verified.
+- **Request Issue** creates a draft, not an external issue. Exact **Issue Draft Approval** is the first routine PM gate. The authorized provider adapter may then use a fresh one-attempt permit and reconcile an exact external receipt; an unknown result must be looked up, never blindly repeated. Local/Site issues use their own opaque identity, not invented GitHub numbers.
+- Issue Library retains verified records and ordering. Auto-Implementation and Auto-Order are independent per-project controls. Start selects a root, not a worker launch. One retained root/worker per project; only a real worker start/heartbeat moves it to Actively Working. A shelved project cannot select new work. See [queue and provider receipt rules](pipeline.md).
+- Needs Me is an actual pending owner decision. On Hold is an acknowledged checkpoint with a reason and resume condition; once the resource is ready but a worker has not resumed, it remains Waiting. Expired or unknown ownership/source evidence is Verification Pending. Completed requires an attributed terminal success; registration or a claimed progress event is not proof. See [lifecycle and shelf controls](lifecycle.md).
+- The server also retains reported workstreams and source observation history, separate from worker leases. No passive synchronization of another workspace's active ownership. Keep projects registered but grants disabled until a safe handoff. Do not pretend that a source link, queue item or note is an active worker.
+
+## Reviews And The Second Approval Gate
+
+Review Studio distinguishes **Issue Draft Approval**, **PM Testing Approval**, **Response Required**, and **Visual Preferences**. Questions record a response, not an approval. A visual decision records preference, not execution authorization.
+
+A PM Testing Showcase binds an exact selected, draft-approved root and immutable candidate. Include what changed, what to test, actual app/Canary link or verified private raster evidence, required checks and limitations; include the exact issue and PR/head for a GitHub candidate, and optional Field Guide. Local/Site candidates use actual provider identity and terminal evidence, not fictional GitHub identifiers. Owner approval or Request Changes is explicit; optionally grade A++ through F or leave blank. Grade does not change approval. Changes preserve same issue and designated PR lineage and require a fresh exact candidate. Changed PR heads supersede the previous candidate; old approval does not carry over. The separate production release still requires its own authorization.
+
+A scoped reporter may publish a showcase or question; owner-only actions decide/respond. An explicitly authorized read-only reporter can consume its own feedback, and an exact `pm.merge_scope` receipt returns only the eligible approved expected head after required checks. External agents independently verify provider protections/checks and their authorization; no default merge or release powers are granted by Workbench. See [reporting](reporting.md) and [decision inbox](decisions.md). Structured Markdown is display-only; Copy Markdown and actual HTTPS links remain available, with no active embedded HTML or remote image execution.
+
+For design exploration, open **Review Studio → New Workshop**, create two to five verified image options with optional supporting files, save and publish that exact revision. Unique visual IDs distinguish every iteration. Grade options independently from the direction chosen; a later revision retains previous immutable decisions.
+
+## Private Files And Storage
+
+Attach files in Request Issue, draft/PM feedback or visual/evidence workflows. Remove unwanted selections before submission. At most five files, 5 MiB per file and 20 MiB overall. Upload validates exact byte count, SHA-256, supported MIME/extension and actual raster or passive file structure; only a fully verified sealed manifest is attached. Retry the same exact manifest and missing chunks, not a duplicate request.
+
+Verified PNG/JPEG images support original preview, zoom and download. JPEG accepts one complete 8-bit baseline, extended-sequential or progressive raster with at most 64 KiB of inert 00/FF alignment bytes after the structural EOI. Excess or arbitrary trailing bytes fail closed; original hash and bytes, including supported metadata/padding, remain intact. Dimensions are raw raster dimensions; EXIF orientation may rotate the preview. Plain text, Markdown, CSV and conservatively validated passive classic-xref PDFs are download-only; unsupported/active content is rejected rather than executed. No public media upload is required. Metadata-only historical references do not imply bytes exist.
+
+Private data belongs to the owner instance. The ordinary hosted reporter/decision-reader roles cannot retrieve owner private bytes. The ChatGPT Site permits explicitly scoped agent upload/status operations on agent-owned sets for enabled projects; owner API handles actual owner preview/download. See [Site access](sites-hosting.md#d-use-the-workspace-and-agent-access), [structured storage/backups](foundation.md) and [migration readiness](migration-readiness.md). Back up the frozen legacy JSON plus SQLite with the online backup API locally, or the authorized D1 database/export and migration metadata for hosted instances; restore and verify in a separate private environment before any cutover. Never run old and new writers on the same data.
+
+## Development Field Guides And Evidence
+
+Configure designated current environments. Scoped reports record immutable reference catalogs, measured native captures, complete release inventories, or explicit limited/unavailable states. Full, Tablet/Mobile orientations and paged native images retain original dimensions. Current and historical releases are separate, and stable screen/reference/page IDs stay bound to the original. An archive pointer rollback is not a release promotion. The companion uses the MIT Broville Development Field Guide template pinned in this repository's [canonical validation script](../scripts/verify-canonical-guide.sh); do not replace complete current coverage with a partial patch capture.
+
+Optional source reconciliation is read-only and scope-limited: configure evidence types and intervals, submit immutable external hints and fresh observations. Verified state must agree with independently retained exact source receipts. Unavailable, expired and unknown states remain explicit; retain prior verified evidence when current proof changes. A moved Guide pointer invalidates current verification until fresh matching evidence exists. No provider write or deployment is authorized merely by evidence reconciliation.
+
+## Validation And Fictional QA
+
+From a fresh clone, install pinned dependencies and run the actual unit/adapter suite:
+
+```sh
+npm ci --ignore-scripts
+npm test
+```
+
+With Playwright Chromium installed (`npx playwright install chromium`), run the [current CI workflow](../.github/workflows/verify.yml) for the complete portable browser, Guide and migration suites; it also defines native macOS build, access, hidden-layout, live integration and actual Guide checks. Existing synthetic fixtures include:
+
+| Fixture | Command (New Disposable Data File) |
+| --- | --- |
+| Queue | `node scripts/pipeline-fixture.mjs .tmp/queue-new.json` |
+| Design Workshop | `node scripts/workshop-fixture.mjs .tmp/workshop-new.json` |
+| Structured PM Reviews | `node scripts/pm-fixture.mjs .tmp/pm-new.json` |
+
+For example, serve this isolated PM fixture with `node server/local.mjs --port 8771 --data .tmp/pm-new.json`, then open `http://127.0.0.1:8771/#reviews`. See [the native client tests](../mac/README.md#verify). All fixtures are fictional, not an actual live PM candidate or your real project data. Native executable/browser proof and actual live deployment qualification are different evidence. The tests never authorize provider calls or production cutover.
+
+## Troubleshooting
+
+| Symptom | What To Check |
+| --- | --- |
+| New Site publishes but app is disconnected/500 | Check actual worker logs and D1 schema; require the root migration journal packaged at `dist/.openai/drizzle`, then verify the exact live deployment. [Site preflight](sites-hosting.md#b-build-package-and-publish). |
+| Site access denied | Confirm current owner-only access policy and intended authenticated identity. Do not bypass authentication, copy cookies or expose private records. |
+| Agent access denied | Match registered provider identity and owner-enabled scoped grant. Check that no other workspace retains the task; do not enable access to circumvent a duplicate owner. |
+| Project status does not match an external dashboard | Registered metadata or owner reports are not worker leases. Check the actual current source/worker ownership before transferring; unknown state stays explicit. |
+| Stale edit/409 | Refresh the exact workspace and re-check current source/revision. A stale or unknown provider create result is not permission to repeat it. |
+| File rejected/incomplete | Check file type, raster integrity, limits and exact manifest. Retry missing chunks of the same set or stop safely, not a duplicate issue. |
+| Local service unavailable | Check loopback port and Node.js version. Stop another demo/service using the port; confirm the private JSON and SQLite companion are the intended pair. |
+| Data import/restore | Stop old writers, preserve and verify backups and use a separate private recovery instance. See [migration readiness](migration-readiness.md); no implicit cutover. |
