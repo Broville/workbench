@@ -73,3 +73,8 @@ CREATE TABLE IF NOT EXISTS workbench_guide_records (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS workbench_guide_project ON workbench_guide_records(kind,json_extract(record,'$.projectId'));
 CREATE VIEW IF NOT EXISTS workbench_all_records_v6 AS SELECT kind,id,ordinal,record FROM workbench_all_records_v5 UNION ALL SELECT kind,id,ordinal,record FROM workbench_guide_records;
+CREATE TABLE IF NOT EXISTS workbench_review_ids (
+  scope_key TEXT PRIMARY KEY, display_id TEXT NOT NULL UNIQUE,
+  project_id TEXT NOT NULL, record_id TEXT NOT NULL, kind TEXT NOT NULL,
+  title TEXT NOT NULL, revision INTEGER NOT NULL
+) STRICT;

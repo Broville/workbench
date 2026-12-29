@@ -35,7 +35,7 @@ struct RootView:View {
             GeometryReader{g in ZStack{
                 Color.black.opacity(0.66).ignoresSafeArea().accessibilityHidden(true)
                 VStack(spacing:0){
-                    HStack{Text("Review Details").font(.system(size:19,weight:.semibold));Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
+                    HStack{Text("Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
                     Divider().overlay(P.stroke);reviewContent.frame(maxWidth:.infinity,maxHeight:.infinity)
                 }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel("Review Details").onAppear{layerCloseFocused=true}
             }}
@@ -74,6 +74,7 @@ struct RootView:View {
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
+    var selectedDisplayID:String?{m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
     @ViewBuilder var reviewContent:some View{
         if let i=m.state.issues?.first(where:{$0.id==m.selected}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
         else if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}

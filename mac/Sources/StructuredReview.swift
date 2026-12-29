@@ -7,7 +7,7 @@ struct PMCheck:Codable,Equatable{let label:String;let status:String;let required
 struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool}
 struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let issueId:String;let issueNumber:Int;let issueUrl:String;let title:String;let acceptance:String;let evidenceUrl:String}
 struct PMReview:Codable,Identifiable,Equatable{
-    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil
     var markdown:String{
         let checked=checks.map{"- "+$0.label+" — "+$0.status+($0.required ? " (required)":"")}.joined(separator:"\n")
         return ["# "+title,description,"## Changes",changes.map{"- "+$0}.joined(separator:"\n"),"## What To Test",whatToTest.map{"- "+$0}.joined(separator:"\n"),"## Verified Checks",checked,"## Limitations",limitations.map{"- "+$0}.joined(separator:"\n"),"Candidate: "+candidate,"Issue: "+source.issueUrl,"PR: "+source.prUrl,"Checks: "+source.checksUrl,"App: "+appUrl,"Guide: "+guideUrl].joined(separator:"\n")
@@ -15,7 +15,7 @@ struct PMReview:Codable,Identifiable,Equatable{
 }
 struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
 struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;let createdAt:String}
-struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?}
+struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var displayId:String?=nil}
 func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";default:return status.capitalized}}
 func visualMarkdown(_ r:Review)->String{
     let options=r.options.map{"## "+$0.label+"\n"+$0.description+($0.visualId.map{"\nVisual ID: "+$0} ?? "")}.joined(separator:"\n\n")

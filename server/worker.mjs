@@ -1,3 +1,4 @@
+import {reviewIdentifiers} from "./review-ids.mjs";
 import {applyAction,APIError} from "../core/state.mjs";
 import {verifyAccess,verifyReporter,verifyDecisionReader} from "./access.mjs";
 import {applyReport} from "../core/report.mjs";
@@ -41,7 +42,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
     if(url.pathname==="/api/state"&&request.method==="GET"){
-      const snapshot=await storeFactory(env.DB).readSnapshot(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};assertSnapshotSize(view);return json(view);
+      const snapshot=await storeFactory(env.DB).readSnapshot(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};assertSnapshotSize(view);return json(await reviewIdentifiers(env.DB,view));
     }
     if(url.pathname==="/api/v2/records"&&request.method==="GET")return json(await storeFactory(env.DB).page(url));
     if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
@@ -53,7 +54,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
        if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
        if(next.revision!==current.revision&&!await store.commit(current,next))continue;
        if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readSnapshot();response={...presentState(full),actionGuards:await actionGuards(full)};}
-       return json(response);
+       return json(legacy?await reviewIdentifiers(env.DB,response):response);
       }
       return json({error:"Concurrent update; review exact scope and retry",revision:await store.currentRevision()},409);
     }
