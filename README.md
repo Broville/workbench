@@ -124,3 +124,35 @@ The preserved `--hidden-smoke` and `--live-test` executable tests use the shared
 | Questions and stale source | Choice and free text respond, never approve; verify read-only originating reporter scoped feedback, stale source invalidation, exact candidate/PR race and provider protection through existing portable tests. |
 
 The actual native integration path exercises authenticated private decoded bytes, source-scoped feedback upload, A++ changes, second same-PR revision, B+ approval, blank grade, choice and free-text response, and hidden native layouts. Full interactive native qualification and both hosted suites are still required at final Phase 7; intermediate local Chromium proof is not native execution.
+
+## Phase 6 — Development Field Guides, Evidence And Provider Automation
+
+The owner configures designated current environments. The scoped reporter adds immutable stable reference catalogs, measured native PNG capture records (exact private upload scope/hash/viewport), complete release inventories, or an explicit limited preview/unavailable report. The connected companion uses the MIT Broville Development Field Guide template from Broville/skills commit `68cd1caeba3cdd9c51edd30992db6b52fc69887e`, skill 1.3.11; its local owner-authenticated data/media adapter preserves the canonical catalog and index. Full, Tablet/Mobile orientations and ordered pages retain actual capture sizes. Historical archive pointers are not application deployments, and restoring a pointer never promotes a release. Guide records are append-only and excluded from the ordinary workspace snapshot; project-specific read failures are explicit, not partial or silently stale.
+
+Evidence reconciliation is an optional scoped, read-only capability: configure observation kinds and the interval, supply immutable external-event hints, request due work, then report actual observation receipts. It never dispatches provider writes, creates a credential, or authorizes a deployment. Verified observations must agree with an existing exact scoped source receipt; unavailable and expired observations stay distinct and retain last verified evidence. Search Activity for attributed historical evidence. Authorization remains with owner/reporter/reader separation.
+
+### Fictional Acceptance Fixture
+
+For local browser qualification, use previously installed Playwright and Chromium:
+```sh
+npm ci --ignore-scripts
+npm test
+PLAYWRIGHT_MODULE=/path/to/playwright CHROMIUM_PATH=/path/to/chromium node scripts/guide-fixture.mjs .tmp/guide-fixture/state.json .tmp/guide-proof
+```
+The fixture starts an isolated loopback app, captures a single explicitly fictional question-response screen natively in Full plus both tablet and mobile orientations (two pages each), seals the bytes through private storage, creates two complete synthetic archive revisions, exports the canonical catalog/index/assets and verifies responsive playback and archive navigation. This is a small synthetic coverage fixture, **not the actual Workbench product's complete field guide**. Use the pinned skill's Python validator on `release-1` and `current` with the prior catalog/index to validate complete current inventory and preserved historical data.
+
+### Hosted CI Deferred To Phase 7
+
+The exact owner-approved temporary no-hosted-CI branch/normal merge exception remains in place for consolidation Phases 4–6. Native source and tests remain intact; no native macOS pass is claimed here. Phase 7 removes both exclusions and runs full Linux/macOS coverage. In addition to prior tests, on macOS with Playwright and Chromium available, run the same fixture command with `KEEP_GUIDE_CURRENT=1`, serve the generated state at loopback, and execute:
+
+```sh
+mac/build/Workbench.app/Contents/MacOS/Workbench --guide-test http://127.0.0.1:8765
+```
+
+| Native Deferred Path | Expected |
+| --- | --- |
+| Actual private capture API | Every screenshot decodes, exact SHA and scope retained; no remote pixels |
+| Full, Tablet/Mobile orientation and paging | Two native pages per view, no stretched substitute |
+| Historical archive selection and pointer rollback | Historical only, no app promotion; prior archives stay immutable |
+| Stable reference search, outline and copied feedback | Exact screen/reference/page IDs and entered text |
+| Unknown/expired/current reconciliation | No false verified source, no provider write |

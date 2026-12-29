@@ -38,17 +38,18 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(origin&&origin!==url.origin)return json({error:"Forbidden origin"},403);
     if(request.method==="POST"&&request.headers.get("sec-fetch-site")==="cross-site")return json({error:"Forbidden origin"},403);
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
+    if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
     if(url.pathname==="/api/state"&&request.method==="GET"){
       const view=presentState(await storeFactory(env.DB).readSnapshot());assertSnapshotSize(view);return json(view);
     }
     if(url.pathname==="/api/v2/records"&&request.method==="GET")return json(await storeFactory(env.DB).page(url));
     if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
       const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";
-      const current=legacy?await store.readSnapshot():await store.readMutation(actionSelectors(action));
-      const next=applyAction(current,action),response=legacy?presentState(next):{schemaVersion:2,revision:next.revision};
-      if(legacy)assertSnapshotSize(response);
+      const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));
+      const next=applyAction(current,action);let response=legacy?presentState(next):{schemaVersion:2,revision:next.revision};
+      if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
       if(next.revision!==current.revision&&!await store.commit(current,next))return json({error:"Conflict; refresh current revision",revision:await store.currentRevision()},409);
-      return json(response);
+      if(legacy&&/^(guide|adapter)\./.test(action.type))response=presentState(await store.readSnapshot());return json(response);
     }
     if(url.pathname.startsWith("/api/"))return json({error:"Not found"},404);
     if(!["GET","HEAD"].includes(request.method))return json({error:"Method not allowed"},405);

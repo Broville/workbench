@@ -22,7 +22,8 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var activityProjectColor=true {didSet{if persist{UserDefaults.standard.set(activityProjectColor,forKey:"Workbench.activityProjectColor")}}}
     @Published var activityStatusColor=true {didSet{if persist{UserDefaults.standard.set(activityStatusColor,forKey:"Workbench.activityStatusColor")}}}
     @Published var activityRaw=false {didSet{if persist{UserDefaults.standard.set(activityRaw,forKey:"Workbench.activityRaw")};if section == .activity{repairSelection()}}}
-    var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw)}
+    @Published var activityQuery="" {didSet{if section == .activity{repairSelection()}}}
+    var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw).filter{g in activityQuery.isEmpty || g.events.contains{e in [e.event.summary,e.event.evidenceUrl,e.title,e.project,e.status].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery)}}}
 
     let fixture:Bool
     private let persist:Bool

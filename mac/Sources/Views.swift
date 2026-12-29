@@ -220,6 +220,9 @@ struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
     @State var newWork=false
+    @State var showGuide=false
+    @State var configureGuide=false
+    @State var guideEnvironment="Production"
     @State var editProject=false
     @State var operation:ProjectOperation?
     var body:some View{FlowScroll{
@@ -234,6 +237,8 @@ struct ProjectDetail:View{
                 if p.identity != nil {ButtonP(title:"Issue Library"){m.selectIssues(p.id)}}
                 ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
             }
+            if p.guide != nil{ButtonP(title:"Development Field Guide"){showGuide=true}}else{ButtonP(title:"Configure Field Guide",disabled:!m.writable){configureGuide=true}}
+            ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind+" · "+r.effectiveStatus+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
             ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}
@@ -243,7 +248,7 @@ struct ProjectDetail:View{
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$configureGuide){VStack{Text("Expected Current Environments").font(.headline);TextField("Production, Canary",text:$guideEnvironment);ButtonP(title:"Configure",disabled:!m.writable){Task{let env=guideEnvironment.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)};if await m.write("guide.configure",["projectId":p.id,"environments":env]){configureGuide=false}}};ButtonP(title:"Cancel"){configureGuide=false}}.padding(24).frame(width:400).background(P.side)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
@@ -318,6 +323,7 @@ struct ActivityControls:View {
     var body:some View{
         VStack(alignment:.leading,spacing:6){
             HStack(spacing:10){ActivityCheck(label:"Project color",isOn:$m.activityProjectColor);ActivityCheck(label:"Status color",isOn:$m.activityStatusColor)}
+            TextField("Search Evidence",text:$m.activityQuery)
             ActivityCheck(label:"Show raw history",isOn:$m.activityRaw)
             Text("\(m.activityMilestones.count) "+(m.activityRaw ? "events":"milestones")+" · \(m.state.events.count) recorded").caption()
         }.frame(maxWidth:.infinity,alignment:.leading)

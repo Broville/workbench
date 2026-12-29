@@ -98,6 +98,29 @@ import UniformTypeIdentifiers
     catch{verify((error as? AccessLoginError) == .cancelled,"normal app quit cancels active helper")}
     print("Cloudflare auth tests used only temporary synthetic local executables; no real login, browser, network, credentials, or token logs.")
 }
+@MainActor func guideNativeTest(_ base:String)async {
+    let m=WorkbenchStore();await m.configure(base,"")
+    guard let p=m.state.projects.first(where:{$0.guide != nil}) else{fatalError("Expected isolated guide capture fixture")}
+    do{
+        let c=try m.client(),g=try await c.guide(p.id)
+        verify(g.mode=="current" && g.archives.filter{$0.complete}.count==2 && g.index?.currentSets.count==1,"Native exact complete current and archived guide")
+        guard let index=g.index,let r=index.sets.first(where:{index.currentSets.contains($0.id)}),let screen=r.captures.keys.first else{fatalError("Missing guide inventory")}
+        for (mode,orientation) in [("Full","landscape"),("Tablet","landscape"),("Tablet","portrait"),("Mobile","landscape"),("Mobile","portrait")] {
+            let pages=r.pages(screen:screen,mode:mode,orientation:orientation);verify(pages.count==2,"Native ordered pages "+mode+" "+orientation)
+            for page in pages{
+                guard let capture=index.captures[page.id],let assetID=g.assets?[capture.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}) else{fatalError("Missing private capture binding")}
+                let bytes=try await c.privateArtifact(binding)
+                verify(NSImage(data:bytes) != nil && binding.sha256==capture.asset.sha256,"Native exact private capture decode "+page.id)
+            }
+        }
+        guard let old=g.archives.first(where:{$0.complete && $0.id != r.id}) else{fatalError("Missing archived release")}
+        let saved=try await c.guide(p.id,archive:old.id);verify(saved.mode=="historical" && saved.selectedArchive==old.id,"Native historical archive distinct from current")
+        verify(p.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.status=="verified"})==true,"Native verified source receipt projection")
+        let rollback=await m.write("guide.rollback",["projectId":p.id,"archiveId":old.id,"expectedRevision":g.guideRevision,"reason":"Synthetic native archive pointer"])
+        verify(rollback,"Native archive pointer rollback")
+        let unavailable=try await c.guide(p.id);verify(unavailable.mode=="unavailable" && unavailable.availability["Production"]?.status=="historical" && unavailable.archives.filter{$0.complete}.count==2,"Native unavailable current preserves archives")
+    }catch{fatalError("Native guide integration failed: "+String(describing:error))}
+}
 @MainActor func liveTest(_ base:String)async{
     let m=WorkbenchStore()
     await m.configure(base,"")
@@ -271,6 +294,7 @@ import UniformTypeIdentifiers
         let args=CommandLine.arguments
         if args.contains("--self-test"){coreTests();return}
         if args.contains("--access-test"){await accessTests();return}
+        if let i=args.firstIndex(of:"--guide-test"),args.count>i+1{await guideNativeTest(args[i+1]);return}
         if let i=args.firstIndex(of:"--live-test"),args.count>i+1{await liveTest(args[i+1]);return}
         if let i=args.firstIndex(of:"--hidden-smoke"),args.count>i+1{await hiddenSmoke(args[i+1]);return}
         if args.contains("--render-proofs"){let a=NSApplication.shared;a.setActivationPolicy(.prohibited);proofs();return}

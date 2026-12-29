@@ -1,5 +1,5 @@
 export const projectPalette=["#a8b9f4","#e4a5bf","#83c9cf","#b9a4e7","#d9c5a1","#8fc2a8","#aeb8cd","#d3a99d"];
-const known=new Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","reported","captured","stale"]);
+const known=new Set(["queued","running","waiting","blocked","verified","paused","created","pending","decided","reported","captured","stale","unavailable","verification_pending"]);
 const worktypes=new Set(["workstream.create","workstream.update","agent.progress"]);
 export function paletteIndex(id){let hash=2166136261;for(const byte of new TextEncoder().encode(id||"")){hash=Math.imul(hash^byte,16777619)>>>0;}return hash%projectPalette.length;}
 export function eventView(e,state){
