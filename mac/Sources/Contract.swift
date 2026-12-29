@@ -55,8 +55,13 @@ struct Decision:Codable,Equatable {let optionId:String;let grade:String;let note
 struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
+struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetId:String;let projectId:String;let title:String;let kind:String;let actionLabel:String;let createdAt:String
+    var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}
+}
+struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
+struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction]}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {

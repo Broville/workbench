@@ -34,6 +34,33 @@ test("PNG CRC, decompressed rows and actual baseline/progressive JPEG pixel deco
  assert.throws(()=>normalizeFiles(Array.from({length:6},()=>({name:"x.txt",mime:"text/plain",size:1,sha256:"a".repeat(64)}))),/1–5/);
  assert.throws(()=>normalizeFiles([{name:"x.txt",mime:"text/plain",size:5*1024*1024+1,sha256:"a".repeat(64)}]),/size/);
 });
+test("legacy bounded JPEG padding, extended sequential, EXIF raw dimensions and exact private bytes",async()=>{
+ const raw=Buffer.alloc(12*8*4,128),baseline=Buffer.from(jpeg.encode({data:raw,width:12,height:8},80).data),progressive=Buffer.from(await readFile(new URL("./fixtures/fictional-progressive.jpg",import.meta.url)));
+ const extended=Buffer.from(baseline);extended[extended.indexOf(Buffer.from([255,192]))+1]=193;
+ // Valid little-endian EXIF orientation 6, raw 12×8 pixels remain unchanged, preview rotates to 8×12.
+ const app1=Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000","hex"),rotated=Buffer.concat([baseline.subarray(0,2),app1,baseline.subarray(2)]);
+ for(const input of [baseline,progressive,extended,rotated]){
+  for(const pad of [Buffer.alloc(0),Buffer.alloc(7),Buffer.concat([Buffer.alloc(4096),Buffer.alloc(64,255)]),Buffer.alloc(65536,255)]){
+   const bytes=Buffer.concat([input,pad]);assert.deepEqual(await validateAttachment(await file("accepted.jpg","image/jpeg",bytes),bytes),{width:12,height:8});
+  }
+ }
+ const fake=Buffer.from(baseline),sos=fake.indexOf(Buffer.from([255,218]));fake.fill(0,sos+2+fake.readUInt16BE(sos+2),fake.length-2);
+ for(const rejected of [fake,Buffer.concat([baseline,Buffer.alloc(65537)]),Buffer.concat([baseline,Buffer.from("script")]),Buffer.concat([baseline,progressive]),baseline.subarray(0,-2),Buffer.concat([baseline.subarray(0,-70),Buffer.from([255,217])])]){
+  await assert.rejects(validateAttachment(await file("rejected.jpg","image/jpeg",rejected),rejected),/JPEG/);
+ }
+ const {db,store,attachments:a}=setup(),padded=Buffer.concat([rotated,Buffer.alloc(7)]),scope=source("atlas","request","workbench:legacy-jpeg");
+ const invalid=Buffer.concat([baseline,Buffer.from([0,255,1])]),invalidSet=await a.prepare({key:"invalid-trailer",scope:source("atlas","request","workbench:invalid-trailer"),files:[await file("invalid.jpg","image/jpeg",invalid)]});
+ await a.chunk({setId:invalidSet.id,fileId:invalidSet.files[0].id,index:0,base64:invalid.toString("base64")});await assert.rejects(a.finish({setId:invalidSet.id,fileId:invalidSet.files[0].id}),/JPEG/);await assert.rejects(a.seal({setId:invalidSet.id,digest:invalidSet.digest}),/Verify every/);assert.equal((await a.status(invalidSet.id)).state,"staged");
+ const uploaded=await upload(a,"legacy-jpeg",scope,[["rotated.jpg","image/jpeg",padded],["progressive.jpg","image/jpeg",Buffer.concat([progressive,Buffer.alloc(65536)])]]);
+ let s=await action(store,"intake.request",{projectId:"atlas",channel:"workbench",sourceId:"legacy-jpeg",text:"Synthetic padded request",artifactIds:uploaded.files.map(f=>f.id)}),issue=s.issues.find(x=>x.requestId==="workbench:legacy-jpeg");
+ assert.equal(s.artifactBindings.find(x=>x.id===uploaded.files[0].id).sha256,await sha256(padded));
+ assert.deepEqual(Buffer.from((await a.readArtifact(uploaded.files[0].id)).bytes),padded);
+ const feedback=await upload(a,"padded-feedback",source("atlas","issue_feedback",issue.id+":1"),[["feedback.jpg","image/jpeg",Buffer.concat([progressive,Buffer.alloc(123)])]]);
+ s=await action(store,"issue.feedback",{projectId:"atlas",issueId:issue.id,draftRevision:1,feedback:"Revise fictional scope",artifactIds:[feedback.files[0].id]});assert.deepEqual(s.issues.find(x=>x.id===issue.id).feedbackArtifacts,[feedback.files[0].id]);
+ s=await action(store,"issue.revise",{projectId:"atlas",issueId:issue.id,draftRevision:1,title:"Revised",body:"Fictional exact approved scope"});issue=s.issues.find(x=>x.id===issue.id);
+ s=await action(store,"issue.approve",{projectId:"atlas",issueId:issue.id,draftRevision:issue.draftRevision,title:issue.title,body:issue.body});
+ assert.equal(s.issues.find(x=>x.id===issue.id).status,"open");assert.deepEqual(s.intakes.find(x=>x.id===issue.requestId).input.artifactIds,uploaded.files.map(f=>f.id));assert.deepEqual(Buffer.from((await a.readArtifact(feedback.files[0].id)).bytes),Buffer.concat([progressive,Buffer.alloc(123)]));db.close();
+});
 test("private attachment chunks exact, resumption, sealing, owner reader isolation, abandon only staged and source binding",async()=>{
  const {db,store,attachments:a}=setup(),raw=new TextEncoder().encode("sample ".repeat(20000)),f=await file("large.txt","text/plain",raw),scope=source("atlas","request","chat:fixture-1");
  let set=await a.prepare({key:"request-a",scope,files:[f]});

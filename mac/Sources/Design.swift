@@ -10,8 +10,8 @@ enum P {
     static let text=Color(red:0.94,green:0.94,blue:0.95)
     static let muted=Color(red:0.68,green:0.70,blue:0.74)
     static let dim=Color(red:0.53,green:0.55,blue:0.59)
-    static let accent=Color(red:0.77,green:0.35,blue:0.92)
-    static let accentText=Color(red:0.85,green:0.58,blue:0.98)
+    static let accent=Color(red:0.72,green:0.63,blue:1.00)
+    static let accentText=Color(red:0.83,green:0.77,blue:1.00)
     static let green=Color(red:0.50,green:0.83,blue:0.65)
     static let amber=Color(red:0.94,green:0.72,blue:0.42)
     static let red=Color(red:0.99,green:0.49,blue:0.50)
@@ -22,7 +22,7 @@ enum P {
 struct LabelCaps:View {let value:String;var body:some View{Text(value.uppercased()).font(.system(size:10,weight:.semibold,design:.monospaced)).tracking(1.05).foregroundStyle(P.dim)}}
 struct Badge:View {
     let value:String;var tint:Color?=nil
-    var body:some View{let color=tint ?? P.status(value);Text(value.uppercased()).font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(color).padding(.horizontal,7).padding(.vertical,4).background(color.opacity(0.09),in:RoundedRectangle(cornerRadius:4)).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(color.opacity(0.34),lineWidth:1))}
+    var body:some View{let color=tint ?? P.status(value);Text(value.replacingOccurrences(of:"_",with:" ").capitalized).font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(color).padding(.horizontal,7).padding(.vertical,4).background(color.opacity(0.09),in:RoundedRectangle(cornerRadius:4)).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(color.opacity(0.34),lineWidth:1))}
 }
 struct ButtonP:View {
     let title:String;var icon:String?=nil;var prominent=false;var disabled=false;let action:()->Void

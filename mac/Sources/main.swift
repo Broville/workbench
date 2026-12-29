@@ -11,6 +11,31 @@ import UniformTypeIdentifiers
     try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
     print("Rendered \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
 }
+// Capture the actual AppKit-hosted SwiftUI controls and ScrollView, not ImageRenderer placeholders.
+@MainActor func renderHosted<V:View>(_ v:V,_ name:String,_ w:CGFloat,_ h:CGFloat)async{
+    let app=NSApplication.shared;app.setActivationPolicy(.accessory)
+    let bounds=NSRect(x:0,y:0,width:w,height:h)
+    let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+    window.isReleasedWhenClosed=false
+    let hosting=NSHostingView(rootView:v.frame(width:w,height:h).environment(\.colorScheme,.dark))
+    window.contentView=hosting;window.setContentSize(bounds.size);window.orderFrontRegardless()
+    hosting.layoutSubtreeIfNeeded();window.displayIfNeeded()
+    try? await Task.sleep(nanoseconds:400_000_000)
+    hosting.layoutSubtreeIfNeeded();hosting.displayIfNeeded()
+    guard let rep=hosting.bitmapImageRepForCachingDisplay(in:hosting.bounds) else{fatalError("Native hosting view bitmap unavailable")}
+    hosting.cacheDisplay(in:hosting.bounds,to:rep)
+    guard let data=rep.representation(using:.png,properties:[:]),rep.pixelsWide>=Int(w),rep.pixelsHigh>=Int(h) else{fatalError("Native hosting proof raster invalid")}
+    var sampled=Set<String>()
+    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/30)){
+        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/30)){
+            if let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){sampled.insert("\(Int(c.redComponent*31)),\(Int(c.greenComponent*31)),\(Int(c.blueComponent*31))")}
+        }
+    }
+    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
+    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
+    window.orderOut(nil);window.contentView=nil;window.close()
+}
 @MainActor func proofs(){
     let m=WorkbenchStore(fixture:true)
     render(RootView(m:m),"01-Reviews-Comparison-FIXTURE",1360,900)
@@ -98,6 +123,21 @@ import UniformTypeIdentifiers
     catch{verify((error as? AccessLoginError) == .cancelled,"normal app quit cancels active helper")}
     print("Cloudflare auth tests used only temporary synthetic local executables; no real login, browser, network, credentials, or token logs.")
 }
+@MainActor func nativeFixtureStep(_ mode:String,project:String,issue:String?=nil) {
+    guard let file=ProcessInfo.processInfo.environment["WORKBENCH_NATIVE_FIXTURE_DATA"],file.contains(".tmp/") else{fatalError("Explicit synthetic fixture data path required")}
+    let process=Process();process.executableURL=URL(fileURLWithPath:"/usr/bin/env");process.arguments=["node","scripts/native-fixture-step.mjs",mode,file,project]+(issue.map{[$0]} ?? [])
+    do{try process.run();process.waitUntilExit();verify(process.terminationStatus==0,"Actual scoped fictional adapter follow-up "+mode)}catch{fatalError("Fixture adapter: "+error.localizedDescription)}
+}
+@MainActor func liveProofs(_ base:String)async {
+    let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
+    verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
+    try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
+    m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
+    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
+    if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
+    if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
+    m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
+}
 @MainActor func guideNativeTest(_ base:String)async {
     let m=WorkbenchStore();await m.configure(base,"")
     guard let p=m.state.projects.first(where:{$0.guide != nil}) else{fatalError("Expected isolated guide capture fixture")}
@@ -113,19 +153,28 @@ import UniformTypeIdentifiers
                 verify(NSImage(data:bytes) != nil && binding.sha256==capture.asset.sha256,"Native exact private capture decode "+page.id)
             }
         }
+        if let capId=r.pages(screen:screen,mode:"Full",orientation:"landscape").first?.id,let capture=index.captures[capId],let assetID=g.assets?[capture.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}),let image=NSImage(data:try await c.privateArtifact(binding)){
+            try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
+            await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
+        }
         guard let old=g.archives.first(where:{$0.complete && $0.id != r.id}) else{fatalError("Missing archived release")}
         let saved=try await c.guide(p.id,archive:old.id);verify(saved.mode=="historical" && saved.selectedArchive==old.id,"Native historical archive distinct from current")
+        guard let preview=g.archives.first(where:{!$0.complete}) else{fatalError("Missing limited preview")}
+        let limited=try await c.guide(p.id,archive:preview.id);verify(limited.mode=="preview" && limited.selectedArchive==preview.id && limited.index?.currentSets.contains(preview.id)==false,"Native limited preview remains distinct from current")
         verify(p.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.status=="verified"})==true,"Native verified source receipt projection")
         let rollback=await m.write("guide.rollback",["projectId":p.id,"archiveId":old.id,"expectedRevision":g.guideRevision,"reason":"Synthetic native archive pointer"])
         verify(rollback,"Native archive pointer rollback")
         verify(m.state.projects.first(where:{$0.id==p.id})?.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.effectiveStatus=="verification_pending"})==true,"Native source pointer invalidates previous verified observation immediately")
         let unavailable=try await c.guide(p.id);verify(unavailable.mode=="unavailable" && unavailable.availability["Production"]?.status=="historical" && unavailable.archives.filter{$0.complete}.count==2,"Native unavailable current preserves archives")
+        nativeFixtureStep("guide-recovery",project:p.id);await m.refresh();let recovered=try await c.guide(p.id);verify(recovered.mode=="current" && recovered.index?.guideVersion=="0.1.2" && recovered.archives.filter{$0.complete}.count==3,"Native actual recovered complete Guide and historical continuity")
+        verify(m.state.projects.first(where:{$0.id==p.id})?.reconciliation?.contains(where:{$0.kind=="field_guide" && $0.effectiveStatus=="verified"})==true,"Fresh exact native evidence restores Verified")
     }catch{fatalError("Native guide integration failed: "+String(describing:error))}
 }
 @MainActor func liveTest(_ base:String)async{
     let m=WorkbenchStore()
     await m.configure(base,"")
     verify(m.writable && !m.state.projects.isEmpty,"actual service state GET")
+    verify(m.state.commandDeck?.schemaVersion==1 && m.attention.contains{$0.kind=="issue_draft"} && m.attention.contains{$0.kind=="pm_testing"} && m.attention.contains{$0.kind=="question"},"Native authoritative shared attention projection with distinct gate kinds")
     let before=m.state.revision
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
@@ -190,7 +239,7 @@ import UniformTypeIdentifiers
     if let p=m.state.projects.first(where:{$0.name=="Workshop Fixture"}),let review=m.state.reviews.first(where:{$0.mode=="workshop"}),let option=review.options.first,let meta=m.state.artifactBindings?.first(where:{$0.id==option.artifactId}){
         do{
             let client=try m.client(),bytes=try await client.privateArtifact(meta,download:true)
-            verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil,"native sealed private image exact download")
+            verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil && bytes.suffix(64).allSatisfy{$0==255},"native sealed padded private image exact download")
             let scratch=FileManager.default.temporaryDirectory.appendingPathComponent("fictional-picker-"+UUID().uuidString,isDirectory:true)
             try FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:false);defer{try? FileManager.default.removeItem(at:scratch)}
             let url=scratch.appendingPathComponent("FictionalPicker.jpg");try bytes.write(to:url,options:.atomic)
@@ -203,7 +252,8 @@ import UniformTypeIdentifiers
             let d=NativeAttachmentDraft();d.add([file,drop]);d.remove(drop.id);verify(d.files.count==1,"native remove before upload")
             let key="native-private-"+UUID().uuidString
             guard let uploaded=await m.upload(d,scope:UploadScope(projectId:p.id,kind:"request",sourceId:"workbench:"+key)),let item=uploaded.first else{fatalError("native upload")}
-            verify(item.verified && item.sha256==meta.sha256,"native scoped chunk finish and seal")
+            verify(item.verified && item.sha256==meta.sha256,"native padded JPEG scoped chunk finish and seal")
+            guard let sealedBinding=m.state.artifactBindings?.first(where:{$0.id==item.id && $0.verified && $0.sha256==item.sha256}) else{fatalError("Native verified sealed binding missing")};let sealedBytes=try await client.privateArtifact(sealedBinding,download:true);verify(sealedBytes==bytes,"native sealed padded JPEG original byte-exact download")
             let attached=await m.write("intake.request",["projectId":p.id,"channel":"workbench","sourceId":key,"text":"Fictional native attachment request","artifactIds":[item.id]])
             verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
             let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]
@@ -235,10 +285,9 @@ import UniformTypeIdentifiers
             guard let files=await m.upload(d,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{fatalError("native PM feedback upload")}
             let feedback=await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":"changes_requested","grade":"A++","notes":"Fictional exact feedback","artifactIds":files.map(\.id)])
             verify(feedback && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.mergeAuthorized==false,"native A++ request changes never approves")
-            let pmChecks:[[String:Any]]=[["label":"Fixture check","status":"passed","required":true,"evidenceUrl":"https://example.com/fixture-check"]]
-            let revised=await m.write("pm.publish",["projectId":r.projectId,"issueId":r.issueId,"revision":2,"candidate":r.candidate,"title":"Revised Fictional PM","description":"## Goal\nFictional revision","changes":["Fictional correction"],"whatToTest":["Verify exact revision"],"checks":pmChecks,"limitations":[String](),"appUrl":r.appUrl,"guideUrl":r.guideUrl,"artifactIds":[String](),"mergeAfterPM":true,"evidenceUrl":r.evidenceUrl])
+            nativeFixtureStep("pm-revision",project:r.projectId,issue:r.issueId);await m.refresh()
             guard let next=m.state.pmReviews?.first(where:{$0.issueId==r.issueId && $0.revision==2}) else{fatalError("native PM revision")}
-            verify(revised && next.previousId==r.id && next.source.prUrl==r.source.prUrl,"native same issue and designated PR revision")
+            verify(next.previousId==r.id && next.source.prUrl==r.source.prUrl && next.candidate != r.candidate && next.candidate==String(repeating:"2",count:40),"native same issue and designated PR new exact head revision")
             let approved=await m.write("pm.decide",["projectId":next.projectId,"issueId":next.issueId,"id":next.id,"revision":next.revision,"candidate":next.candidate,"outcome":"approved","grade":"B+","notes":"Fictional approval","artifactIds":[String]()])
             await m.refresh();verify(approved && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.grade=="B+" && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.productionAuthorized==false && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.grade=="A++","native B+ approves exact PM and retains prior grade")
             let ungraded=await m.write("pm.decide",["projectId":blank.projectId,"issueId":blank.issueId,"id":blank.id,"revision":blank.revision,"candidate":blank.candidate,"outcome":"approved","grade":"","notes":"","artifactIds":[String]()])
@@ -295,6 +344,7 @@ import UniformTypeIdentifiers
         let args=CommandLine.arguments
         if args.contains("--self-test"){coreTests();return}
         if args.contains("--access-test"){await accessTests();return}
+        if let i=args.firstIndex(of:"--render-live-proofs"),args.count>i+1{await liveProofs(args[i+1]);return}
         if let i=args.firstIndex(of:"--guide-test"),args.count>i+1{await guideNativeTest(args[i+1]);return}
         if let i=args.firstIndex(of:"--live-test"),args.count>i+1{await liveTest(args[i+1]);return}
         if let i=args.firstIndex(of:"--hidden-smoke"),args.count>i+1{await hiddenSmoke(args[i+1]);return}

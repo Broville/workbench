@@ -1,13 +1,12 @@
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||"playwright");
 import assert from "node:assert/strict";
-import {mkdtemp,mkdir,rm} from "node:fs/promises";
+import {mkdtemp,mkdir,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import net from "node:net";
 import {spawn} from "node:child_process";
 import {seedPMFixture,revisePMFixture} from "./pm-fixture.mjs";
-import {sampleImage} from "./workshop-fixture.mjs";
 const output=path.resolve(process.env.WORKBENCH_PROOF_DIR||".tmp/pm-proofs");await mkdir(output,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});
 try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],["phone",400,880]]){
@@ -28,8 +27,8 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  await page.getByRole("heading",{name:"What To Test",exact:true}).scrollIntoViewIfNeeded();await proof("showcase");
  await page.getByRole("button",{name:"Preview",exact:true}).click();await dialog().getByRole("button",{name:"Zoom In",exact:true}).click();await dialog().getByText("125%",{exact:true}).waitFor();await proof("private-preview");await dialog().getByRole("button",{name:"Close",exact:true}).click();
  await page.getByRole("button",{name:"Request Changes",exact:true}).click();await dialog().getByLabel("Grade (Optional)",{exact:true}).selectOption("A++");await dialog().getByLabel("Actionable Feedback",{exact:true}).fill("Fictional feedback: adjust the test panel.");
- await dialog().getByLabel("Attachments (Optional)",{exact:true}).setInputFiles({name:"Fictional-Feedback.jpg",mimeType:"image/jpeg",buffer:Buffer.from(sampleImage(2))});await dialog().getByText("Fictional-Feedback.jpg",{exact:true}).waitFor();await proof("feedback-grade");let saved=await action(dialog().getByRole("button",{name:"Request Changes",exact:true}));await dialog().waitFor({state:"hidden"});
- let old=saved.pmReviews.find(r=>r.id===fixture.pm.reviewId);assert.equal(old.decision.grade,"A++");assert.equal(old.decision.outcome,"changes_requested");assert.equal(old.decision.mergeAuthorized,false);assert.equal(old.decision.artifactIds.length,1);
+ const paddedFeedback=Buffer.concat([await readFile(new URL("../tests/fixtures/fictional-progressive.jpg",import.meta.url)),Buffer.alloc(123)]);await dialog().getByLabel("Attachments (Optional)",{exact:true}).setInputFiles({name:"Fictional-Feedback.jpg",mimeType:"image/jpeg",buffer:paddedFeedback});await dialog().getByText("Fictional-Feedback.jpg",{exact:true}).waitFor();await proof("feedback-grade");let saved=await action(dialog().getByRole("button",{name:"Request Changes",exact:true}));await dialog().waitFor({state:"hidden"});
+ let old=saved.pmReviews.find(r=>r.id===fixture.pm.reviewId);assert.equal(old.decision.grade,"A++");assert.equal(old.decision.outcome,"changes_requested");assert.equal(old.decision.mergeAuthorized,false);assert.equal(old.decision.artifactIds.length,1);const feedbackId=old.decision.artifactIds[0];for(const suffix of ["","?download=1"]){const resp=await page.request.get(base+"/api/attachments/files/"+feedbackId+suffix);assert.equal(resp.status(),200);assert.deepEqual(await resp.body(),paddedFeedback)}
  const revised=await revisePMFixture(data,fixture.pm);await open(revised);await page.reload();await page.getByText("PM Testing · Revision 2",{exact:false}).waitFor();assert.equal(await page.getByRole("link",{name:"Pull Request",exact:true}).getAttribute("href"),old.source.prUrl);assert.equal(await page.locator(".candidate-hash").first().textContent(),"2".repeat(40));await page.getByRole("link",{name:/Revision 1.*A\+\+/}).waitFor();
  await page.getByRole("button",{name:"Approve Exact Candidate",exact:true}).click();await dialog().getByLabel("Grade (Optional)",{exact:true}).selectOption("B+");await dialog().getByLabel("Comments (Optional)",{exact:true}).fill("Fictional PM accepted.");await proof("approve-grade");saved=await action(dialog().getByRole("button",{name:"Approve Exact Candidate",exact:true}));await dialog().waitFor({state:"hidden"});
  let accepted=saved.pmReviews.find(r=>r.id===revised);assert.equal(accepted.decision.grade,"B+");assert.equal(accepted.decision.outcome,"approved");assert.equal(accepted.decision.mergeAuthorized,true);assert.equal(accepted.decision.productionAuthorized,false);assert.equal(saved.pmReviews.find(r=>r.id===old.id).decision.grade,"A++");

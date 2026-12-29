@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",issues="Issue Library",reviews="Reviews",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Today",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
     var id:String{rawValue}
     var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
@@ -25,6 +25,10 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var activityQuery="" {didSet{if section == .activity{repairSelection()}}}
     var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw).filter{g in activityQuery.isEmpty || g.events.contains{e in [e.event.summary,e.event.evidenceUrl,e.title,e.project,e.status].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery)}}}
 
+    private var sessionDrafts:[String:[String:String]]=[:]
+    func savedDraft(_ key:String)->[String:String]{sessionDrafts[baseURL+"|"+key] ?? [:]}
+    func stageDraft(_ key:String,_ value:[String:String]){sessionDrafts[baseURL+"|"+key]=value}
+    func clearDraft(_ key:String){sessionDrafts.removeValue(forKey:baseURL+"|"+key)}
     let fixture:Bool
     private let persist:Bool
     private var generation=0
@@ -43,9 +47,19 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
     func projectLabel(_ p:Project)->String{ProjectLanes.label(projectLane(p))}
     func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
+    var attention:[CommandAttention] {
+        if let deck=state.commandDeck{return deck.attention}
+        var result:[CommandAttention]=[]
+        for r in pendingPM{result.append(CommandAttention(id:"pm:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"pm_testing",actionLabel:"Open Showcase",createdAt:""))}
+        for r in pendingQuestions{result.append(CommandAttention(id:"q:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"question",actionLabel:"Answer Question",createdAt:""))}
+        for r in pending{result.append(CommandAttention(id:"r:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"visual",actionLabel:"Compare Options",createdAt:""))}
+        return result
+    }
+    func openAttention(_ a:CommandAttention){if a.kind=="issue_draft"{selectIssues(a.projectId)}else{selectReview(a.targetId)}}
+    func nextAction(_ id:String)->CommandProjectAction?{state.commandDeck?.projectActions.first{$0.projectId==id}}
     var pendingPM:[PMReview]{(state.pmReviews ?? []).filter{$0.status=="pending"}}
     var pendingQuestions:[StructuredQuestion]{(state.questions ?? []).filter{$0.status=="pending"}}
-    var pendingCount:Int{pending.count+pendingPM.count+pendingQuestions.count}
+    var pendingCount:Int{attention.filter{$0.kind != "issue_draft"}.count}
     var firstReviewId:String?{pendingPM.first?.id ?? pendingQuestions.first?.id ?? pending.first?.id ?? state.pmReviews?.first?.id ?? state.questions?.first?.id ?? state.reviews.first?.id}
     var pending:[Review]{state.reviews.filter{$0.status=="pending"}}
     var running:[Workstream]{state.workstreams.filter{$0.status=="running" && !$0.stale}}
@@ -63,6 +77,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         guard !busy else{return}
         do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
+        if base != baseURL || bearer != token{sessionDrafts.removeAll()}
         generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
