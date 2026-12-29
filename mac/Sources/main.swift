@@ -5,10 +5,20 @@ import UniformTypeIdentifiers
 @MainActor func verify(_ result:@autoclosure()->Bool,_ label:String){
     guard result() else{fputs("FAIL: \(label)\n",stderr);exit(1)};print("PASS: \(label)")
 }
+@MainActor func writeProof(_ data:Data,_ name:String){
+    let directory=URL(fileURLWithPath:"proofs",isDirectory:true)
+    let path=directory.appendingPathComponent(name+".png")
+    do{
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        try data.write(to:path,options:.atomic)
+        let saved=try Data(contentsOf:path)
+        verify(saved==data && NSBitmapImageRep(data:saved) != nil,"Native proof raster written and decoded: "+name)
+    }catch{fatalError("Unable to save native proof "+name+": "+error.localizedDescription)}
+}
 @MainActor func render<V:View>(_ v:V,_ name:String,_ w:CGFloat,_ h:CGFloat){
     let renderer=ImageRenderer(content:v.frame(width:w,height:h).environment(\.proofRender,true).environment(\.colorScheme,.dark));renderer.scale=1.5
     guard let im=renderer.nsImage,let tiff=im.tiffRepresentation,let rep=NSBitmapImageRep(data:tiff),let data=rep.representation(using:.png,properties:[:]) else{fatalError("render failed")}
-    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    writeProof(data,name)
     print("Rendered \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
 }
 // Capture the actual AppKit-hosted SwiftUI controls and ScrollView, not ImageRenderer placeholders.
@@ -32,7 +42,7 @@ import UniformTypeIdentifiers
         }
     }
     verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
-    try! data.write(to:URL(fileURLWithPath:"proofs/"+name+".png"))
+    writeProof(data,name)
     print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
     window.orderOut(nil);window.contentView=nil;window.close()
 }
@@ -136,7 +146,6 @@ import UniformTypeIdentifiers
     render(VStack(spacing:16){ForEach(["violet","blue","sage","amber"],id:\.self){name in HStack(spacing:16){Text(name.capitalized).frame(width:80,alignment:.leading);ForEach([CGFloat(24),31,38],id:\.self){size in WorkbenchBrandMark(accent:P.accentColor(name),size:size)}}}}.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text),"Approved-D4-Native-Accent-Fixture",440,270)
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
-    try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
     m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
     if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
@@ -159,8 +168,7 @@ import UniformTypeIdentifiers
             }
         }
         if let capId=r.pages(screen:screen,mode:"Full",orientation:"landscape").first?.id,let capture=index.captures[capId],let assetID=g.assets?[capture.asset.file],let binding=m.state.artifactBindings?.first(where:{$0.id==assetID}),let image=NSImage(data:try await c.privateArtifact(binding)){
-            try! FileManager.default.createDirectory(atPath:"proofs",withIntermediateDirectories:true)
-            await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
+                    await renderHosted(FieldGuideSheet(m:m,p:p,initialProjection:g,initialImage:image,initialScreen:screen),"Phase7-Native-Guide",1000,850)
         }
         guard let old=g.archives.first(where:{$0.complete && $0.id != r.id}) else{fatalError("Missing archived release")}
         let saved=try await c.guide(p.id,archive:old.id);verify(saved.mode=="historical" && saved.selectedArchive==old.id,"Native historical archive distinct from current")
