@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,appendFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
 
 const exact=/^[0-9a-f]{40}$/;
 const workflow='.github/workflows/verify.yml';
@@ -16,38 +17,85 @@ export function classify(paths,{known=true,providerUnrestricted=false}={}){
   if(paths.every(p=>markdown(p)||portableOnly(p)))return{portable:'full',native:'skip',reason:'Portable-only leaf changes; native runtime inputs unchanged'};
   return{portable:'full',native:'full',reason:'Shared, native, workflow, dependency or unknown input changed'};
 }
-export function qualifiedProof({proof,run,job,artifact,tree,workflowBlob,prNumber,lane,now=Date.now()}){
-  if(!proof||!run||!job||!artifact||!exact.test(tree)||!exact.test(workflowBlob))return false;
+// The immutable merge commit associates one canonical PR. The run-list association array
+// may legitimately become empty after closure; a conflicting nonempty array never qualifies.
+export function runMatchesPR(run,pr,repositoryId){
+  if(!run||!pr||!Number.isSafeInteger(repositoryId)||repositoryId<1||pr.base?.repo?.id!==repositoryId||
+    pr.head?.repo?.id!==repositoryId||!exact.test(pr.head?.sha||'')||
+    !Number.isSafeInteger(pr.number)||pr.number<1||!pr.merged_at)return false;
+  const associated=run.pull_requests;
   return run.event==='pull_request'&&run.status==='completed'&&run.conclusion==='success'&&run.path===workflow&&
-    run.pull_requests?.some(p=>p.number===prNumber)&&run.run_attempt===proof.attempt&&String(run.id)===proof.runId&&
-    job.name===lane&&job.status==='completed'&&job.conclusion==='success'&&job.steps?.some(s=>s.name==='Seal full qualification provenance'&&s.conclusion==='success')&&
-    artifact.name===`qualified-${lane}`&&!artifact.expired&&artifact.workflow_run?.id===run.id&&
-    proof.lane===lane&&proof.tree===tree&&proof.workflowBlob===workflowBlob&&proof.policy===runPolicy&&proof.pr===prNumber&&
-    exact.test(proof.checkedCommit)&&proof.runnerOS===(lane==='native'?'macOS':'Linux')&&typeof proof.runnerImage==='string'&&proof.runnerImage.length>0&&
+    run.repository?.id===repositoryId&&run.head_repository?.id===repositoryId&&run.head_sha===pr.head.sha&&
+    Number.isSafeInteger(run.id)&&run.id>0&&Number.isSafeInteger(run.run_attempt)&&run.run_attempt>0&&
+    Array.isArray(associated)&&(associated.length===0||
+      (associated.length===1&&associated[0].number===pr.number));
+}
+const time=x=>Date.parse(x);
+function within(value,start,end){
+  return Number.isFinite(time(value))&&Number.isFinite(time(start))&&Number.isFinite(time(end))&&time(start)<=time(value)&&time(value)<=time(end);
+}
+export function qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,now=Date.now()}){
+  if(!proof||!run||!job||!artifact||!history||!exact.test(tree)||!exact.test(workflowBlob)||!exact.test(base)||
+     !runMatchesPR(run,pr,repositoryId)||!['native','portable'].includes(lane))return false;
+  const seals=job.steps?.filter(s=>s.name==='Seal full qualification provenance')||[];
+  const seal=seals.length===1?seals[0]:null;
+  const uploads=job.steps?.filter(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v4')||[];
+  const upload=uploads.length===1?uploads[0]:null;
+  const parentSHAs=history.parents?.map(p=>p.sha);
+  return run.run_attempt===proof.attempt&&String(run.id)===proof.runId&&
+    job.run_id===run.id&&job.run_attempt===run.run_attempt&&job.head_sha===run.head_sha&&
+    job.name===lane&&job.status==='completed'&&job.conclusion==='success'&&
+    seal?.status==='completed'&&seal.conclusion==='success'&&upload?.status==='completed'&&upload.conclusion==='success'&&
+    within(seal.started_at,job.started_at,job.completed_at)&&within(seal.completed_at,seal.started_at,job.completed_at)&&
+    within(upload.started_at,seal.completed_at,job.completed_at)&&within(upload.completed_at,upload.started_at,job.completed_at)&&
+    artifact.name===`qualified-${lane}`&&artifact.expired===false&&artifact.workflow_run?.id===run.id&&
+    artifact.workflow_run.repository_id===repositoryId&&artifact.workflow_run.head_repository_id===repositoryId&&
+    artifact.workflow_run.head_sha===run.head_sha&&within(artifact.created_at,upload.started_at,upload.completed_at)&&
+    /^sha256:[0-9a-f]{64}$/.test(artifact.digest||'')&&archiveDigest===artifact.digest&&
+    proof.lane===lane&&proof.tree===tree&&proof.workflowBlob===workflowBlob&&proof.policy===runPolicy&&proof.pr===pr.number&&
+    exact.test(proof.checkedCommit)&&history.sha===proof.checkedCommit&&history.tree?.sha===tree&&
+    parentSHAs?.length===2&&parentSHAs[0]===base&&parentSHAs[1]===pr.head.sha&&
+    proof.runnerOS===(lane==='native'?'macOS':'Linux')&&typeof proof.runnerImage==='string'&&proof.runnerImage.length>0&&
     /^v22\./.test(proof.node)&&typeof proof.toolchain==='string'&&proof.toolchain.length>0&&
-    Number.isFinite(Date.parse(run.updated_at))&&now>=Date.parse(run.updated_at)&&now-Date.parse(run.updated_at)<=7*86400000;
+    Number.isFinite(time(run.updated_at))&&now>=time(run.updated_at)&&now-time(run.updated_at)<=7*86400000&&
+    time(run.updated_at)<=time(pr.merged_at);
 }
 function verifiedUnrestricted(repo,baseRef){
   try{const branch=api(`repos/${repo}/branches/${encodeURIComponent(baseRef)}`),rules=api(`repos/${repo}/rulesets?includes_parents=true&per_page=100`);return branch.protected===false&&Array.isArray(rules)&&rules.length===0}
   catch{return false}
 }
-function priorProof(repo,prNumber,tree,workflowBlob,lane){
+// Exact head lookup avoids the recent-run-window problem. Independently bind the
+// provider's current run detail and exact attempt job to the downloaded sealed ZIP.
+export function priorProof(repo,pr,repositoryId,base,tree,workflowBlob,lane,{get=api,download=id=>execFileSync('gh',['api',`repos/${repo}/actions/artifacts/${id}/zip`],{timeout:15000,maxBuffer:65536}),unpack,now=Date.now()}={}){
   try{
-    const runs=api(`repos/${repo}/actions/workflows/verify.yml/runs?event=pull_request&status=success&per_page=30`).workflow_runs;
-    for(const run of runs||[]){
-      if(!run.pull_requests?.some(p=>p.number===prNumber)||run.path!==workflow)continue;
-      const jobs=api(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs;
-      const job=jobs?.find(j=>j.name===lane&&j.conclusion==='success');if(!job)continue;
-      const artifacts=api(`repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`).artifacts;
-      const artifact=artifacts?.find(a=>a.name===`qualified-${lane}`&&!a.expired);if(!artifact||artifact.size_in_bytes>65536)continue;
-      const zip=execFileSync('gh',['api',`repos/${repo}/actions/artifacts/${artifact.id}/zip`],{timeout:15000,maxBuffer:65536});
-      mkdirSync('.tmp',{recursive:true});const zipPath=`.tmp/qualification-${lane}.zip`;writeFileSync(zipPath,zip);
-      const proof=JSON.parse(execFileSync('unzip',['-p',zipPath,'qualification.json'],{encoding:'utf8',timeout:5000,maxBuffer:16384}));
-      // Verify actual historical checked merge commit exists and has the attested tree and workflow blob.
-      if(!qualifiedProof({proof,run,job,artifact,tree,workflowBlob,prNumber,lane}))continue;
-      const history=api(`repos/${repo}/git/commits/${proof.checkedCommit}`);
-      if(history.tree?.sha!==tree)continue;
-      return {runId:run.id,jobId:job.id,artifactId:artifact.id,checkedCommit:proof.checkedCommit};
+    const result=get(`repos/${repo}/actions/workflows/verify.yml/runs?event=pull_request&status=success&head_sha=${pr.head.sha}&per_page=100`);
+    for(const candidate of result.workflow_runs||[]){
+      if(!runMatchesPR(candidate,pr,repositoryId))continue;
+      const run=get(`repos/${repo}/actions/runs/${candidate.id}`);
+      if(!runMatchesPR(run,pr,repositoryId)||run.id!==candidate.id||run.run_attempt!==candidate.run_attempt)continue;
+      const jobs=get(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs;
+      const matches=jobs?.filter(j=>j.name===lane)||[];if(matches.length!==1)continue;
+      const job=matches[0];if(job.conclusion!=='success')continue;
+      const artifacts=get(`repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`).artifacts;
+      const candidates=artifacts?.filter(a=>a.name===`qualified-${lane}`&&!a.expired)||[];
+      if(candidates.length!==1)continue;
+      const artifact=candidates[0];if(!Number.isSafeInteger(artifact.size_in_bytes)||artifact.size_in_bytes<=0||artifact.size_in_bytes>65536)continue;
+      const zip=download(artifact.id);
+      const archiveDigest='sha256:'+createHash('sha256').update(zip).digest('hex');
+      if(archiveDigest!==artifact.digest)continue;
+      let proof;
+      if(unpack)proof=unpack(zip);
+      else{
+        mkdirSync('.tmp',{recursive:true});const zipPath=`.tmp/qualification-${lane}.zip`;writeFileSync(zipPath,zip);
+        // Only a unique qualification.json entry is admissible.
+        const members=execFileSync('unzip',['-Z1',zipPath],{encoding:'utf8',timeout:5000,maxBuffer:16384}).trim().split('\n');
+        if(members.length!==1||members[0]!=='qualification.json')continue;
+        proof=JSON.parse(execFileSync('unzip',['-p',zipPath,'qualification.json'],{encoding:'utf8',timeout:5000,maxBuffer:16384}));
+      }
+      if(!exact.test(proof?.checkedCommit||''))continue;
+      const history=get(`repos/${repo}/git/commits/${proof.checkedCommit}`);
+      if(!qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,now}))continue;
+      return {runId:run.id,attempt:run.run_attempt,jobId:job.id,artifactId:artifact.id,artifactDigest:archiveDigest,checkedCommit:proof.checkedCommit};
     }
   }catch(e){console.log(`No reusable ${lane} proof: ${e.message.split('\n')[0]}`)}
   return null;
@@ -57,9 +105,9 @@ export function candidateRange(kind,event,sha,parents,isAncestor){
   if(kind==='push'&&event.after===sha&&exact.test(event.before||'')&&!/^0+$/.test(event.before)&&isAncestor(event.before,sha))return{base:event.before,known:true};
   return{base:null,known:false};
 }
-export function exactMergedPR(prs,sha,base,parents){
-  if(parents.length!==2||parents[0]!==base)return null;
-  const matches=(Array.isArray(prs)?prs:[]).filter(p=>p.merged_at&&p.merge_commit_sha===sha&&p.base?.ref==='main'&&p.head?.sha===parents[1]);
+export function exactMergedPR(prs,sha,base,parents,repositoryId){
+  if(!Number.isSafeInteger(repositoryId)||repositoryId<1||parents.length!==2||parents[0]!==base||!exact.test(base)||!exact.test(sha)||!exact.test(parents[1]))return null;
+  const matches=(Array.isArray(prs)?prs:[]).filter(p=>p.merged_at&&p.merge_commit_sha===sha&&p.base?.ref==='main'&&p.base.repo?.id===repositoryId&&p.head?.repo?.id===repositoryId&&p.head.sha===parents[1]);
   return matches.length===1?matches[0]:null;
 }
 function main(){
@@ -75,9 +123,11 @@ function main(){
   const reuse={};
   if(kind==='push'&&known&&unrestricted&&parents.length===2&&parents[0]===base){
     try{
-      const pr=exactMergedPR(api(`repos/${repo}/commits/${sha}/pulls`),sha,base,parents);
-      if(pr)for(const lane of ['portable','native']) if(plan[lane]==='full'){
-        const proof=priorProof(repo,pr.number,tree,workflowBlob,lane);
+      const repositoryId=Number(process.env.GITHUB_REPOSITORY_ID);
+      const pr=exactMergedPR(api(`repos/${repo}/commits/${sha}/pulls?per_page=100`),sha,base,parents,repositoryId);
+      const direct=pr?api(`repos/${repo}/pulls/${pr.number}`):null;
+      if(direct?.merged===true&&exactMergedPR([direct],sha,base,parents,repositoryId))for(const lane of ['portable','native']) if(plan[lane]==='full'){
+        const proof=priorProof(repo,direct,repositoryId,base,tree,workflowBlob,lane);
         if(proof){plan[lane]='reuse';reuse[lane]=proof}
       }
     }catch(e){console.log(`Exact merge evidence unavailable: ${e.message.split('\n')[0]}`)}
