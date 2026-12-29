@@ -140,16 +140,16 @@ export class SqlStore {
    if(!await this.commit(before,{...before,artifacts:[m],revision:before.revision+1}))throw new APIError("Conflict",409);
    return before.revision+1;
  }
- async commit(previous,next,{uploadSetId=null}={}){
+ async commit(previous,next,{uploadSetId=null,agentGrant=null}={}){
    if(next.revision!==previous.revision+1)fail("Invalid mutation revision");
    const old=new Map(rows(previous).map(r=>[JSON.stringify([r.kind,r.id]),r.record]));
    const changed=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
    if(changed.length>50)fail("Mutation too large");
-   const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"");
+   const grantGuard=agentGrant?" AND EXISTS(SELECT 1 FROM workbench_site_agent_grants WHERE project_id=? AND identity_key=? AND enabled=1)":"";const grantArgs=agentGrant?[agentGrant.projectId,agentGrant.identityKey]:[];const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"")+grantGuard;
    const plan=changed.map(r=>{const table=GUIDE_KINDS.includes(r.kind)?"workbench_guide_records":PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
        SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
-       ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind))?"":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[]);});
-   plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[]));
+       ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind))?"":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs);});
+   plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}${grantGuard}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
    const result=await this.db.batch(plan);
    return result.at(-1).meta.changes===1;
  }
@@ -167,6 +167,9 @@ export class SqlStore {
  }
 }
 export function actionSelectors(action){
+ const rows=baseActionSelectors(action);if(typeof action?.actionId==="string"&&/^[a-f0-9-]{36}$/i.test(action.actionId))rows.push(["events","client:"+action.actionId.toLowerCase()]);return rows;
+}
+function baseActionSelectors(action){
  const p=action?.payload??{};
  const refs=(rows,ids)=>{if(Array.isArray(ids))for(const id of ids.slice(0,10)){rows.push(["artifacts",id],["artifactBindings",id])}};
  if(isGuideAction(action?.type)||isAdapterAction(action?.type))return [["projects",p.projectId],["projectGuide",p.projectId]];
@@ -183,7 +186,7 @@ export function actionSelectors(action){
  }
  const targets={"workstream.update":"workstreams","review.decide":"reviews","project.update":"projects","project.shelf":"projects","project.unshelf":"projects"};
  const selected=targets[action?.type] ? [[targets[action.type],p.id]] : [["projects",p.projectId]];
- if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id]);
+ if(action?.type==="project.unshelf")selected.push(["projectPipeline",p.id],["projectWorkstreams",p.id]);
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
  return selected;
 }

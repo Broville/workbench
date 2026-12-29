@@ -6,6 +6,7 @@ import {applyAction,emptyState,demoState,APIError} from "../core/state.mjs";
 import {localStore} from "./local-store.mjs";
 import {actionSelectors,assertSnapshotSize} from "./store.mjs";
 import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
+import {guardedAction,actionGuards} from "../core/action-preconditions.mjs";
 import {presentState} from "../core/status.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const args=process.argv.slice(2);
@@ -48,13 +49,13 @@ const endpoint=http.createServer(async(req,res)=>{
     const u=new URL(req.url,"http://127.0.0.1:"+port);
     if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.guideProject(u.pathname.slice(12),u.searchParams.get("archive")))}
-    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const view=presentState(await store.readSnapshot());assertSnapshotSize(view);return respond(res,200,view);}
+    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readSnapshot(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};assertSnapshotSize(view);return respond(res,200,view);}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){
       const action=await readJSON(req),legacy=u.pathname==="/api/actions";
-      const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=applyAction(before,action);
-        let response=legacy?presentState(update):{schemaVersion:2,revision:update.revision};if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
-        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type))response=presentState(await store.readSnapshot());return response;});
+      const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));const update=await guardedAction(before,action);
+        let response=legacy?{...presentState(update),actionGuards:await actionGuards(update)}:{schemaVersion:2,revision:update.revision};if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
+        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readSnapshot();response={...presentState(full),actionGuards:await actionGuards(full)}};return response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});

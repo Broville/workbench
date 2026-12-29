@@ -27,6 +27,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw).filter{g in activityQuery.isEmpty || g.events.contains{e in [e.event.summary,e.event.evidenceUrl,e.title,e.project,e.status].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery)}}}
 
     private var sessionDrafts:[String:[String:String]]=[:]
+    private var pendingMutationIDs:[String:String]=[:]
     func savedDraft(_ key:String)->[String:String]{sessionDrafts[baseURL+"|"+key] ?? [:]}
     func stageDraft(_ key:String,_ value:[String:String]){sessionDrafts[baseURL+"|"+key]=value}
     func clearDraft(_ key:String){sessionDrafts.removeValue(forKey:baseURL+"|"+key)}
@@ -78,7 +79,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         guard !busy else{return}
         do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
-        if base != baseURL || bearer != token{sessionDrafts.removeAll()}
+        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
         generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
@@ -97,11 +98,29 @@ enum LinkState {case disconnected,connecting,connected,failed}
             if updated != state{state=updated;repairSelection()};lastSynced=Date();if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
         }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
     }
-    func write(_ type:String,_ payload:[String:Any])async->Bool {
+    func guardKey(_ type:String,_ p:[String:Any])->String?{
+        let id=p["id"] as? String ?? "",project=p["projectId"] as? String ?? "",issue=p["issueId"] as? String ?? ""
+        if type=="project.create"{return "create"};if type=="project.update"{return "project-edit:"+id}
+        if ["project.shelf","project.unshelf","worker.control"].contains(type){return "project-life:"+(id.isEmpty ? project:id)}
+        if type.hasPrefix("queue."){return "queue:"+project}
+        if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}
+        if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if type=="workstream.update"{return "workstream:"+id}
+        if type=="review.workshop_save"{let k="review:workshop:"+(p["draftId"] as? String ?? "");return state.actionGuards?[k] != nil ? k:"project-source:"+project}
+        if type.hasPrefix("review.") && type != "review.create"{return "review:"+id}
+        if type.hasPrefix("guide."){return "guide:"+project};if type.hasPrefix("adapter."){return "adapter:"+project}
+        if ["capture.create","event.record"].contains(type) && project.isEmpty{return "unassigned"}
+        return project.isEmpty ? nil:"project-source:"+project
+    }
+    func guardFor(_ type:String,_ p:[String:Any])->String?{guard let k=guardKey(type,p) else{return nil};return state.actionGuards?[k]}
+    func write(_ type:String,_ payload:[String:Any],precondition:String?=nil)async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
-        do{let updated=try await client().action(revision:state.revision,type:type,payload:payload);guard generation==g else{return false}
+        let token=precondition ?? guardFor(type,payload)
+        let key=(try? JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"precondition":token ?? ""],options:.sortedKeys)).flatMap{String(data:$0,encoding:.utf8)} ?? UUID().uuidString
+        let actionId=token.map{_ in pendingMutationIDs[key] ?? UUID().uuidString};if let actionId{pendingMutationIDs[key]=actionId}
+        do{let updated=try await client().action(revision:state.revision,type:type,payload:payload,guardToken:token,actionId:actionId);guard generation==g else{return false}
+            pendingMutationIDs.removeValue(forKey:key)
             state=updated;lastSynced=Date();message="Saved · revision \(updated.revision)";repairSelection();return true
         }catch APIError.conflict(_,let detail){
             if generation==g{

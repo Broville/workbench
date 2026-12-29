@@ -157,13 +157,14 @@ struct QueueSettingsSheet:View{
 struct ManagedIssueSheet:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project;let op:IssueOperation
+    let initialGuard:String?
     @Environment(\.dismiss) var dismiss
     @State var title:String
     @State var content:String
     @State var confirmHandoff=false
     @StateObject var attachments=NativeAttachmentDraft()
     var i:ManagedIssue{op.issue}
-    init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
+    init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;initialGuard=m.guardFor(["approve","feedback","revise","split"].contains(op.mode) ? "issue.approve":op.mode,["projectId":p.id,"issueId":op.issue.id]);_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
     var label:String{switch op.mode{case "approve":return i.adoption==nil ? "Approve Draft":"Approve Adoption";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
     var body:some View{SheetShell(title:op.mode=="approve" ? "Confirm?":label,help:p.name+" · "+i.title){
         if op.mode=="approve"{ScrollView{VStack(alignment:.leading){if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)}}.frame(maxHeight:250);if i.adoption != nil{Text("Receipt-only. No provider creation or transferred PM approval.").small();Toggle("I confirm old dispatch is stopped and approve this exact handoff",isOn:$confirmHandoff)}else{Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}}
@@ -185,6 +186,6 @@ struct ManagedIssueSheet:View{
             default:type="intake.split";data["scopes"]=content.components(separatedBy:"\n").map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}.map{["title":String($0.prefix(160)),"body":$0]}}
         }else{type=op.mode;data["queueRevision"]=p.queueControl?.revision ?? 0}
         if ["feedback","revise"].contains(op.mode){guard let files=await m.upload(attachments,scope:UploadScope(projectId:p.id,kind:op.mode=="feedback" ? "issue_feedback":"issue_draft",sourceId:i.id+":"+String(i.draftRevision))) else{return false};data["artifactIds"]=files.map(\.id)}
-        return await m.write(type,data)
+        return await m.write(type,data,precondition:initialGuard)
     }
 }

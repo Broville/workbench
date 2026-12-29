@@ -66,7 +66,7 @@ struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetI
 struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
 struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction]}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {
@@ -126,8 +126,9 @@ struct APIClient {
         return r
     }
     func fetch()async throws->WorkbenchState{try await decode(request(base.endpoint("state")))}
-    func action(revision:Int,type:String,payload:[String:Any])async throws->WorkbenchState{
-        let data=try JSONSerialization.data(withJSONObject:["revision":revision,"type":type,"payload":payload])
+    func action(revision:Int,type:String,payload:[String:Any],guardToken:String?=nil,actionId:String?=nil)async throws->WorkbenchState{
+        var input:[String:Any]=["revision":revision,"type":type,"payload":payload];if let guardToken,let actionId{input["guardToken"]=guardToken;input["actionId"]=actionId}
+        let data=try JSONSerialization.data(withJSONObject:input)
         return try await decode(request(base.endpoint("actions"),method:"POST",body:data))
     }
     func decode(_ r:URLRequest)async throws->WorkbenchState{

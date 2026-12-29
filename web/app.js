@@ -1,5 +1,6 @@
 import {markdownBlock} from "./markdown.mjs";
 'use strict';
+import {actionKey} from './action-keys.mjs';
 import {attachmentPicker,sizeLabel,raster} from './attachments.mjs';
 import {activityGroups,projectPalette} from './activity.mjs';
 const $ = id => document.getElementById(id);
@@ -400,21 +401,23 @@ function questionDetail(r){
 function render(){
   nav(); connection();const main=$('main');main.setAttribute('aria-busy','false');
   if(!data){main.replaceChildren(el('div',{class:'error-panel'},el('h1',{text:'Workbench is unavailable.'}),el('p',{text:problem||'Connecting to the workspace.'}),button('Try again',()=>load(),{kind:'primary',symbol:'refresh'})));return;}
-  const views={today,projects,issues,reviews,activity,capture};main.replaceChildren(offlineBanner()||document.createTextNode(''),...views[current]().filter(Boolean));
+  const views={today,projects,issues,reviews,activity,capture};main.replaceChildren(offlineBanner()||document.createTextNode(''),...views[current]().filter(Boolean));for(const form of main.querySelectorAll('form'))form.actionGuards=data.actionGuards;
 }
 function setFormFeedback(form,msg,error=true){const root=form.querySelector('.form-feedback');if(root){root.textContent=msg;root.classList.toggle('error',error);}}
 async function mutate(type,payload,form,{key='',close=false}={}){
+  if(form.requiresReconfirmation){setFormFeedback(form,'Close and reopen this action to review the changed scope.');return;}
   if(!online||busy||!data){setFormFeedback(form,'Refresh the workspace before saving.');return;}
   if(type==='review.decide'&&!payload.optionId){setFormFeedback(form,'Choose an option before recording a preference.');return;}
+  const guards=form.actionGuards||data.actionGuards||{},guardToken=guards[actionKey(type,payload,guards)];if(guardToken&&!form.actionId)form.actionId=crypto.randomUUID();
   busy=true;requestSerial++;$('refresh').disabled=true;
   const buttons=[...form.querySelectorAll('button[type=submit]')];buttons.forEach(b=>b.disabled=true);setFormFeedback(form,'Saving…',false);
   try{
-    const r=await fetch('/api/actions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({revision:data.revision,type,payload}),signal:AbortSignal.timeout(12000)});
+    const r=await fetch('/api/actions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({revision:data.revision,type,payload,...guardToken?{guardToken,actionId:form.actionId}:{}}),signal:AbortSignal.timeout(12000)});
     if(r.status===409){
       let conflict='Another client updated this workspace. Nothing was saved.';try{const j=await r.json();if(typeof j.error==='string')conflict=j.error.slice(0,220);}catch{};setFormFeedback(form,conflict);
       busy=false;await load({quiet:true});
       // Keep modal draft intact; on ordinary pages the fields are rebuilt from stored drafts.
-      if(form.isConnected)setFormFeedback(form,conflict+' — Workspace refreshed.');
+      if(form.isConnected){setFormFeedback(form,conflict+' — Workspace refreshed. Close and reopen to review the current scope.');if(form.actionGuards)form.requiresReconfirmation=true;}
       toast(conflict+' — Workspace refreshed.',true);
       return;
     }
@@ -453,7 +456,7 @@ $('detail-layer').addEventListener('close',()=>{if(closingForAction){closingForA
 $('dialog').addEventListener('close',()=>{if(detailSuspended&&detailState){detailSuspended=false;requestAnimationFrame(()=>{if(detailState&&!$('dialog').open)drawDetail()});}});
 function dialog(title,fields,type,makePayload,submitLabel="Save",pickers=[],key=""){
   suspendDetail();const d=$('dialog'),form=el('form',{}),submit=el('button',{type:'submit',class:'primary',disabled:!online},submitLabel);let working=false;
-  d.dataset.kind=type;$('dialog-title').textContent=title;
+  form.actionGuards=data.actionGuards;d.dataset.kind=type;$('dialog-title').textContent=title;
   form.append(...fields.filter(Boolean),feedback(),el('div',{class:'submit-row'},button(detailSuspended?'Back':'Cancel',()=>{if(!working)d.close()}),submit));
   form.addEventListener('submit',async e=>{e.preventDefault();if(working||busy||!online)return;working=true;submit.disabled=true;try{const payload=await makePayload(new FormData(form));await mutate(type,payload,form,{close:true,key});}catch(e){setFormFeedback(form,e.message||"Attachment upload not confirmed");}finally{working=false;submit.disabled=!online}});
   if(pickers.length){const paste=e=>{if(!pickers.some(p=>p.root.contains(e.target)))pickers[0].paste(e)};d.addEventListener('paste',paste);d.addEventListener('close',()=>{d.removeEventListener('paste',paste);pickers.forEach(p=>p.dispose())},{once:true})}

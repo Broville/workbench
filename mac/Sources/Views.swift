@@ -515,11 +515,12 @@ struct ConnectionSheet:View{
 struct ProjectCreate:View{
     @ObservedObject var m:WorkbenchStore
     let project:Project?
+    let initialGuard:String?
     @Environment(\.dismiss) var dismiss
     @State var name:String;@State var desc:String;@State var objective:String;@State var source:String
     @State var provider:String;@State var providerId:String;@State var evidence:String
     init(m:WorkbenchStore,project:Project?=nil){
-        self.m=m;self.project=project
+        self.m=m;self.project=project;initialGuard=m.guardFor(project==nil ? "project.create":"project.update",["id":project?.id ?? ""])
         _name=State(initialValue:project?.name ?? "");_desc=State(initialValue:project?.description ?? "");_objective=State(initialValue:project?.objective ?? "");_source=State(initialValue:project?.sourceUrl ?? "")
         _provider=State(initialValue:project?.identity?.provider ?? "local");_providerId=State(initialValue:project?.identity?.externalId ?? "");_evidence=State(initialValue:project?.sourceReceipt?.evidenceUrl ?? "")
     }
@@ -534,7 +535,7 @@ struct ProjectCreate:View{
             var payload:[String:Any]=["name":name,"description":desc,"objective":objective,"sourceUrl":source,"sourceEvidenceUrl":evidence]
             if let p=project{payload["id"]=p.id}
             if !providerId.isEmpty{payload["identity"]=["provider":provider,"externalId":providerId]}
-            if await m.write(project==nil ? "project.create":"project.update",payload){dismiss()}
+            if await m.write(project==nil ? "project.create":"project.update",payload,precondition:initialGuard){dismiss()}
         }}}
     }.textFieldStyle(.roundedBorder)}
 }
@@ -552,13 +553,13 @@ struct WorkEdit:View{
     @ObservedObject var m:WorkbenchStore
     let w:Workstream
     @Environment(\.dismiss) var dismiss
-    @State var status="queued";@State var next="";@State var evidence=""
+    @State var status="queued";@State var next="";@State var evidence="";@State private var initialGuard:String?
     var body:some View{SheetShell(title:"Update workstream",help:"Report the current status and evidence pointer. No independent verification is implied."){
         Picker("Reported status",selection:$status){ForEach(["queued","running","waiting","blocked","verified","paused"],id:\.self){Text($0.capitalized).tag($0)}}
         TextField("Next step",text:$next);TextField("Evidence URL (optional)",text:$evidence)
         Text("A link is an evidence pointer, not proof by itself.").caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save update",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.update",["id":w.id,"status":status,"nextStep":next,"evidenceUrl":evidence]){dismiss()}}}}
-    }.textFieldStyle(.roundedBorder).onAppear{status=w.status;next=w.nextStep;evidence=w.evidenceUrl}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save update",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.update",["id":w.id,"status":status,"nextStep":next,"evidenceUrl":evidence],precondition:initialGuard){dismiss()}}}}
+    }.textFieldStyle(.roundedBorder).onAppear{status=w.status;next=w.nextStep;evidence=w.evidenceUrl;initialGuard=m.guardFor("workstream.update",["id":w.id])}}
 }
 
 

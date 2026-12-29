@@ -1,0 +1,20 @@
+// Shared scoped action target selection; tokens themselves are server-produced.
+export function actionKey(type,p,guards={}){
+ if(type==='project.create')return 'create';
+ if(type==='project.update')return 'project-edit:'+p.id;
+ if(['project.shelf','project.unshelf','worker.control'].includes(type))return 'project-life:'+(p.id||p.projectId);
+ if(type.startsWith('queue.'))return 'queue:'+p.projectId;
+ if(type.startsWith('issue.')&&type!=='issue.adopt_request')return 'issue:'+p.issueId;
+ if(type==='intake.split')return 'issue:'+p.issueId;
+ if(type==='pm.decide')return 'pm:'+p.id;
+ if(type==='question.respond')return 'question:'+p.id;
+ if(type==='workstream.update')return 'workstream:'+p.id;
+ if(type==='review.workshop_save'){const k='review:workshop:'+p.draftId;return guards[k]!==undefined?k:'project-source:'+p.projectId}
+ if(type.startsWith('review.')&&type!=='review.create')return 'review:'+p.id;
+ if(type.startsWith('guide.'))return 'guide:'+p.projectId;
+ if(type.startsWith('adapter.'))return 'adapter:'+p.projectId;
+ if(type==='capture.create'&&!p.projectId||type==='event.record'&&!p.projectId)return 'unassigned';
+ if(type==='pm.publish')return 'issue:'+p.issueId;
+ if(p.projectId)return 'project-source:'+p.projectId;
+ return null;
+}
