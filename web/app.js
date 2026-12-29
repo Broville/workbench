@@ -425,7 +425,7 @@ function syncChildren(container,next){
 function render({quiet=false}={}){
   nav(); connection();const main=$('main');main.setAttribute('aria-busy','false');
   if(!data){main.replaceChildren(el('div',{class:'error-panel'},el('h1',{text:'Workbench is unavailable.'}),el('p',{text:problem||'Connecting to the workspace.'}),button('Try again',()=>load(),{kind:'primary',symbol:'refresh'})));return;}
-  const views={today,projects,issues,reviews,activity,capture};const nodes=[offlineBanner()||document.createTextNode(''),...views[current]().filter(Boolean)];if(quiet)syncChildren(main,nodes);else main.replaceChildren(...nodes);for(const form of main.querySelectorAll('form'))if(!form.actionGuards)form.actionGuards=data.actionGuards;
+  const views={today,projects,issues,reviews,activity,capture};const nodes=[document.body.hasAttribute('data-canary')?el('p',{class:'row-meta',text:'Synthetic Canary · No Real Provider Execution'}):document.createTextNode(''),offlineBanner()||document.createTextNode(''),...views[current]().filter(Boolean)];if(quiet)syncChildren(main,nodes);else main.replaceChildren(...nodes);for(const form of main.querySelectorAll('form'))if(!form.actionGuards)form.actionGuards=data.actionGuards;
 }
 function setFormFeedback(form,msg,error=true){const root=form.querySelector('.form-feedback');if(root){root.textContent=msg;root.classList.toggle('error',error);}}
 async function mutate(type,payload,form,{key='',close=false}={}){

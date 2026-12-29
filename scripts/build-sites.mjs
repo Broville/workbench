@@ -11,7 +11,7 @@ if(conf.canary){assert.equal(conf.canary.mode,"disposable");assert.equal(conf.ca
 const media={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".webp":"image/webp",".json":"application/json; charset=utf-8"};
 const assets={};
 async function walk(dir){for(const e of await readdir(dir,{withFileTypes:true})){const file=path.join(dir,e.name);if(e.isDirectory())await walk(file);else if(media[path.extname(e.name)]){let b=await readFile(file);const route="/"+path.relative("web",file).split(path.sep).join("/");
- if(route==="/index.html")b=Buffer.from(b.toString("utf8").replace("<body>","<body data-hosted-site>"));
+ if(route==="/index.html")b=Buffer.from(b.toString("utf8").replace("<body>",conf.canary?"<body data-hosted-site data-canary>":"<body data-hosted-site>"));
  assets[route]={mime:media[path.extname(file)],base64:b.toString("base64")}}}}
 await walk("web");
 for(const [source,route] of [["deploy/sites/agent-access.html","/site-agent-access.html"],["deploy/sites/agent-access.js","/site-agent-access.js"]])assets[route]={mime:media[path.extname(source)],base64:(await readFile(source)).toString("base64")};
