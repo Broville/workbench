@@ -1,3 +1,4 @@
+import {batchAvailability} from "./pipeline.mjs";
 import {effectiveCIPolicy} from "./ci-policy.mjs";
 import {applyAction,APIError} from './state.mjs';
 import {actionKey} from '../web/action-keys.mjs';
@@ -12,7 +13,7 @@ function records(s){
   const id=p.id;out['project-source:'+id]=src(p);
   out['project-edit:'+id]={source:src(p),name:p.name,description:p.description,objective:p.objective,sourceReceipt:p.sourceReceipt};
   out['project-life:'+id]={source:src(p),worker:worker(p.worker),activeIssueId:p.queueControl?.activeIssueId};
-  out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch};
+  out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch,batchAvailability:batchAvailability(s,p),batchTargets:(s.issues||[]).filter(i=>i.projectId===id&&(i.queued||i.id===p.queueControl?.activeIssueId)).map(issueTarget)};
   out['ci:'+id]={source:src(p),policy:effectiveCIPolicy(p)};
   out['guide:'+id]={source:src(p),guide:p.guide};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};

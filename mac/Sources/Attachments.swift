@@ -148,17 +148,34 @@ struct NativeAttachmentPicker:View{
         Text("5 files · 5 MiB each · 20 MiB total · Private").caption()
     }.fileImporter(isPresented:$showing,allowedContentTypes:types,allowsMultipleSelection:true){result in do{let urls=try result.get();for url in urls.prefix(5){draft.add([try nativeFileURL(url,imagesOnly:imagesOnly)])}}catch{draft.message=error.localizedDescription}}}
 }
+@MainActor private func savePrivateAttachment(_ m:WorkbenchStore,_ meta:PrivateArtifactBinding)async throws ->Bool{
+    let data=try await m.client().privateArtifact(meta,download:true),panel=NSSavePanel()
+    panel.nameFieldStringValue=meta.name;panel.canCreateDirectories=true
+    guard panel.runModal() == .OK,let url=panel.url else{return false}
+    try data.write(to:url,options:.atomic);return true
+}
 struct AttachmentThumbnail:View{
     @ObservedObject var m:WorkbenchStore
     let meta:PrivateArtifactBinding
     var large=false
     @State var image:NSImage?
     @State var detail=false
-    var body:some View{VStack(alignment:.leading){if large,let image{Image(nsImage:image).resizable().scaledToFit().frame(minHeight:130,maxHeight:220).frame(maxWidth:.infinity)};HStack{
-        if !large,let image{Image(nsImage:image).resizable().scaledToFit().frame(width:82,height:54)}
-        VStack(alignment:.leading){Text(meta.name).small().lineLimit(2);Text("\(max(1,meta.size/1024)) KiB").caption()};Spacer()
-        ButtonP(title:nativeRaster(meta.mime) ? "Preview":"Download",disabled:m.fixture || m.link != .connected){detail=true}
-    }}.task(id:meta.id){if nativeRaster(meta.mime),!m.fixture,let c=try? m.client(),let bytes=try? await c.privateArtifact(meta){image=NSImage(data:bytes)}}.sheet(isPresented:$detail){AttachmentPreviewSheet(m:m,meta:meta)}}
+    @State var message=""
+    var available:Bool{!m.fixture && m.link == .connected}
+    @ViewBuilder var thumbnail:some View{
+        Button{detail=true}label:{
+            if let image{Image(nsImage:image).resizable().scaledToFit().frame(minHeight:large ? 130:44,maxHeight:large ? 220:54).frame(maxWidth:large ? .infinity:82)}
+            else{Image(systemName:"photo").frame(width:82,height:54)}
+        }.buttonStyle(.plain).disabled(!available).accessibilityLabel("Preview "+meta.name).help("Preview "+meta.name)
+    }
+    var body:some View{VStack(alignment:.leading){
+        if large && nativeRaster(meta.mime){thumbnail}
+        HStack{if !large && nativeRaster(meta.mime){thumbnail}
+            VStack(alignment:.leading){Text(meta.name).small().lineLimit(2);Text("\(max(1,meta.size/1024)) KiB").caption()};Spacer()
+            Button{Task{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}}label:{Image(systemName:"arrow.down.to.line").frame(width:44,height:44)}.buttonStyle(.plain).disabled(!available).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
+        }
+        if !message.isEmpty{Text(message).caption()}
+    }.task(id:meta.id){if nativeRaster(meta.mime),!m.fixture,let c=try? m.client(),let bytes=try? await c.privateArtifact(meta){image=NSImage(data:bytes)}}.sheet(isPresented:$detail){AttachmentPreviewSheet(m:m,meta:meta)}}
 }
 struct PrivateAttachmentList:View{
     @ObservedObject var m:WorkbenchStore
@@ -178,7 +195,7 @@ struct AttachmentPreviewSheet:View{
             ScrollView([.horizontal,.vertical]){Image(nsImage:image).resizable().scaledToFit().frame(width:620*zoom).gesture(MagnificationGesture().onEnded{v in zoom=nativeZoom(zoom*Double(v))})}.frame(height:390)
         }
         Text(message).caption()
-        ButtonP(title:"Download",icon:"arrow.down.to.line",disabled:m.link != .connected){Task{await download()}}
+        Button{Task{await download()}}label:{Image(systemName:"arrow.down.to.line").frame(width:44,height:44)}.buttonStyle(.plain).disabled(m.link != .connected).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
     }.padding(22).frame(width:720).background(P.side).task{if nativeRaster(meta.mime){do{image=NSImage(data:try await m.client().privateArtifact(meta))}catch{message=error.localizedDescription}}}}
-    func download()async{do{let data=try await m.client().privateArtifact(meta,download:true),panel=NSSavePanel();panel.nameFieldStringValue=meta.name;panel.canCreateDirectories=true;if panel.runModal() == .OK,let url=panel.url{try data.write(to:url,options:.atomic);message="Downloaded"}}catch{message=error.localizedDescription}}
+    func download()async{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}
 }

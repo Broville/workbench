@@ -16,6 +16,7 @@ enum ProjectLanes {
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
+struct BatchAvailability:Codable,Equatable {let queueRevision:Int;let eligibleIssueIds:[String];let available:Bool;let splitAvailable:Bool;let reason:String}
 struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
@@ -43,7 +44,7 @@ struct CICompatibility:Codable,Equatable {
 struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=CIRunnerRoute();var compatibility=CICompatibility()}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }

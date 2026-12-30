@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {applyAction,demoState} from '../core/state.mjs';import {applyReport} from '../core/report.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {applyAction,demoState} from '../core/state.mjs';import {applyReport} from '../core/report.mjs';import {presentState} from '../core/status.mjs';
 const now='2026-12-28T21:00:00.000Z',head='a'.repeat(40),repo='https://github.com/example/atlas',projectId='atlas';
 const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now}),q=s=>s.projects[0].queueControl;
 const grant={id:'fictional-agent',label:'Fictional Agent',projects:[projectId],types:['issue.adapter','issue.batch','worker.lifecycle','pm.showcase','pm.merge_scope'],workstreams:[]};
@@ -28,4 +28,20 @@ test('exact approved batch is one worker and one PM; every external closure inde
 test('batch split before execution requeues only requested members; changed member head invalidates combined PM',async()=>{
  let s=await fixture(),[a,b,c]=s.issues;s=(await report(s,batch(s,[a.id,b.id,c.id]))).state;s=act(s,'queue.batch_split',{projectId,queueRevision:q(s).revision,issueIds:[c.id]});assert.deepEqual(q(s).activeBatch.issueIds,[a.id,b.id]);assert.equal(s.issues[2].queued,true);
  s=act(s,'pm.publish',pm(s));let other='b'.repeat(40);s=(await lookup(s,s.issues[1],2,'changed-member',{prHead:other,checksHead:other})).state;assert.equal(s.pmReviews[0].status,'superseded');assert.throws(()=>act(s,'pm.decide',{projectId,issueId:a.id,id:s.pmReviews[0].id,revision:1,candidate:head,outcome:'approved'}));
+});
+
+test('authoritative eligibility excludes reviewed, stale, adopted, evidence-only and previously started scopes; explicit owner selection requeues untouched current root',async()=>{
+ let s=await fixture(),[a,b,c]=s.issues;
+ const availability=x=>presentState(x,now).projects.find(p=>p.id===projectId).batchAvailability;
+ assert.deepEqual(availability(s).eligibleIssueIds,[a.id,b.id,c.id]);
+ for(const patch of [{pm:{status:'approved'}},{adoption:{number:2}},{retirement:{status:'pending'}},{release:{phase:'publishing'}},{draftRevision:2},{target:{identity:{provider:'github',externalId:'not-current'},sourceUrl:repo}},{external:{...b.external,state:'closed'}},{batchRootId:a.id}]){
+   const bad=structuredClone(s);Object.assign(bad.issues[1],patch);assert.deepEqual(availability(bad).eligibleIssueIds,[a.id,c.id]);assert.throws(()=>act(bad,'queue.batch_select',{projectId,queueRevision:q(bad).revision,issueIds:[a.id,b.id],reason:'Rejected'}));
+ }
+ const past=structuredClone(s);past.workstreams.push({id:'issue:'+b.id,projectId,workerRun:{retained:false,phase:'succeeded'}});assert.deepEqual(availability(past).eligibleIssueIds,[a.id,c.id]);
+ const reviewed=structuredClone(s);reviewed.issues[0].pm={status:'approved'};assert.equal(availability(reviewed).available,false);assert.match(availability(reviewed).reason,/Current Issue Completes/);
+ for(const phase of ['running','paused','succeeded','failed','cancelled']){const bad=structuredClone(s);bad.projects[0].worker={taskId:a.id,phase};assert.equal(availability(bad).available,false);}
+ await assert.rejects(report(s,batch(s,[b.id,c.id])),/Agent batch cannot preempt/);
+ s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[b.id,c.id],reason:'Explicit owner selected related companion scopes only'});
+ assert.deepEqual(q(s).activeBatch.issueIds,[b.id,c.id]);assert.equal(q(s).activeIssueId,b.id);assert.equal(s.issues.find(i=>i.id===a.id).queued,true);assert.equal(s.issues.find(i=>i.id===a.id).selection,undefined);assert.equal(availability(s).splitAvailable,true);
+ s=act(s,'queue.batch_split',{projectId,queueRevision:q(s).revision,issueIds:[c.id]});assert.equal(q(s).activeIssueId,b.id);assert.equal(q(s).activeBatch,undefined);assert.equal(s.issues.filter(i=>i.queued).length,2);
 });

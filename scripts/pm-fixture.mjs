@@ -15,7 +15,13 @@ const grant=(pid,workstreamId)=>({id:"fictional-pm-reporter",label:"Fictional Re
 const providerReceipt=(i,head,now)=>({provider:"github",repositoryId:"987654321",externalId:"123456789",number:42,url:SOURCE+"/issues/42",state:"open",title:i.approval.title,body:i.approval.body+"\n\n<!-- workbench-request:"+i.id+" -->",marker:"<!-- workbench-request:"+i.id+" -->",matches:1,observedAt:now,evidenceUrl:SOURCE+"/issues/42",prUrl:SOURCE+"/pull/43",prNumber:43,prHead:head,prIssueId:"123456789",checksUrl:SOURCE+"/pull/43/checks",checksHead:head});
 async function action(store,type,payload){const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=applyAction(before,{...a,revision:before.revision});if(next!==before&&!await store.commit(before,next))throw Error("Fictional action conflict");return store.readSnapshot()}
 async function report(store,p){const g=grant(p.projectId,p.workstreamId),before=await store.readMutation(reportSelectors(p,g)),a=await applyReport(before,p,g);if(a.state!==before&&!await store.commit(before,a.state))throw Error("Fictional report conflict");return a}
-async function proof(store,pid,id,revision,n=0){const a=new AttachmentStore(store.db),bytes=sampleImage(n),prep=await a.prepare({key:"pm-fixture-"+id+"-"+revision,scope:{projectId:pid,kind:"pm_showcase",sourceId:id+":"+revision},files:[{name:"Fictional-Candidate-"+revision+".jpg",mime:"image/jpeg",size:bytes.length,sha256:await sha256(bytes)}]});const file=prep.files[0];for(let x=0;x<file.chunks;x++)await a.chunk({setId:prep.id,fileId:file.id,index:x,base64:Buffer.from(bytes.subarray(x*CHUNK_BYTES,(x+1)*CHUNK_BYTES)).toString("base64")});await a.finish({setId:prep.id,fileId:file.id});return (await a.seal({setId:prep.id,digest:prep.digest})).files.map(f=>f.id)}
+async function proof(store,pid,id,revision,n=0){
+ const a=new AttachmentStore(store.db),bytes=sampleImage(n),note=Buffer.from("Fictional exact evidence text; no external action.");
+ const files=[{name:"Fictional-Candidate-"+revision+".jpg",mime:"image/jpeg",bytes},{name:"Fictional-Notes.txt",mime:"text/plain",bytes:note}];
+ const prep=await a.prepare({key:"pm-fixture-"+id+"-"+revision,scope:{projectId:pid,kind:"pm_showcase",sourceId:id+":"+revision},files:await Promise.all(files.map(async f=>({name:f.name,mime:f.mime,size:f.bytes.length,sha256:await sha256(f.bytes)})))});
+ for(const [index,file] of prep.files.entries()){const original=files[index].bytes;for(let x=0;x<file.chunks;x++)await a.chunk({setId:prep.id,fileId:file.id,index:x,base64:Buffer.from(original.subarray(x*CHUNK_BYTES,(x+1)*CHUNK_BYTES)).toString("base64")});await a.finish({setId:prep.id,fileId:file.id})}
+ return (await a.seal({setId:prep.id,digest:prep.digest})).files.map(f=>f.id)
+}
 export async function seedPMFixture(file){
  const prior=await seedWorkshopFixture(file),store=localStore(file+".sqlite");
  async function create(name,identity,sourceUrl){await action(store,"project.create",{name,description:"Fictional exact PM test",objective:"Verify two gates and optional feedback",identity,sourceUrl});const pid=(await store.readSnapshot()).projects.find(p=>p.name===name).id;
@@ -71,6 +77,12 @@ export async function seedPMFixture(file){
  await report(store,{...rr,reportId:"release-fixture-qualified",observedAt:tick(),phase:"qualified",qualification:{mainSha:rpMain,mainTree:rpTree,status:"passed",evidenceUrl:rpEvidence}});
  await report(store,{...rr,reportId:"release-fixture-prepared",observedAt:tick(),phase:"prepared",preparation:{siteProjectId:rs.projectId,siteOrigin:rs.origin,priorSiteSourceSha:rpSite,priorCanonicalSha:rpPrior,priorVersionId:rs.priorVersionId,aclRevision:1,canonicalReleaseSha:rpMain,canonicalTree:rpTree,trackedBytesDigest:"7".repeat(64),privateOverlayPreserved:true,evidenceUrl:rpEvidence}});
  await report(store,{...rr,reportId:"release-fixture-blocked",observedAt:tick(),phase:"blocked",blocker:{kind:"platform_contract",reason:"Fictional source contract mismatch; no publication",evidenceUrl:rpEvidence}});
+ const batchSource="https://github.com/example/native-batch",batchState=await action(store,"project.create",{name:"Fictional Native Batch Choice",identity:{provider:"github",externalId:"987654324"},sourceUrl:batchSource}),batchPid=batchState.projects.find(p=>p.name==="Fictional Native Batch Choice").id;
+ for(const [n,title] of [[1,"Fictional Native Current"],[2,"Fictional Native Related Alpha With A Long Similar Title For Dropdown"],[3,"Fictional Native Related Beta"]]){
+  const draft=await action(store,"intake.request",{projectId:batchPid,channel:"workbench",sourceId:"native-batch-"+n,text:title}),i=draft.issues.find(x=>x.requestId==="workbench:native-batch-"+n);await action(store,"issue.approve",{projectId:batchPid,issueId:i.id,draftRevision:1,title:i.title,body:i.body});
+  const marker="<!-- workbench-request:"+i.id+" -->",url=batchSource+"/issues/"+n;
+  await report(store,{type:"issue.adapter",projectId:batchPid,issueId:i.id,reportId:"native-batch-source-"+n,observedAt:tick(),op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:"987654324",externalId:"12345680"+n,number:n,url,state:"open",title:i.title,body:i.body+"\n\n"+marker,marker,matches:1,observedAt:tick(),evidenceUrl:url}});
+ }
  store.db.close();return {...prior,pm:gh,blank:local,audit,release:{pid:rp.id,issueId:ri.id,reviewId},ownerDecision:{pid:ownerPid,issueId:di.id,id:"question:owner-ci-choice"},questionId:"question:fictional-scope",textId:"question:fictional-text"};
 }
 export async function satisfyOwnerFixture(file,pid,issueId){

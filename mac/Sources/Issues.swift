@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+func replacementIssueLabel(_ i:ManagedIssue)->(short:String,full:String){let ref=i.external?.provider=="github" && i.external?.number != nil ? "#"+String(i.external!.number!):(i.displayId ?? i.id);let title=i.title;return (ref+" — "+(title.count>38 ? String(title.prefix(38)).trimmingCharacters(in:.whitespaces)+"…":title),ref+" — "+title)}
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
 func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";case "retired":return "Retired · Not Planned";default:return "Superseded"}}
 struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
@@ -24,9 +25,9 @@ struct IssueLibraryDetail:View{
             if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || p.status=="shelved" || p.shelfRequested==true){adopt=true}}
             HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer()}
             if !drafts.isEmpty{Text("Issue Draft Approval").font(.system(size:19,weight:.semibold));ForEach(drafts){i in card(i)}}
-            if let i=selected{Text(p.queueControl?.activeBatch==nil ? "Selected Root":"Selected Batch").font(.system(size:19,weight:.semibold));card(i)}
-            if let b=p.queueControl?.activeBatch{Card{VStack(alignment:.leading,spacing:6){Text("Related Issues · One Worker").font(.system(size:15,weight:.semibold));Text(b.reason).small();ForEach(b.issueIds,id:\.self){id in Text(all.first{$0.id==id}?.title ?? id).small()};ButtonP(title:"Split Batch",disabled:!m.writable || (p.worker != nil && !["succeeded","failed","cancelled"].contains(p.worker!.phase))){batch=true}}}}
-            else if p.identity?.provider=="github" && rows.count+(selected==nil ? 0:1)>=2{ButtonP(title:"Group Related Issues",disabled:!m.writable){batch=true}}
+            if let i=selected{Text(p.queueControl?.activeBatch==nil ? "Selected Issue":"Selected Batch").font(.system(size:19,weight:.semibold));card(i)}
+            if let b=p.queueControl?.activeBatch{Card{VStack(alignment:.leading,spacing:6){Text("Related Issues · One Worker").font(.system(size:15,weight:.semibold));Text(b.reason).small();ForEach(b.issueIds,id:\.self){id in Text(all.first{$0.id==id}?.title ?? id).small()};ButtonP(title:"Split Batch",disabled:!m.writable || p.batchAvailability?.splitAvailable != true){batch=true}}}}
+            else if p.identity?.provider=="github"{if p.batchAvailability?.available==true{ButtonP(title:"Group Related Issues",disabled:!m.writable){batch=true}}else{Text(p.batchAvailability?.reason ?? "Batching Is Unavailable").caption()}}
             if let r=p.queueControl?.recommendation,r.queueRevision==p.queueControl?.revision{Card{VStack(alignment:.leading,spacing:6){Text("Order Recommendation").font(.system(size:15,weight:.semibold));Text(r.reason).small();ForEach(r.issueIds,id:\.self){id in Text(all.first{$0.id==id}?.title ?? id).caption()};ButtonP(title:"Apply Recommendation",disabled:!m.writable){Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":r.queueRevision,"issueIds":r.issueIds])}}}}}
             Text("Managed Queue").font(.system(size:19,weight:.semibold))
             if rows.isEmpty{Text("No verified queued issues. Approved provider issues enter after verified materialization.").small()}
@@ -46,8 +47,8 @@ struct IssueLibraryDetail:View{
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
-        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:i.retirement != nil && i.status != "retired" ? "Retirement Pending":p.queueControl?.activeIssueId==i.id ? "Selected Root":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
-        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Badge(value:working ? "Working":(w.releaseLabel ?? "Pending"),tint:working ? P.green:P.amber);Text(w.working && !working ? m.projectReason(p):w.reason).small()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}}}
+        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:i.retirement != nil && i.status != "retired" ? "Retirement Pending":p.queueControl?.activeIssueId==i.id ? "Selected Issue":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
+        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Badge(value:working ? "Working":(w.releaseLabel ?? "Pending"),tint:working ? P.green:P.amber);Text(w.working && !working ? m.projectReason(p):w.reason).small()};if !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}}}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
         if let r=i.retirement{Text("Retirement: "+r.reason).small();if let replacement=r.replacement{if let url=replacement.url{ButtonP(title:"Replacement: "+replacement.title){m.openURL(url)}}else{Text("Replacement: "+replacement.title).small()}};Text(i.status=="retired" ? "Not Planned · history retained":"Awaiting actual worker stop and provider verification; no new dispatch.").caption()}
@@ -118,7 +119,7 @@ struct RetireIssueSheet:View{
         Text(i.title).font(.headline);Text("Draft Revision "+String(i.draftRevision)).caption()
         Text(workerDescription).small()
         TextField("Reason",text:$reason)
-        Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in Text(v.title).tag(v.id)}}
+        Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in let label=replacementIssueLabel(v);Text(label.short).accessibilityLabel(label.full).help(label.full).tag(v.id)}}
         Toggle("Confirm this exact issue should be retired",isOn:$confirm)
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Approve Retirement",prominent:true,disabled:!canApprove){Task{await submitRetirement()}}}
     }}
@@ -138,14 +139,24 @@ struct BatchManageSheet:View{
     @Environment(\.dismiss) var dismiss
     @State private var chosen=Set<String>()
     @State private var reason=""
+    @State private var notice=""
+    var current:Project{m.state.projects.first{$0.id==p.id} ?? p}
+    var currentAll:[ManagedIssue]{(m.state.issues ?? []).filter{$0.projectId==p.id}}
     var split:Bool{p.queueControl?.activeBatch != nil}
-    var root:String?{p.queueControl?.activeIssueId}
-    var rows:[ManagedIssue]{if let batch=p.queueControl?.activeBatch{return batch.issueIds.filter{$0 != root}.compactMap{id in all.first{$0.id==id}}};return all.filter{$0.queued && $0.status=="open"}.sorted{($0.position ?? 0)<($1.position ?? 0)}}
-    var body:some View{SheetShell(title:split ? "Split Related Batch":"Group Related Issues",help:split ? "Requeue selected companions, preserving root.":"Choose already approved related scopes. One worker and combined PM."){
-        ForEach(rows){i in Toggle(i.title,isOn:Binding(get:{chosen.contains(i.id)},set:{if $0{chosen.insert(i.id)}else{chosen.remove(i.id)}}))}
-        if !split{TextField("Compatibility And Dependency Reason",text:$reason)}
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:split ? "Requeue Selected":"Select Batch",prominent:true,disabled:!m.writable || chosen.isEmpty || (!split && (chosen.count+(root==nil ? 0:1)<2 || reason.isEmpty))){Task{var ids=rows.filter{chosen.contains($0.id)}.map(\.id);if !split,let root{ids.insert(root,at:0)};var payload:[String:Any]=["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids];if !split{payload["reason"]=reason};if await m.write(split ? "queue.batch_split":"queue.batch_select",payload){dismiss()}}}}
-    }}
+    var root:String?{current.queueControl?.activeIssueId}
+    var rows:[ManagedIssue]{let ids=split ? (current.queueControl?.activeBatch?.issueIds ?? []).filter{$0 != root}:(current.batchAvailability?.eligibleIssueIds ?? []);return ids.compactMap{id in currentAll.first{$0.id==id}}}
+    var available:Bool{split ? current.batchAvailability?.splitAvailable==true:current.batchAvailability?.available==true}
+    var body:some View{SheetShell(title:split ? "Split Related Batch":"Group Related Issues",help:split ? "Requeue selected companions, preserving the primary issue.":"Only structurally eligible issues are shown. Choose genuinely related scopes in queue order. Nothing is preselected."){
+        if !available{Text(current.batchAvailability?.reason ?? "Batching Is Unavailable").small()}
+        if !notice.isEmpty{Text(notice).caption()}
+        if available{
+            HStack{ButtonP(title:"Select All",disabled:!split && rows.count>20){chosen=Set(rows.map(\.id))};ButtonP(title:"Deselect All"){chosen=[]};Text("\(chosen.count) Selected").caption()}
+            if !split{Text("Primary Issue: "+(rows.first{chosen.contains($0.id)}?.title ?? "None")).small();Text("Select the current issue to keep it primary, or leave it unchecked to requeue before work starts.").caption()}
+            ForEach(rows){i in Toggle(i.title,isOn:Binding(get:{chosen.contains(i.id)},set:{if $0{chosen.insert(i.id)}else{chosen.remove(i.id)}}))}
+            if !split{TextField("Compatibility And Dependency Reason",text:$reason)}
+        }
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:split ? "Requeue Selected":"Select Batch",prominent:true,disabled:!m.writable || !available || chosen.isEmpty || (!split && (chosen.count<2 || chosen.count>20 || reason.isEmpty))){Task{let ids=rows.filter{chosen.contains($0.id)}.map(\.id);var payload:[String:Any]=["projectId":p.id,"queueRevision":current.queueControl?.revision ?? 0,"issueIds":ids];if !split{payload["reason"]=reason};if await m.write(split ? "queue.batch_split":"queue.batch_select",payload){dismiss()}else{chosen=[];reason="";notice="Batch Availability Changed. Choose Again From The Current Eligible Issues."}}}}
+    }.onChange(of:current.batchAvailability){_,_ in chosen=[];reason="";notice="Batch Availability Changed. Choose Again From The Current Eligible Issues."}}
 }
 struct IssueSourceSheet:View{
     @ObservedObject var m:WorkbenchStore;let i:ManagedIssue
