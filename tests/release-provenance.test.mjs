@@ -100,3 +100,23 @@ test("typed source preflight verifies actual Git tree bytes and prior Site check
  writeFileSync(path.join(dst,".openai","workbench-site.json"),JSON.stringify({sourceCommit:main,ownerEmail:"other@example.test"}));assert.throws(()=>prepareRelease(input),/configuration/);
  }finally{rmSync(tmp,{recursive:true,force:true})}
 });
+
+test("pre-merge platform handoff denial retains exact owner PM and one blocker, then resumes only from observed stage evidence",async()=>{
+ const f=fixture();await f.start();await f.publish();f.decision();
+ const review=structuredClone(f.state().pmReviews[0]);
+ const read=await f.report({type:"pm.merge_scope",id:review.id,revision:1,candidate:head,prUrl:pr});
+ assert.equal(read.mergeScope.productionAuthorized,true);assert.equal(read.mergeScope.releaseIntentOnly,true);assert.equal(read.executionPermit,false);
+ // Fictional actual action denial observation only; the fixture never executes GitHub or a release.
+ const denial={kind:"platform_confirmation",reason:"Independent reviewer rejected the initial exact action; no external mutation",evidenceUrl:e};
+ await f.observe("blocked","blocker",denial);
+ const blocked=presentState(f.state());assert.equal(blocked.commandDeck.progress[0].releaseLabel,"Release Blocked");assert.equal(blocked.commandDeck.progress[0].reviewId,null);assert.equal(blocked.projects[0].lifecycle.needsOwner,false);
+ assert.deepEqual(f.state().pmReviews[0],review);assert.equal(f.state().issues[0].release.merge,undefined);
+ await assert.rejects(f.observe("blocked","blocker",{...denial,reason:"Repeated generic approval request"}),/retained/);
+ await assert.rejects(f.observe("qualified","qualification",qualification),/phases/);
+ await assert.rejects(f.close(),/verified live delivery/);
+ // Actual next-stage evidence (fictional in this reducer fixture) preserves the
+ // original immutable owner approval; it never claims the blocker granted a write.
+ await f.observe("merged","merge",merge);assert.deepEqual(f.state().issues[0].release.priorBlocker,denial);assert.deepEqual(f.state().pmReviews[0],review);
+ assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Post-Merge Checks");
+ await assert.rejects(f.close(),/verified live delivery/);
+});
