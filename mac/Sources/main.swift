@@ -353,7 +353,7 @@ import UniformTypeIdentifiers
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
             verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
             verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
-            m.selectReview(review.id);verify(m.section == .workshops,"native existing visual workshop routes to Workshops")
+            m.selectReview(review.id);verify(m.section == .activity && m.reviewLayerOpen,"native decided visual review routes to read-only Activity");if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native exact historical decision and options decode")}else{verify(false,"native historical detail available")};m.selectReview(n.id);verify(m.section == .workshops,"native pending visual workshop still routes to Workshops")
             let sid=UUID().uuidString,mid=UUID().uuidString
             let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
             verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
@@ -431,9 +431,10 @@ import UniformTypeIdentifiers
         verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id && m.projectLayerOpen,"actual native hidden worker project layer and identity")
     }
     if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
-    if let r=m.state.reviews.first(where:{$0.mode=="workshop"}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}
-    if let r=m.state.pmReviews?.first{m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden PM Showcase layout")}
-    if let q=m.state.questions?.first{m.selectReview(q.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==q.id,"actual native hidden question layout")}
+    if let r=m.state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}
+    if let r=m.reviewAttention.first(where:{$0.kind=="pm_testing"}){m.selectReview(r.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.targetId,"actual native pending PM Showcase layout")}
+    if let q=m.reviewAttention.first(where:{$0.kind=="question"}){m.selectReview(q.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==q.targetId,"actual native pending question layout")}
+    if let h=m.state.reviewHistory?.first{m.selectReview(h.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .activity && m.selected==h.id,"actual native historical Activity layout")}
     window.contentView=nil;window.close()
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{

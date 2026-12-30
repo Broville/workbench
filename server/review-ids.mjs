@@ -1,3 +1,4 @@
+import {reviewHistoryIndex} from "../core/review-history.mjs";
 import {APIError} from "../core/state.mjs";
 const categories=[["issues","issue_draft"],["pmReviews","pm_testing"],["questions","question"],["reviews","visual"]];
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
@@ -13,9 +14,10 @@ async function allocate(db,kind,r,generate){
  throw new APIError("Review identifier allocation unavailable; retry",503);
 }
 export async function reviewIdentifiers(db,state,generate=random){
- const s=structuredClone(state),stored=await stmt(db,"SELECT scope_key,display_id FROM workbench_review_ids").all(),ids=new Map((stored.results||[]).map(r=>[r.scope_key,r.display_id]));
+ const s=structuredClone(state),stored=await stmt(db,"SELECT scope_key,display_id,project_id,record_id,kind,title,revision FROM workbench_review_ids").all(),ids=new Map((stored.results||[]).map(r=>[r.scope_key,r.display_id]));
  for(const [field,kind] of categories)for(const r of s[field]||[])r.displayId=ids.get(key(kind,r))??await allocate(db,kind,r,generate);
  for(const a of s.commandDeck?.attention||[]){const field=categories.find(x=>x[1]===(a.kind==="workshop"?"visual":a.kind))?.[0];const r=s[field]?.find(x=>x.id===a.entityId||x.id===a.id||x.id===a.reviewId||x.id===a.targetId);if(r)a.displayId=r.displayId;}
+ if(s.projects&&s.events&&s.commandDeck)s.reviewHistory=reviewHistoryIndex(s,stored.results||[]);
  return s;
 }
 export async function lookupReview(db,state,projectId,value){

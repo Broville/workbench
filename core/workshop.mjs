@@ -31,7 +31,7 @@ export function applyWorkshop(s,type,p,now){
   allow(p,["projectId","draftId","draftRevision","title","description","previousReviewId","options","artifactIds"]);
   const project=s.projects.find(x=>x.id===p.projectId);if(!project)fail("Project not found",404);
   const draftId=id(p.draftId,"workshop draft ID"),rid="workshop:"+draftId,existing=s.reviews.find(r=>r.id===rid);
-  let r=existing,previous;
+  let r=existing,previous;const prior=existing?structuredClone(existing):null;
   if(existing){if(r.mode!=="workshop"||r.projectId!==project.id||r.status!=="draft"||r.previousReviewId!==(p.previousReviewId??null))fail("Workshop draft identity or status changed",409);current(r,p);if(r.previousReviewId){previous=review(s,r.previousReviewId);if(previous.nextReviewId!==r.id||previous.projectId!==r.projectId)fail("Workshop revision lineage changed",409)}}
   else{
    if(p.draftRevision!==0)fail("Unknown draft revision",409);
@@ -50,7 +50,7 @@ export function applyWorkshop(s,type,p,now){
   });
   r.title=str(p.title,"workshop title",160,true);r.description=str(p.description,"workshop description",3000);r.options=opts;r.artifactIds=boundArtifacts(s,p.artifactIds||[],scope,{reuse});r.draftRevision++;r.updatedAt=now;
   if(!existing){s.reviews.push(r);if(previous){previous.nextReviewId=r.id;if(previous.status==="pending")previous.status="superseded"}}
-  return {projectId:r.projectId,summary:"Workshop draft saved · revision "+r.draftRevision,context:{entityId:r.id,title:r.title,status:r.status}}
+  return {projectId:r.projectId,summary:"Workshop draft saved · revision "+r.draftRevision,context:{entityId:r.id,title:r.title,status:r.status,...prior?{prior}:{}}}
  }
  const r=review(s,p.id);current(r,p);
  if(type==="review.workshop_publish"){

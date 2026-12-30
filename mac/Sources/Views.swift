@@ -19,7 +19,7 @@ struct RootView:View {
                 detail.frame(maxWidth:.infinity,maxHeight:.infinity)
             }.frame(maxHeight:.infinity)
             footer
-        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops))).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops)))
+        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity))).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity)))
         if m.projectLayerOpen,m.section == .projects,let p=m.state.projects.first(where:{$0.id==m.selected}){
             GeometryReader{g in
                 ZStack{
@@ -32,13 +32,13 @@ struct RootView:View {
                 }
             }
         }
-        if m.reviewLayerOpen,(m.section == .reviews || m.section == .workshops){
+        if m.reviewLayerOpen,(m.section == .reviews || m.section == .workshops || m.section == .activity){
             GeometryReader{g in ZStack{
                 Color.black.opacity(0.66).ignoresSafeArea().accessibilityHidden(true)
                 VStack(spacing:0){
-                    HStack{Text(m.section == .workshops ? "Workshop":"Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
+                    HStack{Text(m.section == .workshops ? "Workshop":m.section == .activity ? "Historical Review":"Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
                     Divider().overlay(P.stroke);reviewContent.frame(maxWidth:.infinity,maxHeight:.infinity)
-                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel(m.section == .workshops ? "Workshop":"Review Details").onAppear{layerCloseFocused=true}
+                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel(m.section == .workshops ? "Workshop":m.section == .activity ? "Historical Review":"Review Details").onAppear{layerCloseFocused=true}
             }}
         }
         }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false};if m.reviewLayerOpen{m.reviewLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
@@ -76,9 +76,10 @@ struct RootView:View {
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
-    var selectedDisplayID:String?{m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
+    var selectedDisplayID:String?{if m.section == .activity,let id=m.selected{return m.historicalReference(id)?.displayId};return m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
     @ViewBuilder var reviewContent:some View{
-        if m.section == .workshops,let w=m.state.workshopSessions?.first(where:{$0.id==m.selected}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
+        if m.section == .activity,let id=m.selected,let h=m.historicalReference(id){HistoricalReviewDetailView(m:m,entry:h).id(h.id)}
+        else if m.section == .workshops,let w=m.state.workshopSessions?.first(where:{$0.id==m.selected}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
         else if let i=m.state.issues?.first(where:{$0.id==m.selected}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
         else if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
     }
@@ -129,16 +130,14 @@ struct MiddlePane:View{
                     case .reviews:
                         LabelCaps(value:"Needs Review · "+String(m.reviewAttention.count))
                         ForEach(m.reviewAttention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
-                        LabelCaps(value:"History And Drafts")
-                        if !reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{ForEach((m.state.issues ?? []).filter{$0.status != "draft" && matchesReview($0.title,$0.displayId)}){i in row(i.title,"Issue Draft · "+m.projectName(i.projectId),m.issueLabel(i),i.id)}}
-                        ForEach((m.state.pmReviews ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
-                        ForEach((m.state.questions ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){q in row(q.title,"Response · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
-                        ForEach(m.state.reviews.filter{$0.mode != "workshop" && $0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .workshops:
                         ForEach((m.state.workshopSessions ?? []).sorted{$0.updatedAt>$1.updatedAt}){w in row(w.title,m.projectName(w.projectId),w.responseStatus,w.id)}
-                        if m.state.reviews.contains(where:{$0.mode=="workshop"}){LabelCaps(value:"Visual Workshop History")}
-                        ForEach(m.state.reviews.filter{$0.mode=="workshop"}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
+                        if m.state.reviews.contains(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){LabelCaps(value:"Current Visual Workshops")}
+                        ForEach(m.state.reviews.filter{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
                     case .activity:
+                        LabelCaps(value:"Review History · "+String(m.reviewHistoryEntries.count))
+                        ForEach(m.reviewHistoryEntries){h in Button{m.selectHistory(h.id)}label:{VStack(alignment:.leading,spacing:5){Text(h.title).small();Text(m.projectName(h.projectId)+" · "+h.kindLabel+" · Revision "+String(h.revision)).caption();if let code=h.displayId{Text(code).caption()};Text(h.outcome).caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel("Open Historical Review: "+h.title)}
+                        LabelCaps(value:"Activity History")
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
                     case .capture:
                         ButtonP(title:"New capture",icon:"plus"){m.selected=nil}
@@ -382,6 +381,8 @@ struct ActivityControls:View {
         VStack(alignment:.leading,spacing:6){
             HStack(spacing:10){ActivityCheck(label:"Project color",isOn:$m.activityProjectColor);ActivityCheck(label:"Status color",isOn:$m.activityStatusColor)}
             TextField("Search Evidence",text:$m.activityQuery)
+            Picker("Review History Project",selection:$m.historyProject){Text("All Projects").tag("");ForEach(m.state.projects){Text($0.name).tag($0.id)}}
+            Picker("Review History Type",selection:$m.historyKind){Text("All Review Types").tag("");Text("Issue Drafts").tag("issue_draft");Text("PM Testing").tag("pm_testing");Text("Questions").tag("question");Text("Visual Decisions").tag("visual")}
             ActivityCheck(label:"Show raw history",isOn:$m.activityRaw)
             Text("\(m.activityMilestones.count) "+(m.activityRaw ? "events":"milestones")+" · \(m.state.events.count) recorded").caption()
         }.frame(maxWidth:.infinity,alignment:.leading)
