@@ -204,6 +204,11 @@ import UniformTypeIdentifiers
     verify(m.state.projects.filter{$0.id != ciProject.id}.allSatisfy{$0.ciPolicy?.revision==0},"Native unrelated per-project CI defaults preserved")
 
     verify(m.state.commandDeck?.schemaVersion==1 && m.attention.contains{$0.kind=="issue_draft"} && m.attention.contains{$0.kind=="pm_testing"} && m.attention.contains{$0.kind=="question"},"Native authoritative shared attention projection with distinct gate kinds")
+    if let rp=m.state.projects.first(where:{$0.name=="Fictional Release Provenance"}),let release=m.state.pmReviews?.first(where:{$0.projectId==rp.id}),let plan=release.releasePlan{
+        verify(plan.site.priorSiteSourceSha != plan.site.priorCanonicalSha && plan.candidateTree==String(repeating:"2",count:40),"Native exact typed release plan distinguishes canonical and private Site source")
+        verify(m.state.commandDeck?.progress?.first(where:{$0.projectId==rp.id})?.releaseLabel=="Release Blocked" && !m.attention.contains{$0.projectId==rp.id},"Native truthful release blocker without extra Workbench gate")
+        await renderHosted(PMReviewDetail(m:m,r:release),"Release-Plan-Native",1000,850)
+    }else{fatalError("Missing isolated release provenance fixture")}
     if let q=m.state.questions?.first(where:{$0.id=="question:owner-ci-choice"}),let scope=q.scope{
         verify(m.state.commandDeck?.progress?.first(where:{$0.id==scope.issueId})?.working==false && m.attention.contains{$0.targetId==q.id},"Native selected owner-input root is Pending with exact linked review")
         nativeFixtureStep("owner-ci-ready",project:q.projectId,issue:scope.issueId);await m.refresh()
