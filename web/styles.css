@@ -99,7 +99,7 @@ body:has(dialog[open]){overflow:hidden}
 /* Global Capture is the only note entry; compact navigation keeps touch targets and accessible names. */
 #capture-global{font-size:2rem;font-weight:900;line-height:1;min-width:48px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--raised);color:var(--ink)}
 .capture-row .project-actions{margin-top:10px;flex-wrap:wrap}
-@media(max-width:780px),(max-width:1366px) and (pointer:coarse){.mobile-nav .nav-label,.sidebar .nav-label{display:none}.sidebar .nav-item{justify-content:center;min-width:48px}.mobile-nav{grid-template-columns:repeat(6,minmax(0,1fr))}.mobile-nav .nav-item{min-height:48px}}
+@media(max-width:780px),(max-width:1366px) and (pointer:coarse){.mobile-nav .nav-label,.sidebar .nav-label{display:none}.sidebar .nav-item{justify-content:center;min-width:48px;position:relative}.sidebar .nav-count{position:absolute;right:10px;top:50%;transform:translateY(-50%);margin:0}.mobile-nav{grid-template-columns:repeat(6,minmax(0,1fr))}.mobile-nav .nav-item{min-height:48px}}
 
 .history-detail{min-width:0}.history-detail .history-technical{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.82rem;max-width:100%}.history-list .controls-bar{align-items:center}.history-list .row-title{overflow-wrap:anywhere}.history-list .row-main{min-width:0}@media(max-width:780px){.history-list .row{flex-wrap:wrap}.history-list .row-main{flex:1 1 100%}}
 
