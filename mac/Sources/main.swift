@@ -154,7 +154,7 @@ import UniformTypeIdentifiers
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
     m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
-    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
+    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_review"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}

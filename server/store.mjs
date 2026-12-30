@@ -163,7 +163,16 @@ export class SqlStore {
    const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_all_records_v5 q WHERE q.kind IN ('reviews','pmReviews','questions') AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_all_records_v5 r WHERE r.kind=? AND r.ordinal>? AND (r.kind!='workstreams' OR json_extract(r.record,'$.orphanRemoval') IS NULL) ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
    const meta=checkMeta(results(m)[0]);if(revision!==null&&Number(revision)!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:meta.revision});
    const all=results(r),page=all.slice(0,Number(limit)),now=new Date().toISOString();
-   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:page.map(row=>presentRecord(kind,JSON.parse(row.record),now,Boolean(row.pending))),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
+   // The paginated surface uses the same scoped presentation context as the
+   // full owner view. Read a bounded set of represented project contexts;
+   // check the exact snapshot revision before accepting the separate read.
+   const values=page.map(row=>JSON.parse(row.record)),ids=[...new Set(values.map(v=>kind==="projects"?v.id:v.projectId).filter(Boolean))];
+   let context=null;
+   if(["projects","issues","workstreams"].includes(kind)&&ids.length){
+     context=await this.readMutation(ids.flatMap(id=>[["projects",id],["projectPipeline",id],["projectStructured",id]]));
+     if(context.revision!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:context.revision});
+   }
+   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:values.map((value,n)=>presentRecord(kind,value,now,Boolean(page[n].pending),context)),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
  }
 }
 export function actionSelectors(action){

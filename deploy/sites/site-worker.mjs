@@ -70,7 +70,7 @@ async function intake(db,a){
 }
 async function invoke(db,name,a){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
- if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,agentEnabled:await access(db,p)})))}}
+ if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,presentationStatus:p.presentationStatus,agentEnabled:await access(db,p)})))}}
  if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id;return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)]))}}
  if(name==="lookup_review"){const {s,p}=await grant(db,a.projectId);return lookupReview(db,s,p.id,a.reference)}
  if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id)}}

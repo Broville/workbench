@@ -10,9 +10,12 @@ struct WorkerTerminal:Codable,Equatable {let outcome:String;let evidenceUrl:Stri
 struct WorkerHold:Codable,Equatable {let reason:String;let resumeCondition:String;let checkpointId:String;let observedAt:String;let recordedAt:String;let source:String;let requiresOwnerResume:Bool?}
 struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let reporterId:String;let reporterLabel:String;let phase:String;let startedAt:String;let lastSeq:Int;let lastObservedAt:String;let lastSummary:String;let leaseExpiresAt:String?;let lastHeartbeatAt:String?;let checkpoint:WorkerCheckpoint?;let terminal:WorkerTerminal?;let evidenceUrl:String?;let hold:WorkerHold?}
 struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
+struct PresentationStatus:Codable,Equatable {let key:String;let label:String;let tone:String;var reason:String?=nil}
 enum ProjectLanes {
-    static let order=["needs_me","actively_working","on_hold","waiting","releasing","verification_pending","completed","shelved"]
-    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "releasing":return "Releasing";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+    static let order=["needs_review","working","verifying","queued","deploying","blocked","on_hold","idle","shelved"]
+    static let legacy=["needs_me":"needs_review","actively_working":"working","verification_pending":"verifying","waiting":"queued","releasing":"deploying","completed":"idle","on_hold":"on_hold","shelved":"shelved"]
+    static let fallback=["needs_review":"Needs Review","working":"Working","verifying":"Verifying","queued":"Queued","deploying":"Deploying","blocked":"Blocked","on_hold":"On Hold","idle":"Idle","shelved":"Shelved","closed":"Closed","canceled":"Canceled"]
+    static func label(_ lane:String)->String{fallback[legacy[lane] ?? lane] ?? "Verifying"}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
@@ -32,7 +35,7 @@ struct AdoptionPriorWork:Codable,Equatable {let status:String;let candidate:Stri
 struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:String;let summary:String;let evidenceUrl:String}
 struct RetirementReplacement:Codable,Equatable {let issueId:String;let title:String;let externalId:String?;let url:String?}
 struct IssueRetirement:Codable,Equatable {let id:String;let status:String;let reason:String;let approvedAt:String;let replacement:RetirementReplacement?}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil;var presentationStatus:PresentationStatus?=nil}
 struct CIRunnerRoute:Codable,Equatable {
     var github:Bool=true;var local:Bool=true;var priority:String="github";var required:Bool?=nil
     var payload:[String:Any]{var result:[String:Any]=["github":github,"local":local,"priority":priority];if let required{result["required"]=required};return result}
@@ -46,26 +49,26 @@ struct CIAlert:Codable,Equatable{let jobKey:String;let status:String;let evidenc
 struct CIMonitoring:Codable,Equatable{let health:String;let reason:String;let alerts:[CIAlert]}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil;var presentationStatus:PresentationStatus?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }
     func lane(at now:Date=Date(),connected:Bool=true)->String {
-        guard let observed=lifecycle?.lane,ProjectLanes.order.contains(observed) else{return status=="shelved" ? "shelved":"waiting"}
+        guard let observed=lifecycle?.lane,ProjectLanes.legacy.keys.contains(observed) else{return status=="shelved" ? "shelved":"waiting"}
         return observed=="actively_working" && !activeWorker(at:now,connected:connected) ? "verification_pending":observed
     }
     var laneLabel:String{ProjectLanes.label(lane())}
     var laneReason:String{if lane()=="verification_pending" && lifecycle?.lane=="actively_working"{return "Worker lease expired; retained ownership needs reconciliation"};return lifecycle?.reason ?? "No verified worker lease"}
 }
 struct WorkObservation:Codable,Equatable {let effectiveStatus:String;let observedAt:String?;let expiresAt:String?;let source:String;let reporterId:String?;let reporterLabel:String?;let independentVerification:Bool}
-struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil;var workerRun:WorkerStreamBinding?=nil;var orphanRemovalEligible:Bool?=nil
+struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil;var workerRun:WorkerStreamBinding?=nil;var orphanRemovalEligible:Bool?=nil;var presentationStatus:PresentationStatus?=nil
     func effectiveStatus(at now:Date)->String {
         guard status=="running" else{return status}
         guard observation?.effectiveStatus=="running", let expiry=(observation?.expiresAt).flatMap(Stamp.parse), now<expiry else{return "stale"}
         return "running"
     }
     var stale:Bool {effectiveStatus(at:Date())=="stale"}
-    var displayStatus:String {let s=effectiveStatus(at:Date());return s=="running" || s=="verified" ? s+" (reported)" : s}
+    var displayStatus:String {let s=effectiveStatus(at:Date());return s=="stale" ? "Verifying":(presentationStatus?.label ?? ProjectLanes.label(["running":"verifying","verified":"verifying","waiting":"queued","paused":"on_hold"][s] ?? s))}
 }
 struct ReviewOption:Codable,Identifiable,Equatable {let id:String;let label:String;let description:String;let mediaUrl:String;var visualId:String?=nil;var artifactId:String?=nil;var width:Int?=nil;var height:Int?=nil}
 struct VisualRating:Codable,Equatable {let optionId:String;var grade:String;var notes:String}
@@ -74,15 +77,15 @@ struct PrivateArtifactBinding:Codable,Equatable,Identifiable {let id:String;let 
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String;var ratings:[VisualRating]?=nil}
 struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil;var displayId:String?=nil}
 struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String;var channel:String?=nil;var sourceId:String?=nil;var artifactIds:[String]?=nil}
-struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil}
+struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil;var presentationStatus:PresentationStatus?=nil}
 struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetId:String;let projectId:String;let title:String;let kind:String;let actionLabel:String;let createdAt:String;var displayId:String?=nil
     var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}
 }
 struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
-struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil;var ciLabel:String?=nil;var ciEvidenceUrl:String?=nil}
-struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction];var progress:[CommandProgress]?=nil}
+struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil;var ciLabel:String?=nil;var ciEvidenceUrl:String?=nil;var presentationStatus:PresentationStatus?=nil}
+struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction];var progress:[CommandProgress]?=nil;var statusCounts:[String:Int]?=nil}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil;var statusCatalog:[String:PresentationStatus]?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {

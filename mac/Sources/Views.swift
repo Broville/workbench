@@ -117,12 +117,8 @@ struct MiddlePane:View{
                 VStack(alignment:.leading,spacing:8){
                     switch m.section{
                     case .today:
-                        metric("Issue Draft Approval",(m.state.issues ?? []).filter{$0.status=="draft"}.count,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}
-                        metric("Pending Reviews",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
-                        metric("Work In Progress",m.state.commandDeck?.progress?.count ?? 0,"list.bullet.rectangle",P.accentText){m.changeSection(.today)}
-                        metric("Actively Working",m.activelyWorkingProjects.count,"play.circle",P.green){m.changeSection(.projects)}
-                        metric("Verification Pending",m.verificationPendingProjects.count,"exclamationmark.circle",P.amber){m.changeSection(.projects)}
-                        metric("Captured",m.state.captures.count,"square.and.pencil",P.muted){m.changeSection(.capture)}
+                        metric("Needs Review · Review Cards",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        ForEach(["queued","working","verifying","deploying","blocked","on_hold"],id:\.self){k in metric(m.statusLabel(k),m.state.commandDeck?.statusCounts?[k] ?? 0,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}}
                     case .projects:
                         ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
                     case .issues:
@@ -131,7 +127,7 @@ struct MiddlePane:View{
                         LabelCaps(value:"Needs Review · "+String(m.attention.count))
                         ForEach(m.attention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
                         LabelCaps(value:"History And Drafts")
-                        if !reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{ForEach((m.state.issues ?? []).filter{$0.status != "draft" && matchesReview($0.title,$0.displayId)}){i in row(i.title,"Issue Draft · "+m.projectName(i.projectId),issueStatus(i.status),i.id)}}
+                        if !reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{ForEach((m.state.issues ?? []).filter{$0.status != "draft" && matchesReview($0.title,$0.displayId)}){i in row(i.title,"Issue Draft · "+m.projectName(i.projectId),m.issueLabel(i),i.id)}}
                         ForEach((m.state.pmReviews ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
                         ForEach((m.state.questions ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){q in row(q.title,"Response · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
                         ForEach(m.state.reviews.filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
@@ -169,7 +165,8 @@ struct TodayDetail:View {
             if (m.state.commandDeck?.progress ?? []).isEmpty{Text("No Selected Work").small()}
             ForEach(m.state.commandDeck?.progress ?? []){w in Card{VStack(alignment:.leading,spacing:7){
                 Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
-                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};let lane=m.state.projects.first{$0.id==w.projectId}.map{m.projectLane($0)};VStack(alignment:.trailing,spacing:4){Badge(value:w.releaseLabel ?? w.ciLabel ?? (working ? "Working":(w.reviewId != nil ? "Needs Review":lane=="verification_pending" ? "Verification Pending":lane=="on_hold" ? "On Hold":"Pending")),tint:working && w.releaseLabel==nil && w.ciLabel==nil ? P.green:P.amber);if w.releaseLabel != nil,let ci=w.ciLabel{Badge(value:ci,tint:P.amber)}}}
+                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:m.progressLabel(w),tint:w.presentationStatus?.key=="blocked" ? P.red:w.presentationStatus?.key=="working" ? P.green:P.amber)}
+
                 HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let u=w.ciEvidenceUrl{ButtonP(title:"CI Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
             }}}
             heading("Recent Activity","Latest meaningful milestones")
@@ -258,7 +255,7 @@ struct ReviewDetail:View{
     }
 }
 
-func laneTint(_ lane:String)->Color{switch lane{case "actively_working","completed":return P.green;case "needs_me","on_hold","waiting","releasing","verification_pending":return P.amber;default:return P.muted}}
+func laneTint(_ lane:String)->Color{switch lane{case "working":return P.green;case "blocked":return P.red;case "needs_review","on_hold","queued","deploying","verifying":return P.amber;default:return P.muted}}
 struct ProjectOperation:Identifiable {let id:String;let title:String}
 struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore

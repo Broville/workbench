@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 func replacementIssueLabel(_ i:ManagedIssue)->(short:String,full:String){let ref=i.external?.provider=="github" && i.external?.number != nil ? "#"+String(i.external!.number!):(i.displayId ?? i.id);let title=i.title;return (ref+" — "+(title.count>38 ? String(title.prefix(38)).trimmingCharacters(in:.whitespaces)+"…":title),ref+" — "+title)}
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
-func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";case "retired":return "Retired · Not Planned";default:return "Superseded"}}
+func issueStatus(_ s:String)->String{ProjectLanes.label(["adoption_pending":"verifying","draft":"needs_review","changes_requested":"queued","approved":"queued","verification_pending":"verifying","open":"queued","closed":"closed","retired":"canceled","superseded":"canceled"][s] ?? "verifying")}
 struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
 struct IssueLibraryDetail:View{
     @ObservedObject var m:WorkbenchStore
@@ -47,8 +47,8 @@ struct IssueLibraryDetail:View{
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,to>=0,to<rows.count else{return};var ids=rows.map(\.id);let id=ids.remove(at:from);ids.insert(id,at:to);Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
-        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:i.retirement != nil && i.status != "retired" ? "Retirement Pending":p.queueControl?.activeIssueId==i.id ? "Selected Issue":issueStatus(i.status),tint:i.status=="closed" ? P.green:P.accentText)}
-        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Badge(value:working ? "Working":(w.releaseLabel ?? "Pending"),tint:working ? P.green:P.amber);Text(w.working && !working ? m.projectReason(p):w.reason).small()};if !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}}}
+        HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:m.issueLabel(i),tint:i.presentationStatus?.key=="blocked" ? P.red:i.presentationStatus?.key=="working" || i.status=="closed" ? P.green:P.accentText)}
+        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Text(w.working && !working ? m.projectReason(p):w.reason).small()};if let ci=w.ciLabel{Text(ci).caption()};if !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}}}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
         if let r=i.retirement{Text("Retirement: "+r.reason).small();if let replacement=r.replacement{if let url=replacement.url{ButtonP(title:"Replacement: "+replacement.title){m.openURL(url)}}else{Text("Replacement: "+replacement.title).small()}};Text(i.status=="retired" ? "Not Planned · history retained":"Awaiting actual worker stop and provider verification; no new dispatch.").caption()}
@@ -80,7 +80,7 @@ struct IssueDraftReviewDetail:View{
     @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
     @State private var operation:IssueOperation?
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
-        Text("Issue Draft Approval · Revision "+String(i.draftRevision)).small();Text(i.title).font(.system(size:24,weight:.semibold));Badge(value:issueStatus(i.status))
+        Text("Issue Draft Approval · Revision "+String(i.draftRevision)).small();Text(i.title).font(.system(size:24,weight:.semibold));Badge(value:m.issueLabel(i))
         if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text("Original Request").font(.headline);Text(r.input.text).small();PrivateAttachmentList(m:m,ids:r.input.artifactIds)}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []));if let feedback=i.feedback{Text(feedback).small()}

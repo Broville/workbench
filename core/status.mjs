@@ -4,6 +4,7 @@ import {batchAvailability} from "./pipeline.mjs";
 import {commandDeck} from "./command-deck.mjs";
 import {ciMonitoring} from "./ci-monitor.mjs";
 import {reconcileStatus} from "./reconciliation.mjs";
+import {STATUS_CATALOG,projectStatus,issueStatus,streamStatus,reviewStatus,eventStatus} from "./status-catalog.mjs";
 import {projectObservation} from "./lifecycle.mjs";
 // One server decision, shared by web and native clients. A report is not a live lease.
 export const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -22,10 +23,24 @@ export function observation(workstream, now = new Date().toISOString()) {
     independentVerification: false
   };
 }
-export function presentRecord(kind, value, now, hasPendingReview=false) {
-  if(kind === "projects")return {...value,ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
-  return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
+export function presentRecord(kind, value, now, hasPendingReview=false, state=null) {
+ const context=state||{projects:kind==="projects"?[value]:[],issues:[],pmReviews:[],questions:[]};
+ if(kind==="projects")return {...value,ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now),presentationStatus:projectStatus(context,value,now,hasPendingReview)};
+ if(kind==="workstreams"){const o=observation(value,now);return {...value,observation:o,presentationStatus:streamStatus(context,value,o,now)}}
+ if(kind==="issues")return {...value,presentationStatus:issueStatus(context,value,now)};
+ if(["reviews","pmReviews","questions"].includes(kind))return {...value,presentationStatus:reviewStatus(value)};
+ if(kind==="events"&&value.status)return {...value,presentationStatus:eventStatus(value.status)};
+ return value;
 }
 export function presentState(state, now = new Date().toISOString()) {
-  return {...state, commandDeck:commandDeck(state,now), observedAt: now, projects: state.projects.map(p=>({...presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending")),batchAvailability:batchAvailability(state,p)})),workstreams: state.workstreams.filter(visibleWorkstream).map(w => ({...presentRecord("workstreams", w, now),orphanRemovalEligible:eligibleOrphan(state,w)}))};
+ const deck=commandDeck(state,now);
+ const projects=state.projects.map(p=>({...presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"),state),batchAvailability:batchAvailability(state,p)}));
+ const issues=(state.issues||[]).map(i=>presentRecord("issues",i,now,false,state));
+ const byId=new Map(issues.map(i=>[i.id,i.presentationStatus]));
+ const progress=deck.progress.map(w=>({...w,presentationStatus:byId.get(w.id)}));
+ const counts=Object.fromEntries(Object.keys(STATUS_CATALOG).map(k=>[k,0]));
+ for(const i of issues)if(!i.batchRootId)counts[i.presentationStatus.key]++;
+ return {...state,statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts},observedAt:now,projects,issues,
+ workstreams:state.workstreams.filter(visibleWorkstream).map(w=>({...presentRecord("workstreams",w,now,false,state),orphanRemovalEligible:eligibleOrphan(state,w)})),
+ ...Object.fromEntries(["reviews","pmReviews","questions","events"].filter(k=>Array.isArray(state[k])).map(k=>[k,state[k].map(v=>presentRecord(k,v,now,false,state))]))};
 }

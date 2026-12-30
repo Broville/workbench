@@ -27,7 +27,7 @@ struct QuestionResponse:Codable,Equatable{let optionId:String;let text:String;le
 struct QuestionScope:Codable,Equatable{let issueId:String;let candidate:String?;let checkpointId:String;let reason:String;let issueUrl:String?;let prUrl:String?;let checksUrl:String?}
 struct QuestionResolution:Codable,Equatable{let reason:String;let evidenceUrl:String?}
 struct StructuredQuestion:Codable,Identifiable,Equatable{let id:String;let projectId:String;let status:String;let title:String;let prompt:String;let responseType:String;let options:[QuestionOption];let response:QuestionResponse?;var scope:QuestionScope?=nil;var resolution:QuestionResolution?=nil;var displayId:String?=nil}
-func structuredLabel(_ status:String)->String{switch status{case "pending":return "Awaiting Decision";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";case "obsolete":return "No Longer Required";default:return status.capitalized}}
+func structuredLabel(_ status:String)->String{switch status{case "pending":return "Needs Review";case "approved":return "Approved";case "changes_requested":return "Changes Requested";case "superseded":return "Superseded";case "answered":return "Responded";case "obsolete":return "No Longer Required";default:return status.capitalized}}
 func visualMarkdown(_ r:Review)->String{
     let options=r.options.map{"## "+$0.label+"\n"+$0.description+($0.visualId.map{"\nVisual ID: "+$0} ?? "")}.joined(separator:"\n\n")
     var output=["# "+r.title,r.description,options].joined(separator:"\n\n")

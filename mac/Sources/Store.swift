@@ -44,12 +44,15 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if fixture{state=Fixtures.state;link = .disconnected;message="Generic design fixture · not connected";section = .reviews;selected="r1"}
     }
     var writable:Bool{!fixture && link == .connected && !busy}
-    var activelyWorkingProjects:[Project]{state.projects.filter{projectActive($0)}}
-    var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verification_pending"}}
+    var activelyWorkingProjects:[Project]{state.projects.filter{projectLane($0)=="working"}}
+    var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verifying"}}
     func projectActive(_ p:Project)->Bool{p.activeWorker(connected:link == .connected)}
-    func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
-    func projectLabel(_ p:Project)->String{projectLane(p)=="releasing" ? (p.lifecycle?.releaseLabel ?? "Releasing"):ProjectLanes.label(projectLane(p))}
-    func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
+    func projectLane(_ p:Project)->String{let raw=p.presentationStatus?.key ?? ProjectLanes.legacy[p.lane(connected:link == .connected)] ?? "verifying";return raw=="working" && !projectActive(p) ? "verifying":raw}
+    func statusLabel(_ key:String)->String{state.statusCatalog?[key]?.label ?? ProjectLanes.label(key)}
+    func projectLabel(_ p:Project)->String{statusLabel(projectLane(p))}
+    func projectReason(_ p:Project)->String{if projectLane(p)=="verifying" && p.presentationStatus?.key=="working"{return link == .connected ? "Worker lease expired; retained ownership needs reconciliation":"Cannot verify current worker lease while disconnected"};return p.presentationStatus?.reason ?? p.laneReason}
+    func issueLabel(_ i:ManagedIssue)->String{let k=i.presentationStatus?.key ?? ["draft":"needs_review","closed":"closed","retired":"canceled","superseded":"canceled","open":"queued","approved":"queued","changes_requested":"queued"][i.status] ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==i.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
+    func progressLabel(_ w:CommandProgress)->String{let k=w.presentationStatus?.key ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==w.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
     var attention:[CommandAttention] {
         if let deck=state.commandDeck{return deck.attention}
         var result:[CommandAttention]=[]
