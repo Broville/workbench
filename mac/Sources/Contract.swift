@@ -55,7 +55,7 @@ struct Project:Codable,Identifiable,Equatable {
     var laneReason:String{if lane()=="verification_pending" && lifecycle?.lane=="actively_working"{return "Worker lease expired; retained ownership needs reconciliation"};return lifecycle?.reason ?? "No verified worker lease"}
 }
 struct WorkObservation:Codable,Equatable {let effectiveStatus:String;let observedAt:String?;let expiresAt:String?;let source:String;let reporterId:String?;let reporterLabel:String?;let independentVerification:Bool}
-struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil;var workerRun:WorkerStreamBinding?=nil
+struct Workstream:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let status:String;let nextStep:String;let updatedAt:String;let evidenceUrl:String;var observation:WorkObservation?=nil;var reporterId:String?=nil;var reporterLabel:String?=nil;var workerRun:WorkerStreamBinding?=nil;var orphanRemovalEligible:Bool?=nil
     func effectiveStatus(at now:Date)->String {
         guard status=="running" else{return status}
         guard observation?.effectiveStatus=="running", let expiry=(observation?.expiresAt).flatMap(Stamp.parse), now<expiry else{return "stale"}

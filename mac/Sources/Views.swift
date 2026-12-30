@@ -263,7 +263,7 @@ struct ProjectOperation:Identifiable {let id:String;let title:String}
 struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
-    @State var newWork=false
+    @State var requestIssue=false
     @State var showGuide=false
     @State var editProject=false
     @State var operation:ProjectOperation?
@@ -281,13 +281,13 @@ struct ProjectDetail:View{
             sourceCard
             HStack{
                 ButtonP(title:"Edit Project",disabled:!m.writable){editProject=true}
-                if p.identity != nil {ButtonP(title:"Issue Library"){m.selectIssues(p.id)}}
+                if p.identity != nil {ButtonP(title:"Issue Library"){m.selectIssues(p.id)};ButtonP(title:"Request Issue",disabled:!m.writable){requestIssue=true}}
                 ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
             }
             if p.guide != nil{ButtonP(title:"Development Field Guide"){showGuide=true}}
             ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.effectiveStatus.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
-            HStack{Text("Workstreams").font(.system(size:19,weight:.semibold));Spacer();ButtonP(title:"Add workstream",icon:"plus",disabled:!m.writable){newWork=true}}
+            Text("Workstreams").font(.system(size:19,weight:.semibold))
             ForEach(m.state.workstreams.filter{$0.projectId==p.id}){w in WorkstreamCard(m:m,w:w)}
             Text("Reviews").font(.system(size:18,weight:.semibold))
             ForEach((m.state.pmReviews ?? []).filter{$0.projectId==p.id}){r in Card{HStack{Text("PM Testing · "+r.title).small();Spacer();ButtonP(title:"Showcase"){m.selectReview(r.id)}}}}
@@ -295,7 +295,7 @@ struct ProjectDetail:View{
             ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$newWork){WorkCreate(m:m,project:p)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id,capture:nil)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
@@ -362,9 +362,9 @@ struct WorkstreamCard:View{
         VStack(alignment:.leading,spacing:9){
             HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:w.displayStatus,tint:P.status(w.stale ? "stale":w.status))}
             Text(w.nextStep).small()
-            HStack{Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};ButtonP(title:"Update",disabled:!m.writable || w.workerRun?.retained==true){editing=true}}
+            HStack{Text("Reported \(Stamp.display(w.updatedAt))"+((w.observation?.reporterLabel).map{" · "+$0} ?? "")).caption();Spacer();if !w.evidenceUrl.isEmpty{ButtonP(title:"Evidence",icon:"arrow.up.right.square"){m.openURL(w.evidenceUrl)}};if w.orphanRemovalEligible==true{ButtonP(title:"Remove Orphan",disabled:!m.writable){editing=true}}}
         }.frame(maxWidth:.infinity,alignment:.leading)
-    }.sheet(isPresented:$editing){WorkEdit(m:m,w:w)}}
+    }.sheet(isPresented:$editing){OrphanRemoval(m:m,w:w)}}
 }
 struct ActivityControls:View {
     @ObservedObject var m:WorkbenchStore
@@ -623,25 +623,13 @@ struct ProjectCreate:View{
         }}}
     }.textFieldStyle(.roundedBorder)}
 }
-struct WorkCreate:View{
-    @ObservedObject var m:WorkbenchStore
-    let project:Project
-    @Environment(\.dismiss) var dismiss
-    @State var title="";@State var next=""
-    var body:some View{SheetShell(title:"New workstream",help:"Creates a reported workstream; no work or tool execution is initiated."){
-        TextField("Workstream title",text:$title);TextField("Next step",text:$next)
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Create",prominent:true,disabled:!m.writable || title.isEmpty){Task{if await m.write("workstream.create",["projectId":project.id,"title":title,"nextStep":next]){dismiss()}}}}
-    }.textFieldStyle(.roundedBorder)}
-}
-struct WorkEdit:View{
+struct OrphanRemoval:View{
     @ObservedObject var m:WorkbenchStore
     let w:Workstream
     @Environment(\.dismiss) var dismiss
-    @State var status="queued";@State var next="";@State var evidence="";@State private var initialGuard:String?
-    var body:some View{SheetShell(title:"Update workstream",help:"Report the current status and evidence pointer. No independent verification is implied."){
-        Picker("Reported status",selection:$status){ForEach(["queued","running","waiting","blocked","verified","paused"],id:\.self){Text($0.capitalized).tag($0)}}
-        TextField("Next step",text:$next);TextField("Evidence URL (optional)",text:$evidence)
-        Text("A link is an evidence pointer, not proof by itself.").caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save update",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.update",["id":w.id,"status":status,"nextStep":next,"evidenceUrl":evidence],precondition:initialGuard){dismiss()}}}}
-    }.textFieldStyle(.roundedBorder).onAppear{status=w.status;next=w.nextStep;evidence=w.evidenceUrl;initialGuard=m.guardFor("workstream.update",["id":w.id])}}
+    @State private var initialGuard:String?
+    var body:some View{SheetShell(title:"Remove Orphaned Workstream",help:"Remove this manually-created duplicate from current workstreams. Original history is retained. No issue or worker is changed."){
+        Text(w.title)
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Remove Orphan",prominent:true,disabled:!m.writable){Task{if await m.write("workstream.remove_orphan",["id":w.id,"projectId":w.projectId,"title":w.title,"updatedAt":w.updatedAt,"confirmRemoval":true],precondition:initialGuard){dismiss()}}}}
+    }.onAppear{initialGuard=m.guardFor("workstream.remove_orphan",["id":w.id])}}
 }

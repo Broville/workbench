@@ -1,3 +1,4 @@
+import {eligibleOrphan} from "./workstreams.mjs";
 import {isGuideAction,guideAction} from "./field-guide.mjs";
 import {isAdapterAction,adapterAction} from "./reconciliation.mjs";
 import {isStructuredAction,structuredAction,reconcileQuestions} from "./pm-review.mjs";
@@ -6,7 +7,6 @@ import {boundArtifacts,isWorkshopAction,applyWorkshop} from "./workshop.mjs";
 import {isPipelineAction,pipelineAction,refreshPipelineSummary,autoSelect} from "./pipeline.mjs";
 import {configureCI} from "./ci-policy.mjs";
 import {controlWorker,shelfProject} from "./lifecycle.mjs";
-const statuses = new Set(["queued","running","waiting","blocked","verified","paused"]);
 const grades = new Set(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D","F"]);
 export class APIError extends Error {
   constructor(message,status=400,details={}) { super(message); this.status=status; this.details=details; }
@@ -71,16 +71,13 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       const control={...p,evidenceUrl:url(p.evidenceUrl,"evidenceUrl")};controlWorker(x,control,now,uuid);
       evidenceUrl=control.evidenceUrl;summary="Worker "+p.action+" requested: "+x.name;context={entityId:x.id,title:x.name,status:"reported",worker:x.worker};break;
     }
-    case "workstream.create":{
-      projectId=project(state,p.projectId);const x={id:uuid(),projectId,title:text(p.title,"title",160,true),status:"queued",nextStep:text(p.nextStep,"nextStep"),updatedAt:now,evidenceUrl:""};
-      state.workstreams.push(x);summary="Queued: "+x.title;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
-    }
-    case "workstream.update":{
+    case "workstream.create":
+    case "workstream.update":throw new APIError("Workstreams are pipeline-managed; use Request Issue or exact worker controls",409);
+    case "workstream.remove_orphan":{
       const x=find(state.workstreams,p.id,"Workstream");projectId=x.projectId;
-      if(x.workerRun?.retained)throw new APIError("Use exact worker controls while task ownership is retained",409);
-      if(!statuses.has(p.status))throw new APIError("Invalid status");
-      x.status=p.status;x.nextStep=text(p.nextStep,"nextStep");x.evidenceUrl=url(p.evidenceUrl,"evidenceUrl");x.updatedAt=now; x.reportSource="owner-report";
-      evidenceUrl=x.evidenceUrl;summary=x.title+": "+x.status;context={entityId:x.id,title:x.title,status:x.status,nextStep:x.nextStep};break;
+      if(Object.keys(p).some(k=>!["id","projectId","title","updatedAt","confirmRemoval"].includes(k))||p.confirmRemoval!==true||p.projectId!==x.projectId||p.title!==x.title||p.updatedAt!==x.updatedAt||!eligibleOrphan(state,x))throw new APIError("Exact unbound owner-created orphan and confirmation required",409);
+      x.orphanRemoval={authority:"authenticated-instance-owner",removedAt:now,originalUpdatedAt:x.updatedAt};
+      summary="Removed orphaned manual workstream: "+x.title;context={entityId:x.id,title:x.title,status:"removed",nextStep:"Historical record retained",orphanRemoval:x.orphanRemoval};break;
     }
     case "review.create":{
       projectId=project(state,p.projectId);

@@ -107,7 +107,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if type.hasPrefix("queue."){return "queue:"+project}
         if type=="issue.retire"{return "retirement:"+issue}
         if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}
-        if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if type=="workstream.update"{return "workstream:"+id}
+        if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if ["workstream.update","workstream.remove_orphan"].contains(type){return "workstream:"+id}
         if type=="review.workshop_save"{let k="review:workshop:"+(p["draftId"] as? String ?? "");return state.actionGuards?[k] != nil ? k:"project-source:"+project}
         if type.hasPrefix("review.") && type != "review.create"{return "review:"+id}
         if type.hasPrefix("guide."){return "guide:"+project};if type.hasPrefix("adapter."){return "adapter:"+project}

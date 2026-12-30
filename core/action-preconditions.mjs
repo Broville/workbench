@@ -21,7 +21,7 @@ function records(s){
  for(const r of s.pmReviews||[]){const p=s.projects.find(p=>p.id===r.projectId),i=s.issues?.find(i=>i.id===r.issueId);out['pm:'+r.id]={review:r,target:issueTarget(i),source:src(p),...r.candidateType==="evidence_only"?{worker:worker(p?.worker)}:{},batch:p?.queueControl?.activeBatch,members:r.batchIssues?.map(m=>issueTarget(s.issues?.find(i=>i.id===m.issueId)))}}
  for(const r of s.reviews||[])out['review:'+r.id]=r;
  for(const r of s.questions||[]){const p=s.projects.find(p=>p.id===r.projectId);out['question:'+r.id]=r.scope?{review:r,target:issueTarget(s.issues?.find(i=>i.id===r.scope.issueId)),source:src(p),worker:worker(p?.worker),batch:p?.queueControl?.activeBatch}:r;}
- for(const w of s.workstreams||[])out['workstream:'+w.id]={id:w.id,projectId:w.projectId,title:w.title,status:w.status,nextStep:w.nextStep,evidenceUrl:w.evidenceUrl,worker:worker(w.workerRun)};
+ for(const w of (s.workstreams||[]).filter(w=>!w.orphanRemoval))out['workstream:'+w.id]={id:w.id,projectId:w.projectId,title:w.title,status:w.status,updatedAt:w.updatedAt,nextStep:w.nextStep,evidenceUrl:w.evidenceUrl,worker:worker(w.workerRun)};
  return out;
 }
 export async function actionGuards(s){const x=records(s);return Object.fromEntries(await Promise.all(Object.entries(x).map(async([k,v])=>[k,await digest(v)])))}

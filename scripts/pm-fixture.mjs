@@ -30,6 +30,8 @@ export async function seedPMFixture(file){
  return {pid,issueId:i.id,reviewId:"pm:"+i.id+":1"};
  }
  const gh=await create("PM Fixture",{provider:"github",externalId:"987654321"},SOURCE),local=await create("PM Local Fixture",{provider:"local",externalId:"fictional-pm-local"},"");
+ // Historical fixture only: creation predates the new owner policy.
+ {const before=await store.readSnapshot(),w={id:"fictional-native-orphan",projectId:gh.pid,title:"Fictional Manual Duplicate",status:"running",nextStep:"Old owner note",updatedAt:new Date().toISOString(),evidenceUrl:"",reportSource:"owner-report"},next=structuredClone(before);next.workstreams.push(w);next.events.push({id:"fictional-native-orphan-create",projectId:w.projectId,type:"workstream.create",summary:"Queued: "+w.title,createdAt:w.updatedAt,evidenceUrl:"",entityId:w.id,title:w.title,status:"queued"});next.revision++;if(!await store.commit(before,next))throw Error("Fictional legacy workstream conflict");}
  const auditSource="https://github.com/example/fictional-audit",auditProof="https://example.com/fictional-audit-evidence";
  const auditProjectState=await action(store,"project.create",{name:"PM Evidence Only Fixture",identity:{provider:"github",externalId:"987654322"},sourceUrl:auditSource});
  const auditPid=auditProjectState.projects.find(p=>p.name==="PM Evidence Only Fixture").id;

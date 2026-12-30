@@ -54,7 +54,7 @@ async function grant(db,id){
  if(!validKey(id))fail("Invalid project ID");
  const store=new SqlStore(db),s=await store.readSnapshot(),p=s.projects.find(x=>x.id===id);
  if(!p||!await access(db,p))fail("Agent access not enabled for this project and source identity",403);
- return {store,s,p,grant:{id:"site-agent",label:"Site Agent",projects:[id],types:scopeTypes,workstreams:s.workstreams.filter(w=>w.projectId===id).map(w=>w.id)}}
+ return {store,s,p,grant:{id:"site-agent",label:"Site Agent",projects:[id],types:scopeTypes,workstreams:s.workstreams.filter(w=>w.projectId===id&&!w.orphanRemoval).map(w=>w.id)}}
 }
 async function report(db,p){
  for(let attempt=0;attempt<3;attempt++){

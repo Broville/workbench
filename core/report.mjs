@@ -124,7 +124,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
    stream={id:streamId,projectId:p.projectId,title:p.title,status:"queued",nextStep:"",updatedAt:p.observedAt,evidenceUrl:""};
    state.workstreams.push(stream);
   }else{
-   if(stream.projectId!==p.projectId||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+   if(stream.orphanRemoval||stream.projectId!==p.projectId||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
    if(stream.workerRun?.retained)throw new APIError("Use exact worker lifecycle reports while ownership is retained",409);
    if(stream.status==="paused"&&p.status!=="paused")throw new APIError("Paused work requires owner resumption",409);
    if(Date.parse(stream.updatedAt)>Date.parse(p.observedAt))throw new APIError("Report is older than current workstream",409);
@@ -137,7 +137,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
  if(p.type==="worker.lifecycle"){
   const project=state.projects.find(x=>x.id===p.projectId),streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
   const stream=state.workstreams.find(x=>x.id===streamId);
-  if(!stream||stream.projectId!==project.id||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+  if(!stream||stream.orphanRemoval||stream.projectId!==project.id||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
   const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel},now);worker=applied.worker;
   if(applied.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId:p.reportId,worker}};
   context=applied.context;
