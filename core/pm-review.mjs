@@ -1,4 +1,5 @@
 import {guideDeliveryReport,requireCandidateGuide,requireReleaseGuide} from "./delivery-guide.mjs";
+import {practiceReport,requirePractice} from "./delivery-practice.mjs";
 import {APIError} from "./state.mjs";
 import {releasePlan,applyReleaseObservation} from "./release.mjs";
 import {ciSelected} from "./ci-monitor.mjs";
@@ -70,7 +71,7 @@ const current=(s,p,i,r)=>{active(p,i);if(!r||i.pm?.id!==r.id||i.pm?.revision!==r
 const findPM=(s,id)=>{const r=(s.pmReviews||[]).find(x=>x.id===id);if(!r)fail("PM Testing review not found",404);return r};
 const result=(p,r,message)=>({projectId:p.id,summary:message,context:{entityId:r.id,title:r.title,status:r.status}});
 export const isStructuredAction=t=>["pm.publish","pm.decide","question.create","question.respond"].includes(t);
-export const isStructuredReport=t=>["pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","delivery.guide"].includes(t);
+export const isStructuredReport=t=>["pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","delivery.guide","delivery.practice"].includes(t);
 function showcase(s,p,i,input,now,reporter){
  keys(input,["projectId","issueId","revision","candidate","candidateType","title","description","changes","whatToTest","checks","limitations","appUrl","guideUrl","artifactIds","mergeAfterPM","evidenceUrl","batchIssues","releasePlan","ownerSummary"]);
  active(p,i);const previous=i.pm?s.pmReviews?.find(r=>r.id===i.pm.id):null;
@@ -115,18 +116,19 @@ function showcase(s,p,i,input,now,reporter){
  // New selected workers using the typed delivery reports qualify exact approved
  // scope before PM; already-started legacy and evidence-only records retain their
  // original contract. No extra owner decision is introduced.
- let guideDelivery=null;
+ let guideDelivery=null,deliveryPractice=null;
  if(isGit&&!evidenceOnly){
   guideDelivery=requireCandidateGuide(s,p,i,candidate,plan?.candidateTree,guideUrl,now);
   if(guideDelivery?.coverage?.mode==="source_only"&&plan?.policy!=="source-only-after-pm")fail("Source-only Guide proof cannot replace the live candidate environment",409);
-  if((guideDelivery)&&checked.some(c=>c.required&&c.status!=="passed"))fail("Required exact candidate qualification remains incomplete",409);
+  deliveryPractice=requirePractice(s,p,i,candidate,plan?.candidateTree);
+  if((guideDelivery||deliveryPractice||p.worker?.deliveryPolicyVersion===1)&&checked.some(c=>c.required&&c.status!=="passed"))fail("Required exact candidate qualification remains incomplete",409);
  }
- const deliveryEvidence=guideDelivery?{guide:guideDelivery}:null;
+ const deliveryEvidence=guideDelivery||deliveryPractice?{...guideDelivery?{guide:guideDelivery}:{},...deliveryPractice?{practice:deliveryPractice}:{}}:null;
  const deliveryEvidenceText=deliveryEvidence?JSON.stringify(deliveryEvidence,null,2):null;
  if(deliveryEvidenceText&&new TextEncoder().encode(deliveryEvidenceText).length>24000)fail("Delivery evidence exceeds bounded technical record; provide concise exact linked proofs",409);
  const manifest=evidenceOnly?evidenceManifest(p,i,i.external,revision,artifactIds,s,evidenceUrl):null;
  const summary=ownerSummary(input.ownerSummary,{revision,candidate});
- const r={id,projectId:p.id,issueId:i.id,revision,candidate,...guideDelivery?{guideDelivery}:{},...deliveryEvidenceText?{deliveryEvidenceText}:{},...summary?{ownerSummary:summary}:{},...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
+ const r={id,projectId:p.id,issueId:i.id,revision,candidate,...guideDelivery?{guideDelivery}:{},...deliveryPractice?{deliveryPractice}:{},...deliveryEvidenceText?{deliveryEvidenceText}:{},...summary?{ownerSummary:summary}:{},...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
  if(new TextEncoder().encode(JSON.stringify(r)).length>60000)fail("PM evidence exceeds bounded record; provide concise linked proofs",409);
  s.pmReviews??=[];if(s.pmReviews.some(x=>x.id===id))fail("Duplicate PM revision",409);
  s.pmReviews.push(r);i.pmRequired=true;i.pm={id,revision,candidate,status:r.status,prUrl:r.source.prUrl,latestGrade:previous?.decision?.grade??i.pm?.latestGrade??""};i.updatedAt=now;
@@ -202,7 +204,7 @@ export function structuredReport(s,x,grant,now){
  }
  if(type==="question.observe"){keys(input,["projectId","id"]);const q=(s.questions||[]).find(x=>x.id===input.id&&x.projectId===p.id&&x.reporterId===grant.id);if(!q)fail("Question outside reporter scope",403);return {readOnly:true,receipt:{questionId:q.id,status:q.status,current:questionScopeCurrent(s,p,q),scope:q.scope??null,response:q.response??null,resolution:q.resolution??null,approval:false,executionPermit:false}}}
  const i=issue(s,p,input.issueId);
- if(type==="delivery.guide"){active(p,i);return guideDeliveryReport(s,p,i,{...input,type,reportId,observedAt},now,grant);}
+ if(type==="delivery.guide"||type==="delivery.practice"){active(p,i);return type==="delivery.guide"?guideDeliveryReport(s,p,i,{...input,type,reportId,observedAt},now,grant):practiceReport(s,p,i,{...input,type,reportId,observedAt},now,grant);}
  if(type==="release.record"){const r=current(s,p,i,findPM(s,input.id));if(r.revision!==input.revision||r.candidate!==input.candidate||(r.reporterId!==grant.id&&!(r.reporterId===null&&p.worker?.taskId===i.id&&p.worker.reporterId===grant.id)))fail("Exact scoped release review required",403);if(["qualified","publishing","verified"].includes(input.phase)&&ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);return applyReleaseObservation(s,p,i,r,{...input,observedAt},now)}
  if(type==="pm.showcase"){const a=showcase(s,p,i,input,now,grant);return {event:a,receipt:{reviewId:a.context.entityId,approval:false}}}
  if(type==="pm.observe"){keys(input,["projectId","issueId","id","revision","candidate"]);const r=findPM(s,input.id);if(r.projectId!==p.id||r.issueId!==i.id||r.reporterId!==grant.id||input.revision!==r.revision||input.candidate!==r.candidate)fail("Review outside reporter scope",403);return {readOnly:true,receipt:{reviewId:r.id,revision:r.revision,candidate:r.candidate,status:r.status,current:i.pm?.id===r.id&&i.pm.status===r.status&&r.status!=="superseded"&&sameTarget(p,i)&&sourceMatches(s,p,i,r),normalDeliveryAuthorized:r.decision?.normalDeliveryAuthorized===true,feedback:r.decision?{outcome:r.decision.outcome,grade:r.decision.grade,notes:r.decision.notes,attachmentCount:r.decision.artifactIds.length,...evidenceType(r)?{closureAuthorized:r.decision.closureAuthorized===true}:{}}:null,executionPermit:false,productionAuthorized:r.decision?.productionAuthorized===true}}}
