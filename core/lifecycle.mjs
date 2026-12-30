@@ -1,3 +1,4 @@
+import {releaseProgress} from "./release.mjs";
 import {APIError} from "./state.mjs";
 export const LEASE_MS=5*60*1000;
 export const FRESH_MS=60*1000;
@@ -128,7 +129,7 @@ export function projectObservation(project,hasPendingReview,now){
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
  }else if(project.queueControl?.retiringIssueId){lane="verification_pending";reason="Owner retirement approved; awaiting exact stopped worker and provider closure";}
  else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
- else if(project.queueControl?.activeIssueId){lane="waiting";reason=project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start";}
+ else if(project.queueControl?.activeIssueId){const release=releaseProgress(project);lane=release?"verification_pending":"waiting";reason=release?.reason??(project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start");}
  else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
  else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
  else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}
