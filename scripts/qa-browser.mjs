@@ -44,8 +44,17 @@ try{
    assert.ok(await page.getByText("Atlas",{exact:true}).count()>0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Projects overflow");
    await page.getByRole("button",{name:"Atlas",exact:true}).click();const details=page.locator("#detail-layer");
-   await details.getByText("Running (reported)",{exact:true}).waitFor();
-   const stale=details.getByText("Stale · last reported running",{exact:true});await stale.waitFor();
+   // Both unmanaged reported streams lack authenticated worker authority.
+   // The central vocabulary labels them Verifying, with raw freshness retained in state.
+   const recent=details.locator("article.row").filter({has:page.getByRole("heading",{name:"Map rendering",exact:true})});
+   const stale=details.locator("article.row").filter({has:page.getByRole("heading",{name:"Older Fixture",exact:true})});
+   await recent.getByText("Verifying",{exact:true}).waitFor();
+   await stale.getByText("Verifying",{exact:true}).waitFor();
+   const projected=await (await page.request.get(base+"/api/state")).json();
+   assert.equal(projected.workstreams.find(w=>w.id==="map").observation.effectiveStatus,"running");
+   assert.equal(projected.workstreams.find(w=>w.id==="stale-fixture").observation.effectiveStatus,"stale");
+   assert.equal(await details.getByText("Running (reported)",{exact:true}).count(),0);
+   assert.equal(await details.getByText("Stale · last reported running",{exact:true}).count(),0);
    assert.equal(await details.getByText("Reported by Fictional Reporter",{exact:true}).count(),2);
    await stale.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,name+"-status.png")});
    await details.getByRole("button",{name:"Close",exact:true}).click();
