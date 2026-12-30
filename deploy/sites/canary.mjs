@@ -24,8 +24,8 @@ async function fixture(db,sourceCommit){
  async function group(fn){if(seedBatch)fail("Nested synthetic seed batch");seedBatch=state;try{await fn();const before=seedBatch;state={...state,revision:before.revision+1};if(!await store.commit(before,state))fail("Synthetic grouped fixture conflict");}finally{seedBatch=null;}}
  const ids={};
  await group(async()=>{
- for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"],["Retirement","active","github"]]){
-  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":name==="Retirement"?"999999999999996":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":name==="Retirement"?"retirement":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
+ for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"],["Retirement","active","github"],["Release Provenance","active","github"]]){
+  const v=await act("project.create",{name:"Fictional "+name,description:"Synthetic disposable Canary data only",identity:{provider,externalId:provider==="github"?(name==="Related Batch"?"999999999999998":name==="Evidence Only"?"999999999999997":name==="Retirement"?"999999999999996":name==="Release Provenance"?"999999999999995":"999999999999999"):"canary-"+name.toLowerCase().replaceAll(" ","-")},sourceUrl:provider==="github"?"https://github.com/example/fictional-"+(name==="Related Batch"?"batch":name==="Evidence Only"?"evidence":name==="Retirement"?"retirement":name==="Release Provenance"?"release":"adoption"):""});ids[name]=v.projects.find(p=>p.name==="Fictional "+name).id;
  }
  });
  await act("project.shelf",{id:ids.Shelved});
@@ -36,14 +36,14 @@ async function fixture(db,sourceCommit){
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","release.record"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
- for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"]){
-  let state=await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"}),i=state.issues.find(x=>x.projectId===ids[name]);
+ for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{
+  await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"});const i=state.issues.find(x=>x.projectId===ids[name]);
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);
   const observed=name==="Verification Pending"?new Date(Date.parse(now)-600000).toISOString():now,common={type:"worker.lifecycle",projectId:ids[name],workstreamId:w.id,taskId:i.id,runId:"canary-run-"+i.id,generation:1,summary:"Synthetic fixture only"};
   await report({...common,reportId:"seed-start-"+i.id,op:"start",seq:0},observed);
-  if(name==="On Hold")await group(async()=>{
+  if(name==="On Hold"){
    const question=(id,checkpoint,title)=>({type:"question.request",reportId:id,projectId:ids[name],id,title,prompt:"Fictional qualification fallback. No actual hardware or provider action.",responseType:"choice",options:[{id:"wait",label:"Wait For Hosted CI"},{id:"fallback",label:"Use Fictional Alternate"}],scope:{issueId:i.id,draftRevision:1,externalId:state.issues.find(x=>x.id===i.id).external.externalId,candidate:null,batchIssueIds:[i.id],runId:common.runId,generation:1,checkpointId:checkpoint,reason:"Synthetic native qualification choice"}});
    await report({...common,reportId:"seed-hold-"+i.id,op:"hold",seq:1,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Awaiting synthetic hosted CI",resumeCondition:"Synthetic CI success or explicit alternate",ownerInputRequired:true});
    await report(question("canary-obsolete-ci","canary-checkpoint","Fictional CI Choice — No Longer Required"));
@@ -51,13 +51,13 @@ async function fixture(db,sourceCommit){
    await report({...common,reportId:"seed-ci-resume",op:"hold_resume",seq:3,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fictional-ci-passed"});
    await report({...common,reportId:"seed-second-hold",op:"hold",seq:4,checkpointId:"canary-second-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Synthetic resource unavailable",resumeCondition:"Owner chooses fictional fallback",ownerInputRequired:true});
    await report(question("canary-current-decision","canary-second-checkpoint","Choose Fictional Qualification Fallback"));
-  });
+  }
   if(["Completed","PM Testing"].includes(name)){
    await report({...common,reportId:"seed-done-"+i.id,op:"success",seq:1,evidenceUrl:"https://example.test/fixture"});
    await report({type:"pm.showcase",reportId:"seed-pm-"+i.id,projectId:ids[name],issueId:i.id,revision:1,candidate:"fixture-"+i.id,title:"Fictional PM Showcase",description:"Synthetic exact candidate, no real provider.",changes:["Synthetic UI change"],whatToTest:["Check fixture content"],checks:[{label:"Synthetic fixture",status:"passed",required:true,evidenceUrl:"https://example.test/fixture"}],limitations:[],appUrl:"https://example.test/fixture",guideUrl:"",evidenceUrl:"https://example.test/fixture",artifactIds:[],mergeAfterPM:false});
-   if(name==="Completed"){state=await store.readSnapshot();const r=state.pmReviews.find(r=>r.issueId===i.id);state=await act("pm.decide",{projectId:ids[name],issueId:i.id,id:r.id,revision:1,candidate:r.candidate,outcome:"approved",grade:"",notes:"Fictional approval",artifactIds:[]});const q=state.projects.find(p=>p.id===ids[name]).queueControl;await act("issue.local_close",{projectId:ids[name],issueId:i.id,queueRevision:q.revision});}
+   if(name==="Completed"){const r=state.pmReviews.find(r=>r.issueId===i.id);state=await act("pm.decide",{projectId:ids[name],issueId:i.id,id:r.id,revision:1,candidate:r.candidate,outcome:"approved",grade:"",notes:"Fictional approval",artifactIds:[]});const q=state.projects.find(p=>p.id===ids[name]).queueControl;await act("issue.local_close",{projectId:ids[name],issueId:i.id,queueRevision:q.revision});}
   }
- }
+ });
  // Fictional verified provider receipt shapes only: zero external calls or create permits.
  let providerNumber=100;
  async function existingScope(name,description,scopes){
@@ -99,6 +99,24 @@ async function fixture(db,sourceCommit){
  grant.workstreams.push(retirementWork.workstreamId);
  await report({...retirementWork,reportId:"seed-retirement-start",op:"start",seq:0});
  await report({...retirementWork,reportId:"seed-retirement-hold",op:"hold",seq:1,checkpointId:"canary-retirement-checkpoint",evidenceUrl:"https://example.test/fictional-stopped-checkpoint",holdReason:"Fictional obsolete qualification",resumeCondition:"Owner chooses new direction"});});
+ // Real reducers, entirely fictional identities. One reviewed plan and a
+ // platform-contract blocker after a valid prepared stage; no real provider or deploy.
+ await group(async()=>{
+  const scope=await existingScope("Release Provenance","Fictional post-PM exact release"),pid=scope.pid,i=state.issues.find(v=>v.id===scope.issueId),p=state.projects.find(v=>v.id===pid),head="1".repeat(40),tree="2".repeat(40),merged="3".repeat(40),base="4".repeat(40),oldSite="5".repeat(40),oldCanonical="6".repeat(40),pr=p.sourceUrl+"/pull/55",marker="<!-- workbench-request:"+i.id+" -->",e="https://example.test/fictional-release";
+  await report({type:"issue.adapter",reportId:"seed-release-source",projectId:pid,issueId:i.id,op:"lookup",draftRevision:1,receipt:{provider:"github",repositoryId:p.identity.externalId,externalId:i.external.externalId,number:i.external.number,url:i.external.url,state:"open",title:i.approval.title,body:i.approval.body+"\n\n"+marker,marker,matches:1,observedAt:now,evidenceUrl:i.external.url,prUrl:pr,prNumber:55,prHead:head,prIssueId:i.external.externalId,checksUrl:pr+"/checks",checksHead:head}});
+  const w={type:"worker.lifecycle",projectId:pid,workstreamId:"issue:"+i.id,taskId:i.id,runId:"canary-release-"+i.id,generation:1,summary:"Synthetic release qualification only"};
+  grant.workstreams.push(w.workstreamId);await report({...w,reportId:"seed-release-start",op:"start",seq:0});await report({...w,reportId:"seed-release-done",op:"success",seq:1,evidenceUrl:e});
+  const site={projectId:"appgprj_fictional",origin:"https://example.test",priorSiteSourceSha:oldSite,priorCanonicalSha:oldCanonical,priorVersionId:"appgprj_fictional~version10",aclRevision:1};
+  const plan={policy:"current-main-after-pm",policyEvidenceUrl:e,candidateTree:tree,candidateEvidenceUrl:e,site};
+  await report({type:"pm.showcase",reportId:"seed-release-pm",projectId:pid,issueId:i.id,revision:1,candidate:head,title:"Fictional Exact Release",description:"Synthetic approval and source separation only; no actual release.",changes:["Typed provenance"],whatToTest:["Review the target and rollback; inspect blocked delivery status."],checks:[{label:"Fictional qualification",status:"passed",required:true,evidenceUrl:e}],appUrl:e,artifactIds:[],mergeAfterPM:true,evidenceUrl:e,releasePlan:plan});
+  const rev=state.pmReviews.find(v=>v.issueId===i.id);await act("pm.decide",{projectId:pid,issueId:i.id,id:rev.id,revision:1,candidate:head,outcome:"approved",grade:"",notes:"Fictional PM approval"});
+  const rr={type:"release.record",projectId:pid,issueId:i.id,id:rev.id,revision:1,candidate:head};
+  const when=n=>new Date(Date.parse(now)+n).toISOString();
+  await report({...rr,reportId:"seed-release-merge",phase:"merged",merge:{repositoryId:p.identity.externalId,prUrl:pr,candidate:head,candidateTree:tree,mergeSha:merged,mainSha:merged,mainTree:tree,parents:[base,head],evidenceUrl:e}},when(1));
+  await report({...rr,reportId:"seed-release-checks",phase:"qualified",qualification:{mainSha:merged,mainTree:tree,status:"passed",evidenceUrl:e}},when(2));
+  await report({...rr,reportId:"seed-release-prepared",phase:"prepared",preparation:{siteProjectId:site.projectId,siteOrigin:site.origin,priorSiteSourceSha:oldSite,priorCanonicalSha:oldCanonical,priorVersionId:site.priorVersionId,aclRevision:1,canonicalReleaseSha:merged,canonicalTree:tree,trackedBytesDigest:"7".repeat(64),privateOverlayPreserved:true,evidenceUrl:e}},when(3));
+  await report({...rr,reportId:"seed-release-blocked",phase:"blocked",blocker:{kind:"platform_contract",reason:"Fictional platform could not distinguish prior private Site source from approved canonical release",evidenceUrl:e}},when(4));
+ });
  await report({type:"question.request",reportId:"canary-question",projectId:root,id:"canary-question",title:"Choose Fictional Workflow",prompt:"## What Is Being Asked?\nChoose a synthetic direction.",responseType:"choice",options:[{id:"a",label:"First Direction",description:"Fictional only"},{id:"b",label:"Second Direction",description:"Fictional only"}]});
  // The actual validated upload path is shared, with owner-only original bytes and exact receipt.
  const png=Uint8Array.from(atob(PNGS[0]),c=>c.charCodeAt(0)),scope={projectId:root,kind:"capture",sourceId:"fixture-photo"},files=[{name:"Fictional-Image.png",mime:"image/png",size:png.length,sha256:await sha256(png)}];

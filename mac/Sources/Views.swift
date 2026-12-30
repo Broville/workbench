@@ -167,10 +167,10 @@ struct TodayDetail:View {
             if (m.state.commandDeck?.progress ?? []).isEmpty{Text("No Selected Work").small()}
             ForEach(m.state.commandDeck?.progress ?? []){w in Card{VStack(alignment:.leading,spacing:7){
                 Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
-                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};Badge(value:working ? "Working":"Pending",tint:working ? P.green:P.amber)}
+                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};Badge(value:working ? "Working":(w.releaseLabel ?? "Pending"),tint:working ? P.green:P.amber)}
                 Text(w.working && !m.activelyWorkingProjects.contains{$0.id==w.projectId} ? "Current worker lease cannot be verified":w.reason).small()
                 if !w.working && !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()}
-                HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
+                HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
             }}}
             heading("Recent Activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}

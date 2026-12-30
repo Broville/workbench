@@ -9,8 +9,10 @@ struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let is
 struct EvidenceApprovedDraft:Codable,Equatable{let draftRevision:Int;let approvedAt:String}
 struct EvidenceWorker:Codable,Equatable{let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let terminal:WorkerTerminal}
 struct EvidenceManifest:Codable,Equatable{let approvedDraft:EvidenceApprovedDraft;let source:NoCodeSource;let worker:EvidenceWorker;let evidenceUrl:String}
+struct PMReleaseSite:Codable,Equatable{let projectId:String;let origin:String;let priorSiteSourceSha:String;let priorCanonicalSha:String;let priorVersionId:String;let aclRevision:Int}
+struct PMReleasePlan:Codable,Equatable{let policy:String;let policyEvidenceUrl:String;let candidateTree:String;let candidateEvidenceUrl:String;let site:PMReleaseSite}
 struct PMReview:Codable,Identifiable,Equatable{
-    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
     var markdown:String{
         let checked=checks.map{"- "+$0.label+" — "+$0.status+($0.required ? " (required)":"")}.joined(separator:"\n")
@@ -66,6 +68,21 @@ struct NativeMarkdown:View{
         }
     }.frame(maxWidth:.infinity,alignment:.leading)}
 }
+struct PMReleasePlanCard:View{
+    @ObservedObject var m:WorkbenchStore
+    let plan:PMReleasePlan
+    var body:some View{Card{VStack(alignment:.leading,spacing:5){
+        Text("Exact Release Plan").font(.system(size:17,weight:.semibold))
+        Text("Current main after PM. Platform authorization and live verification remain required.").small()
+        Text("Candidate Tree: "+plan.candidateTree).caption()
+        Text("Target: "+plan.site.origin).small()
+        Text("Previous Private Site Source (Checkout Prerequisite): "+plan.site.priorSiteSourceSha).caption()
+        Text("Previous Canonical Release (Rollback): "+plan.site.priorCanonicalSha).caption()
+        Text("Rollback Version: "+plan.site.priorVersionId+" · ACL Revision "+String(plan.site.aclRevision)).caption()
+        ButtonP(title:"Policy Evidence"){m.openReviewURL(plan.policyEvidenceUrl)}
+        ButtonP(title:"Exact Tree Evidence"){m.openReviewURL(plan.candidateEvidenceUrl)}
+    }}}
+}
 struct PMReviewDetail:View{
     @ObservedObject var m:WorkbenchStore
     let r:PMReview
@@ -81,6 +98,7 @@ struct PMReviewDetail:View{
             LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.evidenceOnly ? "Terminal Evidence" : "Source Evidence",r.evidenceUrl);if let e=r.evidenceManifest{link("Verified Source Revision",e.source.sourceUrl)}}
             if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").caption()}
         }.frame(maxWidth:.infinity,alignment:.leading)}
+        if let a=r.releasePlan{PMReleasePlanCard(m:m,plan:a)}
         if let members=r.batchIssues,!members.isEmpty{Text("Combined Approved Scope").font(.system(size:17,weight:.semibold));ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("Issue #"+String(x.issueNumber)+" · "+x.title).small();NativeMarkdown(raw:x.acceptance);link("Issue",x.issueUrl);link("Evidence",x.evidenceUrl)}}}}
         Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
         Text("What To Test").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.whatToTest.map{"- "+$0}.joined(separator:"\n"))
@@ -106,7 +124,7 @@ struct PMDecisionSheet:View{
     var body:some View{SheetShell(title:approve ? "Approve PM Testing?":"Request Changes",help:r.title+" · "+m.projectName(r.projectId)+" · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
         if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
-        Text(approve ? (r.evidenceOnly ? "Approve exact evidence; verified issue closure scope only, no merge or production authority.":r.mergeAfterPM ? "Approve exact candidate; normal exact-head merge scope only, no production approval.":"Approve exact candidate; no merge or production authority."):(r.evidenceOnly ? "Keep the same issue, then present a fresh evidence-only revision.":"Keep the same issue and PR, then present a fresh revision.")).small()
+        Text(approve ? (r.evidenceOnly ? "Approve exact evidence; verified issue closure scope only, no merge or production authority.":r.mergeAfterPM ? (r.releasePlan != nil ? "Approve exact candidate and displayed release plan; platform permission remains separate.":"Approve exact candidate; normal exact-head merge scope only, no production approval."):"Approve exact candidate; no merge or production authority."):(r.evidenceOnly ? "Keep the same issue, then present a fresh evidence-only revision.":"Keep the same issue and PR, then present a fresh revision.")).small()
         Picker("Grade (Optional)",selection:$grade){ForEach(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F"],id:\.self){Text($0.isEmpty ? "Not Graded":$0).tag($0)}}
         LabelCaps(value:approve ? "Comments (Optional)":"Actionable Feedback");TextEditor(text:$notes).frame(height:90)
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:180)

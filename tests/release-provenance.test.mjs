@@ -1,0 +1,68 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {applyAction,demoState} from "../core/state.mjs";import {applyReport} from "../core/report.mjs";import {presentState} from "../core/status.mjs";
+import {prepareRelease} from "../scripts/release-preflight.mjs";
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,copyFileSync} from "node:fs";import {execFileSync} from "node:child_process";import os from "node:os";import path from "node:path";
+const repo="https://github.com/example/atlas",pid="atlas",head="1".repeat(40),tree="2".repeat(40),main="3".repeat(40),base="4".repeat(40),oldSite="5".repeat(40),oldCanonical="6".repeat(40),newSite="7".repeat(40),e="https://example.test/evidence",pr=repo+"/pull/4",t=Date.parse("2026-12-30T00:00:00Z"),at=n=>new Date(t+n).toISOString(),site={projectId:"appgprj_fictional",origin:"https://example.test",priorSiteSourceSha:oldSite,priorCanonicalSha:oldCanonical,priorVersionId:"appgprj_fictional~v10",aclRevision:1};
+const plan={policy:"current-main-after-pm",policyEvidenceUrl:e,candidateTree:tree,candidateEvidenceUrl:e,site};
+const merge={repositoryId:"101",prUrl:pr,candidate:head,candidateTree:tree,mergeSha:main,mainSha:main,mainTree:tree,parents:[base,head],evidenceUrl:e};
+const qualification={mainSha:main,mainTree:tree,status:"passed",evidenceUrl:e};
+const preparation={siteProjectId:site.projectId,siteOrigin:site.origin,priorSiteSourceSha:oldSite,priorCanonicalSha:oldCanonical,priorVersionId:site.priorVersionId,aclRevision:site.aclRevision,canonicalReleaseSha:main,canonicalTree:tree,trackedBytesDigest:"a".repeat(64),privateOverlayPreserved:true,evidenceUrl:e};
+const publication={siteProjectId:site.projectId,canonicalReleaseSha:main,canonicalTree:tree,priorSiteSourceSha:oldSite,newSiteSourceSha:newSite,archiveDigest:"b".repeat(64),versionId:"appgprj_fictional~v11",deploymentId:"appgdep_fictional",evidenceUrl:e};
+const verification={siteProjectId:site.projectId,siteOrigin:site.origin,versionId:publication.versionId,deploymentId:publication.deploymentId,siteSourceSha:newSite,canonicalReleaseSha:main,canonicalTree:tree,healthy:true,ownerOnly:true,aclRevision:1,dataPreserved:true,rollbackVersionId:site.priorVersionId,evidenceUrl:e};
+function fixture(){
+ let s=demoState(),seq=0;s.reviews=[];s.projects[0].identity={provider:"github",externalId:"101"};s.projects[0].sourceUrl=repo;
+ const act=(type,payload)=>{s=applyAction(s,{revision:s.revision,type,payload},{now:at(++seq)});return s};
+ act("intake.request",{projectId:pid,channel:"chat",sourceId:"release-fixture",text:"Synthetic exact release"});let i=s.issues[0];
+ act("issue.approve",{projectId:pid,issueId:i.id,draftRevision:1,title:i.title,body:i.body});i=s.issues[0];
+ const marker="<!-- workbench-request:"+i.id+" -->",receipt={provider:"github",repositoryId:"101",externalId:"999",number:1,url:repo+"/issues/1",state:"open",title:i.approval.title,body:i.approval.body+"\n\n"+marker,marker,matches:1,evidenceUrl:e,prUrl:pr,prNumber:4,prHead:head,prIssueId:"999",checksUrl:pr+"/checks",checksHead:head};
+ const g={id:"fixture-agent",label:"Fictional",projects:[pid],workstreams:["issue:"+i.id],types:["issue.adapter","worker.lifecycle","pm.showcase","pm.merge_scope","release.record"]};
+ const report=async(input,grant=g)=>{const now=at(++seq),r=await applyReport(s,JSON.parse(JSON.stringify({projectId:pid,issueId:i.id,observedAt:now,reportId:"r"+seq,...input,...input.receipt?{receipt:{...input.receipt,observedAt:now}}:{}})),grant,{now});s=r.state;return r.receipt};
+ const worker=async(op,seq)=>report({type:"worker.lifecycle",op,seq,workstreamId:"issue:"+i.id,taskId:i.id,runId:"fixture-run",generation:1,summary:"Fictional",evidenceUrl:e,issueId:undefined});
+ const publish=async(releasePlan=plan)=>report({type:"pm.showcase",revision:1,candidate:head,title:"Fictional release",description:"Synthetic",changes:["One change"],whatToTest:["Review"],checks:[{label:"Exact test",status:"passed",required:true,evidenceUrl:e}],appUrl:e,evidenceUrl:e,artifactIds:[],mergeAfterPM:true,releasePlan});
+ const decision=()=>act("pm.decide",{projectId:pid,issueId:i.id,id:s.pmReviews[0].id,revision:1,candidate:head,outcome:"approved",grade:"",notes:""});
+ const observe=(phase,key,value,extra={},grant=g)=>report({type:"release.record",id:s.pmReviews[0].id,revision:1,candidate:head,phase,[key]:value,...extra},grant);
+ const start=async()=>{await report({type:"issue.adapter",op:"lookup",draftRevision:1,receipt});const p=s.projects[0];if(!p.queueControl.activeIssueId)act("queue.start",{projectId:pid,issueId:i.id,queueRevision:p.queueControl.revision});await worker("start",0);await worker("success",1);};
+ const close=()=>report({type:"issue.adapter",op:"lookup",draftRevision:1,receipt:{...receipt,state:"closed",stateReason:"completed"}});
+ return {start,publish,decision,observe,close,report,g,state:()=>s};
+}
+test("exact PM plan captures intent only; all observed stages and verified delivery precede true closure",async()=>{
+ const f=fixture();await f.start();await f.publish();await assert.rejects(f.observe("merged","merge",merge),/approval|approved/);f.decision();
+ const m=f.state().pmReviews[0];assert.deepEqual(m.decision.releasePlan,plan);assert.equal(m.decision.productionAuthorized,false);
+ const scope=await f.report({type:"pm.merge_scope",id:m.id,revision:1,candidate:head,prUrl:pr});assert.equal(scope.executionPermit,false);assert.equal(scope.mergeScope.releaseIntentOnly,true);
+ await assert.rejects(f.close(),/verified live delivery/);
+ await assert.rejects(f.observe("merged","merge",{...merge,mainSha:oldSite}),/Merged source/);
+ await assert.rejects(f.observe("merged","merge",merge,{candidate:base}),/scope|review|candidate/);
+ await assert.rejects(f.observe("merged","merge",merge,{}, {...f.g,types:f.g.types.filter(x=>x!=="release.record")}),/outside scope/);
+ assert.equal((await f.observe("merged","merge",merge)).executionPermit,false);
+ assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Post-Merge Checks");
+ await assert.rejects(f.observe("qualified","qualification",{...qualification,status:"pending"}),/qualification required/);
+ await f.observe("qualified","qualification",qualification);
+ await assert.rejects(f.observe("prepared","preparation",{...preparation,canonicalReleaseSha:oldSite}),/Publication prep/);
+ await assert.rejects(f.observe("prepared","preparation",{...preparation,siteProjectId:"appgprj_other"}),/Publication prep/);
+ await f.observe("prepared","preparation",preparation);
+ await f.observe("blocked","blocker",{kind:"platform_contract",reason:"old Site SHA confused with actual main",evidenceUrl:e});
+ const blocked=presentState(f.state());assert.equal(blocked.commandDeck.progress[0].releaseLabel,"Release Blocked");assert.equal(blocked.commandDeck.progress[0].reviewId,null);assert.equal(blocked.projects[0].lifecycle.needsOwner,false);
+ await assert.rejects(f.observe("blocked","blocker",{kind:"platform_contract",reason:"Repeat question",evidenceUrl:e}),/retained/);
+ await assert.rejects(f.observe("publishing","publication",{...publication,newSiteSourceSha:oldSite}),/new private Site source/);
+ await assert.rejects(f.observe("publishing","publication",{...publication,newSiteSourceSha:main}),/new private Site source/);
+ await f.observe("publishing","publication",publication);assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Deploying");
+ for(const change of [{dataPreserved:false},{ownerOnly:false},{aclRevision:2},{siteSourceSha:oldSite},{canonicalReleaseSha:oldCanonical},{rollbackVersionId:publication.versionId},{healthy:false}])await assert.rejects(f.observe("verified","verification",{...verification,...change}),/Live exact source/);
+ await f.observe("verified","verification",verification);assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Delivery Verified");
+ await assert.rejects(f.observe("verified","verification",verification),/immutable/);await f.close();assert.equal(f.state().issues[0].status,"closed");assert.equal(f.state().issues[0].release.verification.dataPreserved,true);
+});
+test("typed source preflight verifies actual Git tree bytes and prior Site checkout without credentials or publication",()=>{
+ const tmp=mkdtempSync(path.join(os.tmpdir(),"release-fixture-"));try{
+ const src=path.join(tmp,"canonical"),dst=path.join(tmp,"site");mkdirSync(src);mkdirSync(dst);
+ const git=(d,...a)=>execFileSync("git",["-C",d,...a],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+ for(const d of [src,dst]){git(d,"init","-b","main");git(d,"config","user.email","fixture@example.test");git(d,"config","user.name","Fixture");}
+ writeFileSync(path.join(src,"app.js"),"old runtime");git(src,"add",".");git(src,"commit","-m","old");const old=git(src,"rev-parse","HEAD");git(src,"switch","-c","feature");writeFileSync(path.join(src,"app.js"),"new runtime");git(src,"add",".");git(src,"commit","-m","candidate");const candidate=git(src,"rev-parse","HEAD"),tree=git(src,"rev-parse","HEAD^{tree}");git(src,"switch","main");git(src,"merge","--no-ff","feature","-m","merge");const main=git(src,"rev-parse","HEAD");
+ mkdirSync(path.join(dst,".openai"));writeFileSync(path.join(dst,"app.js"),"old runtime");writeFileSync(path.join(dst,".openai","hosting.json"),JSON.stringify({project_id:site.projectId}));writeFileSync(path.join(dst,".openai","workbench-site.json"),JSON.stringify({sourceCommit:old,ownerEmail:"fixture@example.test"}));git(dst,"add",".");git(dst,"commit","-m","old private source");const oldSite=git(dst,"rev-parse","HEAD");
+ copyFileSync(path.join(src,"app.js"),path.join(dst,"app.js"));writeFileSync(path.join(dst,".openai","workbench-site.json"),JSON.stringify({sourceCommit:main,ownerEmail:"fixture@example.test"}));
+ const p={...plan,candidateTree:tree,site:{...site,priorSiteSourceSha:oldSite,priorCanonicalSha:old}};
+ const input={canonicalCheckout:src,siteCheckout:dst,review:{id:"pm:fixture:1",revision:1,candidate,status:"approved",checks:[{status:"passed",required:true}],source:{repositoryId:"101",prUrl:pr},releasePlan:p,decision:{authority:"authenticated-instance-owner",outcome:"approved",mergeAuthorized:true,releasePlan:p,revision:1,candidate,createdAt:at(1)}},canonical:{repositoryId:"101",prUrl:pr,candidate,mainSha:main,mergeSha:main,tree},siteOpening:{project_id:site.projectId,checkout_path:dst,commit_sha:oldSite}};
+ const v=prepareRelease(input);assert.equal(v.executionPermit,false);assert.equal(v.canonical.mainSha,main);assert.equal(v.siteOpening.commit_sha,oldSite);assert.equal(v.newSiteSourceSha,null);assert.match(v.canonical.trackedBytesDigest,/^[a-f0-9]{64}$/);
+ assert.throws(()=>prepareRelease({...input,siteOpening:{...input.siteOpening,commit_sha:main}}),/prerequisite/);
+ writeFileSync(path.join(dst,"app.js"),"unexpected");assert.throws(()=>prepareRelease(input),/bytes/);copyFileSync(path.join(src,"app.js"),path.join(dst,"app.js"));
+ writeFileSync(path.join(dst,".openai","workbench-site.json"),JSON.stringify({sourceCommit:main,ownerEmail:"other@example.test"}));assert.throws(()=>prepareRelease(input),/configuration/);
+ }finally{rmSync(tmp,{recursive:true,force:true})}
+});
