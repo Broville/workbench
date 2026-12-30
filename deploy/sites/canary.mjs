@@ -35,7 +35,12 @@ async function fixture(db,sourceCommit){
  });
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Summary\nReview the fictional layout.\n\n## What To Test\n- Confirm the spacing and buttons behave as described.\n\n## Technical Details\nA synthetic draft with full exact technical structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
- await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
+ await group(async()=>{
+  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
+  await act("capture.create",{sourceId:"fixture-archive-note",projectId:root,text:"Fictional archived note for restore testing",channel:"workbench"});
+  await act("capture.archive",{id:"note:fixture-archive-note",noteRevision:0});
+  await act("capture.create",{sourceId:"fixture-delete-note",projectId:null,text:"Fictional disposable note for delete confirmation",channel:"workbench"});
+ });
  const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","guide.link","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","release.record","ci.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{
@@ -137,6 +142,8 @@ async function fixture(db,sourceCommit){
  const draftId="fixture-workshop",images=PNGS.map(b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0))),manifest=await Promise.all(images.map(async (b,n)=>({name:"Fictional-Option-"+(n+1)+".png",mime:"image/png",size:b.length,sha256:await sha256(b)}))),ws=await a.prepare({key:"canary-workshop",scope:{projectId:root,kind:"review",sourceId:draftId},files:manifest});
  for(const [n,f] of ws.files.entries()){await a.chunk({setId:ws.id,fileId:f.id,index:0,base64:PNGS[n]});await a.finish({setId:ws.id,fileId:f.id})}
  const choices=await a.seal({setId:ws.id,digest:ws.digest});state=await store.readSnapshot();await group(async()=>{await act("review.workshop_save",{projectId:root,draftId,draftRevision:0,title:"Fictional Visual Workshop",description:"Choose and grade independently.",options:choices.files.map((f,n)=>({artifactId:f.id,label:"Fictional Option "+(n+1),description:"Synthetic raster"})),artifactIds:[]});await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
+ await act("review.create",{projectId:root,title:"Fictional Recorded Visual Preference",description:"Historical synthetic preference, preserved without action authority.",options:[{id:"a",label:"Fictional Option A",description:"Original choice",mediaUrl:""},{id:"b",label:"Fictional Option B",description:"Alternative",mediaUrl:""}]});
+ const recordedVisual=state.reviews.find(r=>r.title==="Fictional Recorded Visual Preference");await act("review.decide",{id:recordedVisual.id,optionId:"a",grade:"A-",notes:"Fictional historical feedback"});
  const second=ids["Waiting"];
  for(const [projectId,sessionId,title] of [[root,"fictional-chat-one","Fictional Product Discussion"],[root,"fictional-chat-two","Fictional Independent Discussion"],[second,"fictional-chat-three","Fictional Other Project Discussion"]])await act("workshop.create",{projectId,sessionId,title});
  await act("workshop.message",{projectId:root,sessionId:"fictional-chat-one",expectedRevision:1,messageId:"owner-one",text:"Agreed: choose the fictional layout direction.",artifactIds:[],agreed:true});

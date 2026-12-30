@@ -6,8 +6,14 @@ struct RootView:View {
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
     @FocusState private var layerCloseFocused:Bool
-    @State var captureOpen=false
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
+    var detailPresented:Bool{(m.projectLayerOpen && m.section == .projects && m.state.projects.contains{$0.id==m.selected}) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity))}
+    var captureControl:some View{
+        Button{m.openCapture()}label:{
+            Image(systemName:"plus").font(.system(size:24,weight:.heavy)).foregroundStyle(P.text).frame(width:44,height:44)
+                .background(P.card,in:RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).strokeBorder(P.stroke,lineWidth:1))
+        }.buttonStyle(.plain).accessibilityLabel("Capture").help("Capture").keyboardShortcut("n",modifiers:[.command,.shift])
+    }
     var body:some View{
         ZStack{VStack(spacing:0){
             header
@@ -19,7 +25,7 @@ struct RootView:View {
                 detail.frame(maxWidth:.infinity,maxHeight:.infinity)
             }.frame(maxHeight:.infinity)
             footer
-        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops))).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops)))
+        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity))).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity)))
         if m.projectLayerOpen,m.section == .projects,let p=m.state.projects.first(where:{$0.id==m.selected}){
             GeometryReader{g in
                 ZStack{
@@ -32,17 +38,20 @@ struct RootView:View {
                 }
             }
         }
-        if m.reviewLayerOpen,(m.section == .reviews || m.section == .workshops){
+        if m.reviewLayerOpen,(m.section == .reviews || m.section == .workshops || m.section == .activity){
             GeometryReader{g in ZStack{
                 Color.black.opacity(0.66).ignoresSafeArea().accessibilityHidden(true)
                 VStack(spacing:0){
-                    HStack{Text(m.section == .workshops ? "Workshop":"Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
+                    HStack{Text(m.section == .workshops ? "Workshop":m.section == .activity ? "Historical Review":"Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
                     Divider().overlay(P.stroke);reviewContent.frame(maxWidth:.infinity,maxHeight:.infinity)
-                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel(m.section == .workshops ? "Workshop":"Review Details").onAppear{layerCloseFocused=true}
+                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel(m.section == .workshops ? "Workshop":m.section == .activity ? "Historical Review":"Review Details").onAppear{layerCloseFocused=true}
             }}
         }
         }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false};if m.reviewLayerOpen{m.reviewLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
-        .sheet(isPresented:$captureOpen){SheetShell(title:"Capture",help:""){CaptureDetail(m:m)}}
+        // The same top-right affordance stays available above detail layers;
+        // the background copy is hidden, not a second navigation action.
+        .overlay(alignment:.topTrailing){if detailPresented{captureControl.padding(.trailing,17).padding(.top,6)}}
+        .sheet(isPresented:$m.captureOpen){CapturePanel(m:m)}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
         .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
@@ -54,8 +63,8 @@ struct RootView:View {
             Spacer()
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
-            ButtonP(title:"Capture",icon:"plus"){captureOpen=true}
             if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
+            captureControl.opacity(detailPresented ? 0:1).accessibilityHidden(detailPresented)
 
         }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
     }
@@ -72,13 +81,14 @@ struct RootView:View {
         case .reviews:EmptyPanel(icon:"rectangle.on.rectangle",title:"Review Studio",detail:"Select a review to open its exact details and decisions.")
         case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshops",detail:"Select a project conversation to open its transcript.")
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
-        case .capture:CaptureDetail(m:m)
+        case .capture:TodayDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
-    var selectedDisplayID:String?{m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
+    var selectedDisplayID:String?{if m.section == .activity,let id=m.selected{return m.historicalReference(id)?.displayId};return m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
     @ViewBuilder var reviewContent:some View{
-        if m.section == .workshops,let w=m.state.workshopSessions?.first(where:{$0.id==m.selected}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
+        if m.section == .activity,let id=m.selected,let h=m.historicalReference(id){HistoricalReviewDetailView(m:m,entry:h).id(h.id)}
+        else if m.section == .workshops,let w=m.state.workshopSessions?.first(where:{$0.id==m.selected}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
         else if let i=m.state.issues?.first(where:{$0.id==m.selected}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
         else if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
     }
@@ -90,7 +100,10 @@ struct Sidebar:View {
         VStack(alignment:.leading,spacing:13){
             LabelCaps(value:"Workspace")
             ForEach(Section.allCases){s in
-                Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && m.pendingCount>0{Text("\(m.pendingCount)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
+                Button{m.changeSection(s)}label:{
+                    HStack(spacing:10){NavigationRaster(name:s.navAsset);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && m.pendingCount>0{Text("\(m.pendingCount)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.text)}}
+                        .padding(.horizontal,9).frame(minHeight:44).background(m.section==s ? Color.white.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? Color.white.opacity(0.65):Color.clear,lineWidth:1))
+                }.buttonStyle(.plain).accessibilityLabel(s.rawValue).accessibilityAddTraits(m.section==s ? .isSelected:[]).help(s.rawValue)
             }
             Spacer()
             ButtonP(title:"Settings",icon:"gearshape"){m.settingsOpen=true}
@@ -129,20 +142,16 @@ struct MiddlePane:View{
                     case .reviews:
                         LabelCaps(value:"Needs Review · "+String(m.reviewAttention.count))
                         ForEach(m.reviewAttention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
-                        LabelCaps(value:"History And Drafts")
-                        if !reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{ForEach((m.state.issues ?? []).filter{$0.status != "draft" && matchesReview($0.title,$0.displayId)}){i in row(i.title,"Issue Draft · "+m.projectName(i.projectId),m.issueLabel(i),i.id)}}
-                        ForEach((m.state.pmReviews ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
-                        ForEach((m.state.questions ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){q in row(q.title,"Response · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
-                        ForEach(m.state.reviews.filter{$0.mode != "workshop" && $0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
                     case .workshops:
                         ForEach((m.state.workshopSessions ?? []).sorted{$0.updatedAt>$1.updatedAt}){w in row(w.title,m.projectName(w.projectId),w.responseStatus,w.id)}
-                        if m.state.reviews.contains(where:{$0.mode=="workshop"}){LabelCaps(value:"Visual Workshop History")}
-                        ForEach(m.state.reviews.filter{$0.mode=="workshop"}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
+                        if m.state.reviews.contains(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){LabelCaps(value:"Current Visual Workshops")}
+                        ForEach(m.state.reviews.filter{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
                     case .activity:
+                        LabelCaps(value:"Review History · "+String(m.reviewHistoryEntries.count))
+                        ForEach(m.reviewHistoryEntries){h in Button{m.selectHistory(h.id)}label:{VStack(alignment:.leading,spacing:5){Text(h.title).small();Text(m.projectName(h.projectId)+" · "+h.kindLabel+" · Revision "+String(h.revision)).caption();if let code=h.displayId{Text(code).caption()};Text(h.outcome).caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel("Open Historical Review: "+h.title)}
+                        LabelCaps(value:"Activity History")
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
-                    case .capture:
-                        ButtonP(title:"New capture",icon:"plus"){m.selected=nil}
-                        ForEach(m.state.captures.sorted{$0.createdAt>$1.createdAt}){c in row(c.text,m.projectName(c.projectId),nil,c.id)}
+                    case .capture:EmptyView() // legacy alias opens the global sheet
                     }
                 }.padding(11)
             }
@@ -382,6 +391,8 @@ struct ActivityControls:View {
         VStack(alignment:.leading,spacing:6){
             HStack(spacing:10){ActivityCheck(label:"Project color",isOn:$m.activityProjectColor);ActivityCheck(label:"Status color",isOn:$m.activityStatusColor)}
             TextField("Search Evidence",text:$m.activityQuery)
+            Picker("Review History Project",selection:$m.historyProject){Text("All Projects").tag("");ForEach(m.state.projects){Text($0.name).tag($0.id)}}
+            Picker("Review History Type",selection:$m.historyKind){Text("All Review Types").tag("");Text("Issue Drafts").tag("issue_draft");Text("PM Testing").tag("pm_testing");Text("Questions").tag("question");Text("Visual Decisions").tag("visual")}
             ActivityCheck(label:"Show raw history",isOn:$m.activityRaw)
             Text("\(m.activityMilestones.count) "+(m.activityRaw ? "events":"milestones")+" · \(m.state.events.count) recorded").caption()
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -447,6 +458,18 @@ struct MilestoneDetail:View{
     func detail(_ title:String,_ value:String)->some View{VStack(alignment:.leading,spacing:5){Text(title).font(.system(size:12,weight:.semibold)).foregroundStyle(P.muted);Text(value).font(.system(size:15)).fixedSize(horizontal:false,vertical:true)}}
 }
 
+struct CapturePanel:View{
+    @ObservedObject var m:WorkbenchStore
+    var showArchive:Bool=false
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        VStack(spacing:0){
+            HStack{Text("Capture").font(.system(size:24,weight:.semibold));Spacer();ButtonP(title:"Close"){dismiss()}.keyboardShortcut(.cancelAction)}.padding(20)
+            Divider().overlay(P.stroke)
+            CaptureDetail(m:m,showArchive:showArchive)
+        }.frame(width:640).frame(minHeight:420,idealHeight:650,maxHeight:680).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)
+    }
+}
 struct CaptureDetail:View{
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
@@ -456,22 +479,89 @@ struct CaptureDetail:View{
     @State var sourceCapture:Capture?
     @StateObject var attachments=NativeAttachmentDraft()
     @State var sourceId=UUID().uuidString
+    @State private var archiveOpen=false
+    @State private var operation:NoteOperation?
+    init(m:WorkbenchStore,showArchive:Bool=false){self.m=m;_archiveOpen=State(initialValue:showArchive)}
+    var entries:[Capture]{m.state.captures.filter{$0.effectiveStatus==(archiveOpen ? "archived":"active")}.sorted{($0.updatedAt ?? $0.createdAt)>($1.updatedAt ?? $1.createdAt)}}
+    func referenced(_ note:Capture)->Bool{!(note.artifactIds ?? []).isEmpty || (m.state.intakes ?? []).contains{$0.source.channel=="capture" && $0.source.sourceId==note.id}}
+    func begin(_ note:Capture,mode:String){
+        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
+        operation=NoteOperation(note:note,mode:mode,guardToken:token)
+    }
+    func change(_ note:Capture,mode:String){
+        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
+        Task{_ = await m.write("capture."+mode,["id":note.id,"noteRevision":note.effectiveRevision],precondition:token)}
+    }
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small();ButtonP(title:"Request Issue",icon:"plus",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
+            HStack{Text("New Note").font(.headline);Spacer();NoteIconAction(title:"Request Issue",name:"request-issue",prominent:true,disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
             Card{
                 VStack(alignment:.leading,spacing:12){
-                    LabelCaps(value:"Note")
-                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:110,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
-                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:115).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
-                    NativeAttachmentPicker(m:m,draft:attachments)
-                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();if m.section == .capture{m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}}
+                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:100,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
+                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:105).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
+                    NativeAttachmentPicker(m:m,draft:attachments,noteRaster:true)
+                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer()
+                        NoteIconAction(title:"Save Note",name:"save",prominent:true,disabled:!m.writable || text.count>4000 || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){
+                            Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();archiveOpen=false}}
+                        }
+                    }
                 }
             }
-            ForEach(m.state.captures.sorted(by:{$0.createdAt>$1.createdAt})){capture in Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+(capture.channel ?? "workbench")+" · "+Stamp.display(capture.createdAt)).small();ForEach((m.state.artifactBindings ?? []).filter{(capture.artifactIds ?? []).contains($0.id)}){b in AttachmentThumbnail(m:m,meta:b)};if let pid=capture.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=capture;requestIssue=true}}}.frame(maxWidth:.infinity,alignment:.leading)}}
-            Text("Captures are stored only after the service confirms the save.").caption()
-        }.padding(24)
-    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}}
+            HStack{Text(archiveOpen ? "Archived Notes":"Notes").font(.system(size:20,weight:.semibold));Spacer();NoteIconAction(title:archiveOpen ? "Notes":"Archive",name:archiveOpen ? "notes":"archive"){archiveOpen.toggle()}}
+            if entries.isEmpty{Text(archiveOpen ? "No Archived Notes":"No Notes Yet").small()}
+            ForEach(entries){note in Card{VStack(alignment:.leading,spacing:10){
+                if !note.text.isEmpty{Text(note.text).font(.system(size:15)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)}
+                Text(m.projectName(note.projectId)+" · "+(note.channel ?? "workbench")+" · "+Stamp.display(note.updatedAt ?? note.createdAt)).small()
+                ForEach((m.state.artifactBindings ?? []).filter{(note.artifactIds ?? []).contains($0.id)}){binding in AttachmentThumbnail(m:m,meta:binding,noteRaster:true)}
+                if referenced(note){Text("This note retains attachments or issue evidence. Archive it instead of deleting.").caption()}
+                HStack(spacing:7){
+                    if archiveOpen{NoteIconAction(title:"Restore",name:"restore",disabled:!m.writable){change(note,mode:"restore")}}
+                    else{
+                        NoteIconAction(title:"Edit",name:"edit",disabled:!m.writable){begin(note,mode:"edit")}
+                        NoteIconAction(title:"Archive",name:"archive",disabled:!m.writable){change(note,mode:"archive")}
+                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){NoteIconAction(title:"Request Issue",name:"request-issue",disabled:!m.writable){sourceCapture=note;requestIssue=true}}
+                    }
+                    NoteIconAction(title:"Delete",name:"delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")};Spacer()
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)}}
+            Text(m.message).caption().accessibilityLabel("Note Action Status: "+m.message)
+        }.padding(20)
+    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}
+    .sheet(item:$operation){op in NoteActionSheet(m:m,operation:op)}}
+}
+struct NoteOperation:Identifiable{
+    let note:Capture;let mode:String;let guardToken:String
+    var id:String{note.id+":"+mode+":"+String(note.effectiveRevision)}
+}
+struct NoteActionSheet:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.dismiss) var dismiss
+    let operation:NoteOperation
+    @State private var text:String
+    @State private var feedback=""
+    init(m:WorkbenchStore,operation:NoteOperation){self.m=m;self.operation=operation;_text=State(initialValue:operation.note.text)}
+    var note:Capture{operation.note}
+    var deleting:Bool{operation.mode=="delete"}
+    var stillExact:Bool{m.state.captures.contains{$0.id==note.id && $0.effectiveRevision==note.effectiveRevision && $0.effectiveStatus==note.effectiveStatus} && m.guardFor("capture."+operation.mode,["id":note.id])==operation.guardToken}
+    var valid:Bool{stillExact && m.writable && (deleting || (text.count<=4000 && (!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(note.artifactIds ?? []).isEmpty)))}
+    var body:some View{SheetShell(title:deleting ? "Delete Note?":"Edit Note",help:deleting ? "Delete only this exact note. This cannot be undone. Referenced evidence must be archived instead.":"Only the note text changes. Its project, source and attachments remain intact."){
+        Text(m.projectName(note.projectId)+" · Note Revision "+String(note.effectiveRevision)).caption()
+        if deleting{Text(note.text).font(.headline).fixedSize(horizontal:false,vertical:true);Text(note.id).caption().textSelection(.enabled)}
+        else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:140).accessibilityLabel("Note Text")}
+        if !stillExact{Text("Note changed. Close and reopen its current revision.").small().foregroundStyle(P.amber)}
+        if !feedback.isEmpty{Text(feedback).small()}
+        HStack{ButtonP(title:"Cancel"){dismiss()}.keyboardShortcut(.cancelAction);Spacer()
+            if deleting{Button("Delete Note",role:.destructive){Task{await submit()}}.disabled(!valid)}
+            else{ButtonP(title:"Save Changes",prominent:true,disabled:!valid){Task{await submit()}}}
+        }
+    }}
+    func submit()async{
+        guard valid else{return}
+        var payload:[String:Any]=["id":note.id,"noteRevision":note.effectiveRevision]
+        if deleting{payload["confirmDelete"]=true}else{payload["text"]=text}
+        if await m.write("capture."+operation.mode,payload,precondition:operation.guardToken){dismiss()}
+        else{feedback=m.message}
+    }
 }
 struct SheetShell<Content:View>:View{
     let title:String;let help:String;@ViewBuilder var content:()->Content

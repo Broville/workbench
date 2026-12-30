@@ -75,7 +75,11 @@ struct IssueLibraryDetail:View{
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
-        if ["draft","changes_requested"].contains(i.status){ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}}
+        if i.status=="draft"{ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}}
+        else if i.status=="changes_requested"{HStack{
+            if i.adoption==nil{ButtonP(title:"Revise Draft",prominent:true,disabled:!m.writable){op(i,"revise")}}
+            ButtonP(title:"View Draft History"){m.selectHistory(i.id)}
+        }}
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
         if i.queuePending==true{Text("Queue Full · awaiting available queue slot").small()}
@@ -277,7 +281,7 @@ struct ManagedIssueSheet:View{
         else{Text(op.mode=="queue.start" ? "Select this root; actual worker start remains separately verified.":"Retain issue history and apply the scoped queue action.").small()}
         if ["feedback","revise"].contains(op.mode){ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable || (op.mode=="approve" && i.adoption != nil && !confirmHandoff)){Task{if await save(){dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:label,prominent:true,disabled:!m.writable || (op.mode=="approve" && i.adoption != nil && !confirmHandoff)){Task{if await save(){dismiss();if op.mode=="revise"{m.reopenCurrentDraft(i.id,previousRevision:i.draftRevision)}}}}}
     }}
     func save()async->Bool{
         var data:[String:Any]=["projectId":p.id,"issueId":i.id]

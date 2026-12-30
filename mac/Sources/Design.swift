@@ -29,6 +29,15 @@ struct ButtonP:View {
     let title:String;var icon:String?=nil;var prominent=false;var disabled=false;let action:()->Void
     var body:some View{Button(action:action){HStack(spacing:7){if let icon {Image(systemName:icon).font(.system(size:12,weight:.semibold))};Text(title).font(.system(size:12,weight:.semibold))}.padding(.vertical,9).padding(.horizontal,12).background(prominent ? P.accent.opacity(0.21):P.card,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(prominent ? P.accent:P.stroke,lineWidth:1)).foregroundStyle(P.text)}.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.47:1).accessibilityLabel(title)}
 }
+/// Compact, accessible action with original raster asset, never a system/vector glyph.
+struct NoteIconAction:View {
+    let title:String;let name:String;var prominent=false;var disabled=false;let action:()->Void
+    var body:some View{Button(action:action){NavigationRaster(name:"action-"+name)
+        .frame(width:prominent ? 48:44,height:prominent ? 48:44)
+        .background(prominent ? P.stroke:P.card,in:RoundedRectangle(cornerRadius:8))
+        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(prominent ? P.dim:P.stroke,lineWidth:1))
+        .contentShape(Rectangle())}.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.47:1).accessibilityLabel(title).help(title)}
+}
 struct Card<Content:View>:View {
     @ViewBuilder var content:()->Content
     var body:some View{content().padding(15).background(P.card,in:RoundedRectangle(cornerRadius:8)).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(P.stroke,lineWidth:1))}

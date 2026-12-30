@@ -34,6 +34,11 @@ try{
    // Command Deck must not imply they're active. Their original diagnostics
    // still appear intact in Project Details And Controls.
    await page.getByText("No Selected Work",{exact:true}).waitFor();
+   const nav=page.locator('nav[aria-label="Main navigation"]:visible');assert.equal(await nav.locator("a.nav-item").count(),6);assert.equal(await nav.locator('a[href="#capture"]').count(),0);assert.equal(await nav.locator(".nav-label:visible").count(),name==="desktop"?6:0);
+   const glyphs=nav.locator("img.navigation-raster");assert.equal(await glyphs.count(),6);assert.ok(await glyphs.evaluateAll(async items=>{for(const image of items){await image.decode();if(image.naturalWidth!==128||image.naturalHeight!==128)return false;const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const data=ctx.getImageData(0,0,128,128).data;let zero=false,white=false;for(let n=0;n<data.length;n+=4){if(data[n+3]===0)zero=true;else if(data[n]!==255||data[n+1]!==255||data[n+2]!==255)return false;else if(data[n+3]===255)white=true;}if(!zero||!white)return false;}return true;}));
+   const currentNav=nav.locator('[aria-current="page"]');assert.equal(await currentNav.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(48, 48, 51)');
+   if(name!=='desktop')assert.ok(await glyphs.evaluateAll(items=>items.every(g=>{const icon=g.getBoundingClientRect(),item=g.closest('a.nav-item').getBoundingClientRect();return Math.abs((icon.left+icon.width/2)-(item.left+item.width/2))<1;})),name+' all compact glyphs remain centered, including Review with pending count');
+
    assert.equal(await page.locator("[data-progress-id]").count(),0);
    assert.equal(await page.getByText("Running (reported)",{exact:true}).count(),0);
    assert.equal(await page.getByText("Stale · last reported running",{exact:true}).count(),0);
@@ -65,7 +70,7 @@ try{
    await page.getByRole("button",{name:"Copy Markdown",exact:true}).waitFor();assert.ok(await page.locator(".review-detail .markdown-body").count()>0);await page.getByRole("button",{name:"Record preference",exact:true}).scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(output,name+"-review.png")});
    await page.getByRole("button",{name:"Record preference",exact:true}).click();
-   await page.getByText("Recorded preference: B — Night · A+",{exact:true}).waitFor();
+   await page.locator("#detail-layer").getByText("Grade: A+",{exact:true}).first().waitFor();assert.ok(page.url().includes("#activity/"));
    await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
    await page.getByRole("link",{name:"Open External Preview",exact:true}).waitFor();
    assert.equal(remote.length,0);
@@ -73,14 +78,28 @@ try{
     for(let n=0;n<3;n++){await page.goto(base+"/#reviews/style");await page.locator("#detail-layer").getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);}
    }
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();
-   const area=page.locator("textarea:visible").first();await area.fill("Fictional browser idea");
-   await page.locator('form button[type="submit"]:visible').first().click();
-   await page.getByText("Fictional browser idea",{exact:true}).waitFor();
+   const captureLayer=page.locator("#detail-layer");const area=captureLayer.getByLabel("Note",{exact:true});await area.fill("Fictional browser idea");
+   const captureIcons=await captureLayer.locator("button.note-icon-action").evaluateAll(nodes=>nodes.map(n=>({label:n.getAttribute("aria-label"),title:n.title,text:n.textContent.trim(),svg:n.querySelector("svg")!==null,src:n.querySelector("img")?.getAttribute("src"),width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height})));
+   assert.ok(captureIcons.length>=3 && captureIcons.every(b=>b.label&&b.title===b.label&&!b.text&&!b.svg&&b.src?.endsWith(".png")&&b.width>=44&&b.height>=44),name+" accessible raster note actions and sufficient touch targets");
+   assert.ok(captureIcons.some(b=>b.label==="Save Note"&&b.src==="/assets/action-save.png"),name+" floppy disk save control");
+   assert.ok(await captureLayer.locator("button.note-icon-action img").evaluateAll(async images=>{for(const img of images){await img.decode();if(img.naturalWidth!==128||img.naturalHeight!==128)return false;const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);const d=ctx.getImageData(0,0,128,128).data;let alpha=false,white=false;for(let n=0;n<d.length;n+=4){if(!d[n+3])alpha=true;else if(d[n]!==255||d[n+1]!==255||d[n+2]!==255)return false;else if(d[n+3]===255)white=true;}if(!alpha||!white)return false;}return true;}),name+" white raster controls with transparent pixels");
+   const gap=await captureLayer.locator(".capture-toolbar").evaluate(n=>n.nextElementSibling.getBoundingClientRect().top-n.getBoundingClientRect().bottom);
+   assert.ok(gap>=12,name+" Request Issue has space before the Note card");
+   await captureLayer.getByRole('button',{name:'Save Note',exact:true}).click();
+   await captureLayer.getByText("Fictional browser idea",{exact:true}).waitFor();
+   const noteRow=()=>captureLayer.locator("article[data-note-id]").filter({hasText:"Fictional browser idea"}),action=page.locator("#dialog");
+   assert.deepEqual(await noteRow().locator(".note-actions button").evaluateAll(nodes=>nodes.map(n=>[n.getAttribute("aria-label"),n.textContent.trim(),Boolean(n.querySelector("img")),Boolean(n.querySelector("svg"))])),[["Edit","",true,false],["Archive","",true,false],["Delete","",true,false]],name+" compact active-note icon-only controls");
+   await noteRow().getByRole("button",{name:"Edit",exact:true}).click();await action.getByLabel("Note",{exact:true}).fill("Fictional browser idea updated");await action.getByRole("button",{name:"Save Changes",exact:true}).click();await captureLayer.getByText("Fictional browser idea updated",{exact:true}).waitFor();
+   await noteRow().getByRole("button",{name:"Archive",exact:true}).click();await action.getByRole("button",{name:"Archive Note",exact:true}).click();await captureLayer.getByText("Fictional browser idea updated",{exact:true}).waitFor({state:"hidden"});
+   await captureLayer.locator(".section-title").getByRole("button",{name:"Archive",exact:true}).click();assert.deepEqual(await noteRow().locator(".note-actions button").evaluateAll(nodes=>nodes.map(n=>[n.getAttribute("aria-label"),n.textContent.trim(),Boolean(n.querySelector("img"))])),[["Restore","",true],["Delete","",true]],name+" archived-note icon-only controls");await noteRow().getByRole("button",{name:"Restore",exact:true}).click();await action.getByRole("button",{name:"Restore Note",exact:true}).click();await captureLayer.locator(".section-title").getByRole("button",{name:"Notes",exact:true}).click();await noteRow().getByRole("button",{name:"Delete",exact:true}).click();await action.getByRole("button",{name:"Cancel",exact:true}).click();await noteRow().waitFor();
+   await page.screenshot({path:path.join(output,name+"-notes.png")});
+   await noteRow().getByRole("button",{name:"Delete",exact:true}).click();await action.getByRole("button",{name:"Delete Note",exact:true}).click();await noteRow().waitFor({state:"hidden"});
+   await captureLayer.getByRole("button",{name:"Close",exact:true}).click();
    await page.goto(base+"/#activity");await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
-   await page.locator("#capture-global").click();const layer=page.locator("#detail-layer");await layer.getByRole("heading",{name:"Capture",exact:true}).waitFor();await layer.getByLabel("Note",{exact:true}).fill("Fictional global capture");await layer.getByRole("button",{name:"Save note",exact:true}).click();await layer.getByText("Fictional global capture",{exact:true}).waitFor();await layer.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+   await page.locator("#capture-global").click();const layer=page.locator("#detail-layer");await layer.getByRole("heading",{name:"Capture",exact:true}).waitFor();await layer.getByLabel("Note",{exact:true}).fill("Fictional global capture");await layer.getByRole("button",{name:"Save Note",exact:true}).click();await layer.getByText("Fictional global capture",{exact:true}).waitFor();await layer.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Activity overflow");
    const saved=await (await page.request.get(base+"/api/state")).json();
-   assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.text==="Fictional browser idea"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
+   assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.noteStatus==="deleted"&&c.noteRevision===4&&c.text===""));assert.ok(saved.captures.some(c=>c.text==="Fictional global capture"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
    console.log(name,width+"x"+height,"PASS: shared status/expiry, provenance, review/grade, capture, activity, no cross-origin media or page errors");
   }finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true});}
  }

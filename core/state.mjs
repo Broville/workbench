@@ -103,7 +103,33 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
       const sourceId=p.sourceId??uuid();if(typeof sourceId!=="string"||!(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(sourceId)))throw new APIError("Invalid capture source ID");
       const scope={projectId:projectId??"unassigned",kind:"capture",sourceId},artifactIds=boundArtifacts(state,p.artifactIds||[],scope),body=text(p.text,"capture",4000,!artifactIds.length);
       const id="note:"+sourceId,prior=state.captures.find(c=>c.id===id);if(prior){if(prior.projectId!==projectId||prior.channel!==channel||prior.text!==body||JSON.stringify(prior.artifactIds)!==JSON.stringify(artifactIds))throw new APIError("Capture source already recorded with different content",409);return current;}
-      const x={id,projectId,text:body,channel,sourceId,artifactIds,createdAt:now};state.captures.push(x);summary="Saved capture";context={entityId:id,title:"Capture",status:"recorded"};break;
+      const x={id,projectId,text:body,channel,sourceId,artifactIds,createdAt:now,updatedAt:now,noteRevision:0,noteStatus:"active"};state.captures.push(x);summary="Saved capture";context={entityId:id,title:"Capture",status:"recorded"};break;
+    }
+    case "capture.edit":
+    case "capture.archive":
+    case "capture.restore":
+    case "capture.delete":{
+      const x=find(state.captures,p.id,"Note"),status=x.noteStatus??"active",revision=x.noteRevision??0;
+      const allowed=["id","noteRevision",...(action.type==="capture.edit"?["text"]:action.type==="capture.delete"?["confirmDelete"]:[])];
+      if(Object.keys(p).some(k=>!allowed.includes(k))||!Number.isSafeInteger(p.noteRevision)||p.noteRevision!==revision||status==="deleted")throw new APIError("Note changed; reopen its current revision",409);
+      projectId=x.projectId??null;
+      if(action.type==="capture.edit"){
+        if(status!=="active")throw new APIError("Restore the note before editing",409);
+        x.text=text(p.text,"note",4000,!(x.artifactIds||[]).length);
+      }else if(action.type==="capture.archive"){
+        if(status!=="active")throw new APIError("Note is not active",409);
+        x.noteStatus="archived";
+      }else if(action.type==="capture.restore"){
+        if(status!=="archived")throw new APIError("Note is not archived",409);
+        x.noteStatus="active";
+      }else{
+        if(p.confirmDelete!==true)throw new APIError("Confirm deletion of this exact note",409);
+        if((x.artifactIds||[]).length||(state.intakes||[]).some(i=>i.source?.channel==="capture"&&i.source.sourceId===x.id))throw new APIError("This note retains source evidence or attachments. Archive it instead.",409);
+        x.text="";x.artifactIds=[];x.noteStatus="deleted";x.deletedAt=now;
+      }
+      x.noteRevision=revision+1;x.updatedAt=now;
+      summary={ "capture.edit":"Edited note","capture.archive":"Archived note","capture.restore":"Restored note","capture.delete":"Deleted note (audit identity retained)" }[action.type];
+      context={entityId:x.id,title:"Note",status:"recorded",noteRevision:x.noteRevision,noteStatus:x.noteStatus??"active"};break;
     }
     case "event.record":{
       projectId=project(state,p.projectId,true);summary=text(p.summary,"summary",1000,true);evidenceUrl=url(p.evidenceUrl,"evidenceUrl");break;

@@ -1,3 +1,4 @@
+import {reviewHistoryDetail} from "../core/review-history.mjs";
 import {reviewIdentifiers} from "./review-ids.mjs";
 import {applyAction,APIError} from "../core/state.mjs";
 import {verifyAccess,verifyReporter,verifyDecisionReader} from "./access.mjs";
@@ -41,6 +42,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(request.method==="POST"&&request.headers.get("sec-fetch-site")==="cross-site")return json({error:"Forbidden origin"},403);
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
+    if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readSnapshot()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
     if(url.pathname==="/api/state"&&request.method==="GET"){
       const snapshot=await storeFactory(env.DB).readSnapshot(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};assertSnapshotSize(view);return json(await reviewIdentifiers(env.DB,view));
     }
