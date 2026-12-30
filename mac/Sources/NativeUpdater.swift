@@ -33,7 +33,7 @@ struct NativeRelease: Codable, Equatable {
     }
     func compatible(architecture nativeArchitecture:String,os:OperatingSystemVersion)->Bool {
         let required=minimumOS.split(separator:".").compactMap{Int($0)}
-        guard required.count==3,architecture==nativeArchitecture || architecture=="universal" else{return false}
+        guard required.count==3,["arm64","x86_64"].contains(nativeArchitecture),architecture==nativeArchitecture || architecture=="universal" else{return false}
         return (os.majorVersion,os.minorVersion,os.patchVersion) >= (required[0],required[1],required[2])
     }
 }
@@ -331,6 +331,9 @@ struct NativeInstall {
     let differing=NativeReleaseIdentity(build:12,payloadDigest:String(repeating:"f",count:64))
     verify((try? InstalledNativeRelease.eligibility(release:release,identity:verified.1,currentBuild:11,known:differing,architecture:"arm64",os:os))==nil,"native updater rejects same build with different signed bytes")
     verify((try? InstalledNativeRelease.eligibility(release:release,identity:verified.1,currentBuild:11,known:nil,architecture:"unknown",os:os))==nil,"native updater rejects incompatible architecture")
+    verify(release.compatible(architecture:"arm64",os:os) && release.compatible(architecture:"x86_64",os:os) && !release.compatible(architecture:"unsupported",os:os),"native updater universal release supports only known Mac architectures")
+    let arm=NativeRelease(schema:1,version:release.version,build:release.build,sourceCommit:release.sourceCommit,pmReview:release.pmReview,architecture:"arm64",minimumOS:release.minimumOS,artifactURL:"https://github.com/Broville/workbench/releases/download/native-v1.0.1-12/Workbench-arm64.zip",sha256:release.sha256,byteCount:release.byteCount,notes:release.notes)
+    verify(arm.compatible(architecture:"arm64",os:os) && !arm.compatible(architecture:"x86_64",os:os),"native updater refuses incompatible single-architecture release")
     verify((try? InstalledNativeRelease.eligibility(release:release,identity:verified.1,currentBuild:11,known:nil,architecture:"arm64",os:OperatingSystemVersion(majorVersion:13,minorVersion:0,patchVersion:0)))==nil,"native updater rejects incompatible macOS")
     verify(!NativeReleaseRedirect.allowed(URL(string:"https://github.com.evil.example/Broville/workbench/releases/download/x")!) && !NativeReleaseRedirect.allowed(URL(string:"https://github.com/other/repo/releases/download/x")!) && !NativeReleaseRedirect.allowed(URL(string:"https://user:secret@github.com/Broville/workbench/releases/download/x")!),"native updater refuses unofficial origins and credentials")
     let fixture=FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("workbench-native-update-fixture-"+UUID().uuidString,isDirectory:true)
