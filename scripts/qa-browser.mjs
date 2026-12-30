@@ -34,6 +34,8 @@ try{
    // Command Deck must not imply they're active. Their original diagnostics
    // still appear intact in Project Details And Controls.
    await page.getByText("No Selected Work",{exact:true}).waitFor();
+   const nav=page.locator('nav[aria-label="Main navigation"]:visible');assert.equal(await nav.locator("a.nav-item").count(),6);assert.equal(await nav.locator('a[href="#capture"]').count(),0);assert.equal(await nav.locator(".nav-label:visible").count(),name==="desktop"?6:0);
+
    assert.equal(await page.locator("[data-progress-id]").count(),0);
    assert.equal(await page.getByText("Running (reported)",{exact:true}).count(),0);
    assert.equal(await page.getByText("Stale · last reported running",{exact:true}).count(),0);
@@ -73,14 +75,21 @@ try{
     for(let n=0;n<3;n++){await page.goto(base+"/#reviews/style");await page.locator("#detail-layer").getByRole("heading",{name:"Choose map styling",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();assert.equal(await page.locator("dialog[open]").count(),1);}
    }
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();
-   const area=page.locator("textarea:visible").first();await area.fill("Fictional browser idea");
-   await page.locator('form button[type="submit"]:visible').first().click();
-   await page.getByText("Fictional browser idea",{exact:true}).waitFor();
+   const captureLayer=page.locator("#detail-layer");const area=captureLayer.getByLabel("Note",{exact:true});await area.fill("Fictional browser idea");
+   await captureLayer.getByRole('button',{name:'Save note',exact:true}).click();
+   await captureLayer.getByText("Fictional browser idea",{exact:true}).waitFor();
+   const noteRow=()=>captureLayer.locator("article[data-note-id]").filter({hasText:"Fictional browser idea"}),action=page.locator("#dialog");
+   await noteRow().getByRole("button",{name:"Edit",exact:true}).click();await action.getByLabel("Note",{exact:true}).fill("Fictional browser idea updated");await action.getByRole("button",{name:"Save Changes",exact:true}).click();await captureLayer.getByText("Fictional browser idea updated",{exact:true}).waitFor();
+   await noteRow().getByRole("button",{name:"Archive",exact:true}).click();await action.getByRole("button",{name:"Archive Note",exact:true}).click();await captureLayer.getByText("Fictional browser idea updated",{exact:true}).waitFor({state:"hidden"});
+   await captureLayer.getByRole("button",{name:"Archive",exact:true}).click();await noteRow().getByRole("button",{name:"Restore",exact:true}).click();await action.getByRole("button",{name:"Restore Note",exact:true}).click();await captureLayer.getByRole("button",{name:"Notes",exact:true}).click();await noteRow().getByRole("button",{name:"Delete",exact:true}).click();await action.getByRole("button",{name:"Cancel",exact:true}).click();await noteRow().waitFor();
+   await page.screenshot({path:path.join(output,name+"-notes.png")});
+   await noteRow().getByRole("button",{name:"Delete",exact:true}).click();await action.getByRole("button",{name:"Delete Note",exact:true}).click();await noteRow().waitFor({state:"hidden"});
+   await captureLayer.getByRole("button",{name:"Close",exact:true}).click();
    await page.goto(base+"/#activity");await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
    await page.locator("#capture-global").click();const layer=page.locator("#detail-layer");await layer.getByRole("heading",{name:"Capture",exact:true}).waitFor();await layer.getByLabel("Note",{exact:true}).fill("Fictional global capture");await layer.getByRole("button",{name:"Save note",exact:true}).click();await layer.getByText("Fictional global capture",{exact:true}).waitFor();await layer.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" Activity overflow");
    const saved=await (await page.request.get(base+"/api/state")).json();
-   assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.text==="Fictional browser idea"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
+   assert.equal(saved.reviews.find(r=>r.id==="style").decision.grade,"A+");assert.ok(saved.captures.some(c=>c.noteStatus==="deleted"&&c.noteRevision===4&&c.text===""));assert.ok(saved.captures.some(c=>c.text==="Fictional global capture"));assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);
    console.log(name,width+"x"+height,"PASS: shared status/expiry, provenance, review/grade, capture, activity, no cross-origin media or page errors");
   }finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true});}
  }

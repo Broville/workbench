@@ -35,7 +35,12 @@ async function fixture(db,sourceCommit){
  });
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Summary\nReview the fictional layout.\n\n## What To Test\n- Confirm the spacing and buttons behave as described.\n\n## Technical Details\nA synthetic draft with full exact technical structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
- await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
+ await group(async()=>{
+  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
+  await act("capture.create",{sourceId:"fixture-archive-note",projectId:root,text:"Fictional archived note for restore testing",channel:"workbench"});
+  await act("capture.archive",{id:"note:fixture-archive-note",noteRevision:0});
+  await act("capture.create",{sourceId:"fixture-delete-note",projectId:null,text:"Fictional disposable note for delete confirmation",channel:"workbench"});
+ });
  const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","guide.link","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","release.record","ci.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{

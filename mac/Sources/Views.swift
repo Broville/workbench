@@ -6,8 +6,14 @@ struct RootView:View {
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
     @FocusState private var layerCloseFocused:Bool
-    @State var captureOpen=false
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
+    var detailPresented:Bool{(m.projectLayerOpen && m.section == .projects && m.state.projects.contains{$0.id==m.selected}) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops || m.section == .activity))}
+    var captureControl:some View{
+        Button{m.openCapture()}label:{
+            Image(systemName:"plus").font(.system(size:24,weight:.heavy)).foregroundStyle(P.text).frame(width:44,height:44)
+                .background(P.card,in:RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).strokeBorder(P.stroke,lineWidth:1))
+        }.buttonStyle(.plain).accessibilityLabel("Capture").help("Capture").keyboardShortcut("n",modifiers:[.command,.shift])
+    }
     var body:some View{
         ZStack{VStack(spacing:0){
             header
@@ -42,7 +48,10 @@ struct RootView:View {
             }}
         }
         }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false};if m.reviewLayerOpen{m.reviewLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
-        .sheet(isPresented:$captureOpen){SheetShell(title:"Capture",help:""){CaptureDetail(m:m)}}
+        // The same top-right affordance stays available above detail layers;
+        // the background copy is hidden, not a second navigation action.
+        .overlay(alignment:.topTrailing){if detailPresented{captureControl.padding(.trailing,17).padding(.top,6)}}
+        .sheet(isPresented:$m.captureOpen){CapturePanel(m:m)}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
         .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
@@ -54,8 +63,8 @@ struct RootView:View {
             Spacer()
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
-            ButtonP(title:"Capture",icon:"plus"){captureOpen=true}
             if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
+            captureControl.opacity(detailPresented ? 0:1).accessibilityHidden(detailPresented)
 
         }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
     }
@@ -72,7 +81,7 @@ struct RootView:View {
         case .reviews:EmptyPanel(icon:"rectangle.on.rectangle",title:"Review Studio",detail:"Select a review to open its exact details and decisions.")
         case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshops",detail:"Select a project conversation to open its transcript.")
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
-        case .capture:CaptureDetail(m:m)
+        case .capture:TodayDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
@@ -139,9 +148,7 @@ struct MiddlePane:View{
                         ForEach(m.reviewHistoryEntries){h in Button{m.selectHistory(h.id)}label:{VStack(alignment:.leading,spacing:5){Text(h.title).small();Text(m.projectName(h.projectId)+" · "+h.kindLabel+" · Revision "+String(h.revision)).caption();if let code=h.displayId{Text(code).caption()};Text(h.outcome).caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel("Open Historical Review: "+h.title)}
                         LabelCaps(value:"Activity History")
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
-                    case .capture:
-                        ButtonP(title:"New capture",icon:"plus"){m.selected=nil}
-                        ForEach(m.state.captures.sorted{$0.createdAt>$1.createdAt}){c in row(c.text,m.projectName(c.projectId),nil,c.id)}
+                    case .capture:EmptyView() // legacy alias opens the global sheet
                     }
                 }.padding(11)
             }
@@ -448,6 +455,18 @@ struct MilestoneDetail:View{
     func detail(_ title:String,_ value:String)->some View{VStack(alignment:.leading,spacing:5){Text(title).font(.system(size:12,weight:.semibold)).foregroundStyle(P.muted);Text(value).font(.system(size:15)).fixedSize(horizontal:false,vertical:true)}}
 }
 
+struct CapturePanel:View{
+    @ObservedObject var m:WorkbenchStore
+    var showArchive:Bool=false
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        VStack(spacing:0){
+            HStack{Text("Capture").font(.system(size:24,weight:.semibold));Spacer();ButtonP(title:"Close"){dismiss()}.keyboardShortcut(.cancelAction)}.padding(20)
+            Divider().overlay(P.stroke)
+            CaptureDetail(m:m,showArchive:showArchive)
+        }.frame(width:640).frame(minHeight:420,idealHeight:650,maxHeight:680).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)
+    }
+}
 struct CaptureDetail:View{
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
@@ -457,22 +476,89 @@ struct CaptureDetail:View{
     @State var sourceCapture:Capture?
     @StateObject var attachments=NativeAttachmentDraft()
     @State var sourceId=UUID().uuidString
+    @State private var archiveOpen=false
+    @State private var operation:NoteOperation?
+    init(m:WorkbenchStore,showArchive:Bool=false){self.m=m;_archiveOpen=State(initialValue:showArchive)}
+    var entries:[Capture]{m.state.captures.filter{$0.effectiveStatus==(archiveOpen ? "archived":"active")}.sorted{($0.updatedAt ?? $0.createdAt)>($1.updatedAt ?? $1.createdAt)}}
+    func referenced(_ note:Capture)->Bool{!(note.artifactIds ?? []).isEmpty || (m.state.intakes ?? []).contains{$0.source.channel=="capture" && $0.source.sourceId==note.id}}
+    func begin(_ note:Capture,mode:String){
+        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
+        operation=NoteOperation(note:note,mode:mode,guardToken:token)
+    }
+    func change(_ note:Capture,mode:String){
+        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
+        Task{_ = await m.write("capture."+mode,["id":note.id,"noteRevision":note.effectiveRevision],precondition:token)}
+    }
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            VStack(alignment:.leading,spacing:5){LabelCaps(value:"Capture / Inbox");Text("Capture a thought").font(.system(size:28,weight:.semibold));Text("Keep an idea, question, or next step without turning it into a new task automatically.").small();ButtonP(title:"Request Issue",icon:"plus",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
+            HStack{Text("New Note").font(.headline);Spacer();ButtonP(title:"Request Issue",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
             Card{
                 VStack(alignment:.leading,spacing:12){
-                    LabelCaps(value:"Note")
-                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:110,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
-                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:115).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
+                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:100,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
+                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:105).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
                     NativeAttachmentPicker(m:m,draft:attachments)
-                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer();ButtonP(title:"Save capture",icon:"checkmark",prominent:true,disabled:!m.writable || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();if m.section == .capture{m.selected=m.state.captures.max(by:{$0.createdAt<$1.createdAt})?.id}}}}}
+                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer()
+                        ButtonP(title:"Save Note",icon:"checkmark",prominent:true,disabled:!m.writable || text.count>4000 || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){
+                            Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();archiveOpen=false}}
+                        }
+                    }
                 }
             }
-            ForEach(m.state.captures.sorted(by:{$0.createdAt>$1.createdAt})){capture in Card{VStack(alignment:.leading,spacing:8){LabelCaps(value:"Saved capture");Text(capture.text).font(.system(size:16,weight:.medium));Text(m.projectName(capture.projectId)+" · "+(capture.channel ?? "workbench")+" · "+Stamp.display(capture.createdAt)).small();ForEach((m.state.artifactBindings ?? []).filter{(capture.artifactIds ?? []).contains($0.id)}){b in AttachmentThumbnail(m:m,meta:b)};if let pid=capture.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=capture;requestIssue=true}}}.frame(maxWidth:.infinity,alignment:.leading)}}
-            Text("Captures are stored only after the service confirms the save.").caption()
-        }.padding(24)
-    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}}
+            HStack{Text("Notes").font(.system(size:20,weight:.semibold));Spacer();Picker("Notes View",selection:$archiveOpen){Text("Active").tag(false);Text("Archive").tag(true)}.pickerStyle(.segmented).labelsHidden().frame(width:175).accessibilityLabel("Notes View")}
+            if entries.isEmpty{Text(archiveOpen ? "No Archived Notes":"No Notes Yet").small()}
+            ForEach(entries){note in Card{VStack(alignment:.leading,spacing:10){
+                if !note.text.isEmpty{Text(note.text).font(.system(size:15)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)}
+                Text(m.projectName(note.projectId)+" · "+(note.channel ?? "workbench")+" · "+Stamp.display(note.updatedAt ?? note.createdAt)).small()
+                ForEach((m.state.artifactBindings ?? []).filter{(note.artifactIds ?? []).contains($0.id)}){binding in AttachmentThumbnail(m:m,meta:binding)}
+                if referenced(note){Text("This note retains attachments or issue evidence. Archive it instead of deleting.").caption()}
+                HStack(spacing:7){
+                    if archiveOpen{ButtonP(title:"Restore",disabled:!m.writable){change(note,mode:"restore")}}
+                    else{
+                        ButtonP(title:"Edit",disabled:!m.writable){begin(note,mode:"edit")}
+                        ButtonP(title:"Archive",disabled:!m.writable){change(note,mode:"archive")}
+                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=note;requestIssue=true}}
+                    }
+                    Spacer();ButtonP(title:"Delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")}
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)}}
+            Text(m.message).caption().accessibilityLabel("Note Action Status: "+m.message)
+        }.padding(20)
+    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}
+    .sheet(item:$operation){op in NoteActionSheet(m:m,operation:op)}}
+}
+struct NoteOperation:Identifiable{
+    let note:Capture;let mode:String;let guardToken:String
+    var id:String{note.id+":"+mode+":"+String(note.effectiveRevision)}
+}
+struct NoteActionSheet:View{
+    @ObservedObject var m:WorkbenchStore
+    @Environment(\.dismiss) var dismiss
+    let operation:NoteOperation
+    @State private var text:String
+    @State private var feedback=""
+    init(m:WorkbenchStore,operation:NoteOperation){self.m=m;self.operation=operation;_text=State(initialValue:operation.note.text)}
+    var note:Capture{operation.note}
+    var deleting:Bool{operation.mode=="delete"}
+    var stillExact:Bool{m.state.captures.contains{$0.id==note.id && $0.effectiveRevision==note.effectiveRevision && $0.effectiveStatus==note.effectiveStatus} && m.guardFor("capture."+operation.mode,["id":note.id])==operation.guardToken}
+    var valid:Bool{stillExact && m.writable && (deleting || (text.count<=4000 && (!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(note.artifactIds ?? []).isEmpty)))}
+    var body:some View{SheetShell(title:deleting ? "Delete Note?":"Edit Note",help:deleting ? "Delete only this exact note. This cannot be undone. Referenced evidence must be archived instead.":"Only the note text changes. Its project, source and attachments remain intact."){
+        Text(m.projectName(note.projectId)+" · Note Revision "+String(note.effectiveRevision)).caption()
+        if deleting{Text(note.text).font(.headline).fixedSize(horizontal:false,vertical:true);Text(note.id).caption().textSelection(.enabled)}
+        else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:140).accessibilityLabel("Note Text")}
+        if !stillExact{Text("Note changed. Close and reopen its current revision.").small().foregroundStyle(P.amber)}
+        if !feedback.isEmpty{Text(feedback).small()}
+        HStack{ButtonP(title:"Cancel"){dismiss()}.keyboardShortcut(.cancelAction);Spacer()
+            if deleting{Button("Delete Note",role:.destructive){Task{await submit()}}.disabled(!valid)}
+            else{ButtonP(title:"Save Changes",prominent:true,disabled:!valid){Task{await submit()}}}
+        }
+    }}
+    func submit()async{
+        guard valid else{return}
+        var payload:[String:Any]=["id":note.id,"noteRevision":note.effectiveRevision]
+        if deleting{payload["confirmDelete"]=true}else{payload["text"]=text}
+        if await m.write("capture."+operation.mode,payload,precondition:operation.guardToken){dismiss()}
+        else{feedback=m.message}
+    }
 }
 struct SheetShell<Content:View>:View{
     let title:String;let help:String;@ViewBuilder var content:()->Content

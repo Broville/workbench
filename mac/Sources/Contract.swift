@@ -80,7 +80,12 @@ struct RatingDraft:Codable,Equatable {let ratings:[VisualRating];let optionId:St
 struct PrivateArtifactBinding:Codable,Equatable,Identifiable {let id:String;let name:String;let mime:String;let size:Int;let sha256:String;let width:Int?;let height:Int?;let verified:Bool}
 struct Decision:Codable,Equatable {let optionId:String;let grade:String;let notes:String;let createdAt:String;var ratings:[VisualRating]?=nil}
 struct Review:Codable,Identifiable,Equatable {let id:String;let projectId:String;let title:String;let description:String;let status:String;let options:[ReviewOption];let decision:Decision?;var reporterLabel:String?=nil;var mode:String?=nil;var draftId:String?=nil;var draftRevision:Int?=nil;var ratingRevision:Int?=nil;var iteration:Int?=nil;var rootReviewId:String?=nil;var previousReviewId:String?=nil;var nextReviewId:String?=nil;var artifactIds:[String]?=nil;var ratingDraft:RatingDraft?=nil;var displayId:String?=nil}
-struct Capture:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let text:String;let createdAt:String;var channel:String?=nil;var sourceId:String?=nil;var artifactIds:[String]?=nil}
+struct Capture:Codable,Identifiable,Equatable {
+    let id:String;let projectId:String?;let text:String;let createdAt:String;var channel:String?=nil;var sourceId:String?=nil;var artifactIds:[String]?=nil
+    var noteRevision:Int?=nil;var noteStatus:String?=nil;var updatedAt:String?=nil;var deletedAt:String?=nil
+    var effectiveRevision:Int{noteRevision ?? 0}
+    var effectiveStatus:String{noteStatus ?? "active"}
+}
 struct Event:Codable,Identifiable,Equatable {let id:String;let projectId:String?;let type:String;let summary:String;let createdAt:String;let evidenceUrl:String;var title:String?=nil;var entityId:String?=nil;var status:String?=nil;var nextStep:String?=nil;var reporterLabel:String?=nil;var presentationStatus:PresentationStatus?=nil}
 struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetId:String;let projectId:String;let title:String;let kind:String;let actionLabel:String;let createdAt:String;var displayId:String?=nil
     var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}

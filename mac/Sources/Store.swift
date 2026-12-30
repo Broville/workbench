@@ -4,6 +4,8 @@ import AppKit
 
 enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",workshops="Workshops",activity="Activity",capture="Capture"
     var id:String{rawValue}
+    // Capture remains a legacy route alias, never a navigation destination.
+    static var allCases:[Section]{[.today,.projects,.issues,.reviews,.workshops,.activity]}
     var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .workshops:return "bubble.left.and.bubble.right";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
 enum LinkState {case disconnected,connecting,connected,failed}
@@ -20,6 +22,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var reviewLayerOpen=false
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
+    @Published var captureOpen=false
     @Published var showConflict=false
     @Published var activityProjectColor=true {didSet{if persist{UserDefaults.standard.set(activityProjectColor,forKey:"Workbench.activityProjectColor")}}}
     @Published var activityStatusColor=true {didSet{if persist{UserDefaults.standard.set(activityStatusColor,forKey:"Workbench.activityStatusColor")}}}
@@ -78,8 +81,9 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
-    func changeSection(_ s:Section){projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop"})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
+    func openCapture(){captureOpen=true}
+    func changeSection(_ s:Section){if s == .capture{openCapture();return};projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop"})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
     }
     func selectReview(_ id:String){if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=a.targetId;return};if let r=state.reviews.first(where:{($0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame) && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selectWorkshop(r.id);return};if historicalReference(id) != nil{selectHistory(id)}}
     func selectWorkshop(_ id:String){if historicalReference(id) != nil && !(state.workshopSessions ?? []).contains(where:{$0.id==id}){selectHistory(id);return};projectLayerOpen=false;reviewLayerOpen=true;section = .workshops;selected=id}
@@ -124,6 +128,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if type.hasPrefix("review.") && type != "review.create"{return "review:"+id}
         if type.hasPrefix("workshop.") && type != "workshop.create"{return "workshop:"+(p["sessionId"] as? String ?? "")}
         if type.hasPrefix("guide."){return "guide:"+project};if type.hasPrefix("adapter."){return "adapter:"+project}
+        if ["capture.edit","capture.archive","capture.restore","capture.delete"].contains(type){return "capture:"+id}
         if ["capture.create","event.record"].contains(type) && project.isEmpty{return "unassigned"}
         return project.isEmpty ? nil:"project-source:"+project
     }
@@ -159,8 +164,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
             case .reviews:if !reviewAttention.contains(where:{$0.targetId==selected}){if reviewLayerOpen,let id=selected,historicalReference(id) != nil{selectHistory(id)}else{selected=firstReviewId;reviewLayerOpen=false}}
             case .workshops:if reviewLayerOpen,let id=selected,historicalReference(id) != nil{selectHistory(id);break};if !(state.workshopSessions ?? []).contains(where:{$0.id==selected}) && !state.reviews.contains(where:{$0.id==selected && $0.mode=="workshop"}){selected=nil;reviewLayerOpen=false}
             case .activity:if reviewLayerOpen,let id=selected,historicalReference(id) != nil{break};if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
-            case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
-            case .today:break
+            case .capture,.today:break
         }
     }
     func openReviewURL(_ raw:String){

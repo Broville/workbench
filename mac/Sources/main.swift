@@ -55,12 +55,18 @@ import UniformTypeIdentifiers
     m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
     m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900);if let id=m.selected{m.selectProject(id);render(RootView(m:m),"03b-Project-Details-FIXTURE",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
-    m.changeSection(.capture);render(RootView(m:m),"05-Capture-FIXTURE",1360,790)
+    m.changeSection(.capture);verify(m.captureOpen && m.section == .activity,"legacy capture route opens only the global overlay");render(CapturePanel(m:m),"05-Capture-FIXTURE",640,700);m.captureOpen=false
     m.changeSection(.reviews);if let id=m.selected{m.selectReview(id)};render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
     print("Generic fixture views only; no live source, write or visible native window.")
 }
 @MainActor func coreTests(){
     nativeUpdateCoreTests()
+    verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
+    let legacyNote=Fixtures.state.captures[0]
+    verify(legacyNote.effectiveRevision==0 && legacyNote.effectiveStatus=="active","Legacy native notes decode as active and revision zero")
+    let captureFixture=WorkbenchStore(fixture:true);captureFixture.changeSection(.projects);let captureSelection=captureFixture.selected;captureFixture.changeSection(.capture)
+    verify(captureFixture.captureOpen && captureFixture.section == .projects && captureFixture.selected==captureSelection,"Native capture alias preserves selected route and opens global overlay")
+
     verify(WorkbenchBrandMark.asset("workbench-icon-accent") != nil && WorkbenchBrandMark.asset("workbench-icon-neutral") != nil,"Approved D4 native raster masks bundled and decoded")
     let ep=try! APIEndpoint("http://127.0.0.1:8765")
     verify(ep.endpoint("state").absoluteString=="http://127.0.0.1:8765/api/state","loopback API route")
@@ -164,6 +170,13 @@ import UniformTypeIdentifiers
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
     await renderHosted(NativeUpdatePanel(updater:NativeUpdater()),"Native-Update-Panel-Unconfigured-Trust",560,420)
+    await renderHosted(CapturePanel(m:m),"Native-Global-Capture-Notes",640,700)
+    await renderHosted(CapturePanel(m:m,showArchive:true),"Native-Notes-Archive",640,700)
+    if let note=m.state.captures.first(where:{note in note.effectiveStatus=="active" && (note.artifactIds ?? []).isEmpty && !(m.state.intakes ?? []).contains(where:{$0.source.channel=="capture" && $0.source.sourceId==note.id})}),let token=m.guardFor("capture.delete",["id":note.id]){
+        await renderHosted(NoteActionSheet(m:m,operation:NoteOperation(note:note,mode:"delete",guardToken:token)),"Native-Exact-Note-Deletion-Confirmation",540,470)
+    }
+
+
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
     m.changeSection(.reviews);m.reviewLayerOpen=false;render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
     if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
@@ -261,6 +274,26 @@ import UniformTypeIdentifiers
     let later=await m.write("capture.create",["text":"Native unrelated update","projectId":NSNull()])
     let independent=await third.write("capture.create",["text":"Native independently unchanged target","projectId":NSNull()])
     verify(later && independent && third.state.captures.contains{$0.text=="Native independently unchanged target"},"Unrelated revisions reconcile unchanged exact action")
+    await m.refresh()
+    guard let original=m.state.captures.first(where:{$0.text=="Native integration fixture only"}),let exact=m.guardFor("capture.edit",["id":original.id]) else{fatalError("Missing native revisioned note")}
+    let staleNoteClient=WorkbenchStore();await staleNoteClient.configure(base,"")
+    guard let staleNoteGuard=staleNoteClient.guardFor("capture.edit",["id":original.id]) else{fatalError("Missing stale native note guard")}
+    let editedNote=await m.write("capture.edit",["id":original.id,"noteRevision":original.effectiveRevision,"text":"Native updated note fixture"],precondition:exact)
+    guard let edited=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Edited note identity lost")}
+    verify(editedNote && edited.text=="Native updated note fixture" && edited.effectiveRevision==original.effectiveRevision+1 && edited.createdAt==original.createdAt && edited.projectId==original.projectId && edited.channel==original.channel && edited.sourceId==original.sourceId && edited.artifactIds==original.artifactIds,"Native note edit preserves exact original provenance")
+    let staleEdit=await staleNoteClient.write("capture.edit",["id":original.id,"noteRevision":original.effectiveRevision,"text":"Stale native note overwrite"],precondition:staleNoteGuard)
+    verify(!staleEdit && staleNoteClient.showConflict && staleNoteClient.state.captures.first(where:{$0.id==original.id})?.text==edited.text,"Native stale note edit fails without overwriting current revision")
+    let archivedNote=await m.write("capture.archive",["id":edited.id,"noteRevision":edited.effectiveRevision])
+    guard let archived=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Archived note lost")}
+    verify(archivedNote && archived.effectiveStatus=="archived" && archived.text==edited.text,"Native note archive retains original note")
+    let restoredNote=await m.write("capture.restore",["id":archived.id,"noteRevision":archived.effectiveRevision])
+    guard let active=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Restored note lost")}
+    verify(restoredNote && active.effectiveStatus=="active" && active.effectiveRevision==archived.effectiveRevision+1,"Native note restore increments exact revision")
+    let refusedDelete=await m.write("capture.delete",["id":active.id,"noteRevision":active.effectiveRevision,"confirmDelete":false])
+    verify(!refusedDelete && m.state.captures.first(where:{$0.id==original.id})?.text==edited.text,"Native note deletion without explicit confirmation is not applied");m.showConflict=false
+    let deletedNote=await m.write("capture.delete",["id":active.id,"noteRevision":active.effectiveRevision,"confirmDelete":true])
+    verify(deletedNote && m.state.captures.first(where:{$0.id==original.id})?.effectiveStatus=="deleted" && m.state.captures.first(where:{$0.id==original.id})?.text=="" && m.state.captures.contains(where:{$0.text=="Native independently unchanged target"}),"Native exact confirmed deletion keeps audit tombstone and unrelated note")
+
     let project=await m.write("project.create",["name":"Native fixture project","description":"Test","objective":"Test","sourceUrl":""])
     verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
     guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
@@ -290,6 +323,17 @@ import UniformTypeIdentifiers
     verify(shelved && m.state.projects.first{$0.id==reg.id}?.lane()=="shelved","native registry shelf acknowledged with no worker")
     let restored=await m.write("project.unshelf",["id":reg.id])
     verify(restored && m.state.projects.first{$0.id==reg.id}?.lane()=="waiting","native unshelf does not invent running work")
+    let linkedSource=UUID().uuidString
+    let linkedNote=await m.write("capture.create",["projectId":reg.id,"sourceId":linkedSource,"text":"Native linked note evidence"])
+    let linkedId="note:"+linkedSource
+    verify(linkedNote,"Native private project note created")
+    let linkedRequest=await m.write("intake.request",["projectId":reg.id,"channel":"capture","sourceId":linkedId,"text":"Native linked note evidence","artifactIds":[String]()])
+    verify(linkedRequest && (m.state.intakes ?? []).contains(where:{$0.source.sourceId==linkedId}),"Native saved note creates retained issue request")
+    let protectedDelete=await m.write("capture.delete",["id":linkedId,"noteRevision":0,"confirmDelete":true])
+    verify(!protectedDelete && m.state.captures.first(where:{$0.id==linkedId})?.text=="Native linked note evidence" && (m.state.intakes ?? []).contains(where:{$0.source.sourceId==linkedId}),"Native referenced note deletion fails closed and preserves issue source");m.showConflict=false
+    let protectedArchive=await m.write("capture.archive",["id":linkedId,"noteRevision":0])
+    verify(protectedArchive && m.state.captures.first(where:{$0.id==linkedId})?.effectiveStatus=="archived","Native referenced note can be archived without erasing issue source")
+
     if let project=m.state.projects.first(where:{$0.name=="Trellis"}){
         let pi=project.id,initial=(m.state.issues ?? []).filter{$0.projectId==pi}
         verify(initial.count==3 && initial.filter{$0.queued}.count==2 && initial.contains{$0.status=="draft"},"native issue library decodes queue and draft")
@@ -332,6 +376,17 @@ import UniformTypeIdentifiers
             guard let uploaded=await m.upload(d,scope:UploadScope(projectId:p.id,kind:"request",sourceId:"workbench:"+key)),let item=uploaded.first else{fatalError("native upload")}
             verify(item.verified && item.sha256==meta.sha256,"native padded JPEG scoped chunk finish and seal")
             guard let sealedBinding=m.state.artifactBindings?.first(where:{$0.id==item.id && $0.verified && $0.sha256==item.sha256}) else{fatalError("Native verified sealed binding missing")};let sealedBytes=try await client.privateArtifact(sealedBinding,download:true);verify(sealedBytes==bytes,"native sealed padded JPEG original byte-exact download")
+            // Synthetic capture image uses its own exact sealed scope rather
+            // than reusing an issue or workshop attachment binding.
+            let noteDraft=NativeAttachmentDraft();noteDraft.add([file]);let noteSource=UUID().uuidString
+            guard let noteFiles=await m.upload(noteDraft,scope:UploadScope(projectId:p.id,kind:"capture",sourceId:noteSource)),let noteFile=noteFiles.first else{fatalError("Native private note attachment seal failed")}
+            let imageNote=await m.write("capture.create",["projectId":p.id,"sourceId":noteSource,"text":"Native image note fixture","artifactIds":[noteFile.id]])
+            let imageNoteID="note:"+noteSource
+            verify(imageNote && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native capture retains private raster upload")
+            let imageNoteEdit=await m.write("capture.edit",["id":imageNoteID,"noteRevision":0,"text":"Native edited image note"])
+            verify(imageNoteEdit && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native note edit preserves exact private attachment")
+            let imageNoteDelete=await m.write("capture.delete",["id":imageNoteID,"noteRevision":1,"confirmDelete":true])
+            verify(!imageNoteDelete && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native note attached evidence cannot be deleted");m.showConflict=false
             let attached=await m.write("intake.request",["projectId":p.id,"channel":"workbench","sourceId":key,"text":"Fictional native attachment request","artifactIds":[item.id]])
             verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
             let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]

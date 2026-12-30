@@ -16,6 +16,7 @@ export function actionKey(type,p,guards={}){
  if(type.startsWith('workshop.')&&type!=='workshop.create')return 'workshop:'+p.sessionId;
  if(type.startsWith('guide.'))return 'guide:'+p.projectId;
  if(type.startsWith('adapter.'))return 'adapter:'+p.projectId;
+ if(['capture.edit','capture.archive','capture.restore','capture.delete'].includes(type))return 'capture:'+p.id;
  if(type==='capture.create'&&!p.projectId||type==='event.record'&&!p.projectId)return 'unassigned';
  if(type==='pm.publish')return 'issue:'+p.issueId;
  if(p.projectId)return 'project-source:'+p.projectId;

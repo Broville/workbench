@@ -197,7 +197,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   allowed(x,["projectId","channel","sourceId","text","artifactIds","scopes","legacyMarker"]);
   const channel=x.channel;if(!["chat","voice","workbench","capture"].includes(channel))fail("Invalid owner source channel");
   const id=channel+":"+key(x.sourceId,"source receipt ID"),raw=need(x.text,"request text",11000);
-  if(channel==="capture"){const c=s.captures.find(c=>c.id===x.sourceId);if(!c||c.text!==raw||(c.projectId&&c.projectId!==p.id))fail("Capture source receipt does not match retained note",409)}
+  if(channel==="capture"){const c=s.captures.find(c=>c.id===x.sourceId);if(!c||c.noteStatus==="deleted"||c.text!==raw||(c.projectId&&c.projectId!==p.id))fail("Capture source receipt does not match retained note",409)}
   const refs=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"request",sourceId:id},{legacy:true});
   const proposals=proposalList(raw,x.scopes);if(new TextEncoder().encode(JSON.stringify(proposals)).length>16000)fail("Draft scope set too large");
   const legacyMarker=x.legacyMarker??null;
