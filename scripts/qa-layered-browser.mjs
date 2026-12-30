@@ -68,9 +68,16 @@ for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,7
  const before=await page.request.get(base+'/api/state').then(r=>r.json()),project=before.projects.find(p=>p.id===fixture.pm.pid),orphan=before.workstreams.find(w=>w.id==="fictional-native-orphan");
  await page.goto(base+'/#projects');await page.getByRole('button',{name:project.name,exact:true}).click();
  await page.getByRole('button',{name:'Remove Orphan',exact:true}).click();
- await page.locator('#dialog').getByRole('button',{name:'Remove Orphan',exact:true}).click();
- await page.waitForFunction(()=>!document.body.textContent.includes('Fictional Manual Duplicate'));
+ const [response]=await Promise.all([page.waitForResponse(r=>r.url()===base+'/api/actions'&&r.request().method()==='POST'),page.locator('#dialog').getByRole('button',{name:'Remove Orphan',exact:true}).click()]);
+ assert.equal(response.status(),200,await response.text());const acknowledged=await response.json();
+ assert(!acknowledged.workstreams.some(w=>w.id===orphan.id),'actual action response removes exact orphan');
+ await page.locator('#dialog').waitFor({state:'hidden'});await page.locator('#detail-layer').waitFor({state:'visible'});
+ assert.equal(await page.locator('#detail-layer').getByRole('heading',{name:orphan.title,exact:true}).count(),0,'current workstream row is gone; closed confirmation/history may retain title');
+ assert.equal(await page.locator('#detail-layer').getByRole('button',{name:'Remove Orphan',exact:true}).count(),0);
  const after=await page.request.get(base+'/api/state').then(r=>r.json());
- assert(!after.workstreams.some(w=>w.id===orphan.id));assert.deepEqual(after.issues,before.issues);assert.deepEqual(after.projects,before.projects);assert(after.events.some(e=>e.type==="workstream.remove_orphan"&&e.entityId===orphan.id));
+ const stableProjects=ps=>ps.map(({lifecycle,...p})=>({...p,lifecycle:lifecycle?{...lifecycle,observedAt:null}:lifecycle}));
+ assert(!after.workstreams.some(w=>w.id===orphan.id));assert.deepEqual(after.issues,before.issues);assert.deepEqual(stableProjects(after.projects),stableProjects(before.projects));assert(after.events.some(e=>e.type==="workstream.remove_orphan"&&e.entityId===orphan.id));
+ assert.deepEqual(after.events.filter(e=>e.type!=="workstream.remove_orphan"),before.events);
+ console.log('PASS: actual owner orphan mutation, scoped visible row removal, exact managed issues/projects and historical evidence preserved');
  await page.screenshot({path:path.join(output,'Orphan-Removed-Managed-Issue-Preserved.png')});await page.close();
 }finally{await browser.close();child.kill();await new Promise(r=>child.once('exit',r));await rm(dir,{recursive:true,force:true})}
