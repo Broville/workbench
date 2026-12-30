@@ -92,3 +92,9 @@ test("PM plain owner view is independently bound without reducing full checks, s
  s=act(s,"pm.publish",payload(s,2,head2));assert.equal(s.pmReviews[1].ownerSummary,undefined);assert.deepEqual(s.pmReviews[0].ownerSummary,r.ownerSummary);
  assert.throws(()=>decide(s,"approved","","",{candidate:head}),/exact/i);
 });
+
+test("new code-bearing worker cannot publish an owner PM card without its exact agent-owned plan",async()=>{
+ let s=await selected(),i=s.issues[0],p=s.projects[0];
+ p.worker={taskId:i.id,workstreamId:"issue:"+i.id,runId:"fictional-plan-required",generation:1,reporterId:grant.id,phase:"succeeded",startedAt:now,deliveryPolicyVersion:1,terminal:{outcome:"succeeded",recordedAt:now,observedAt:now,evidenceUrl:"https://example.com/proof",seq:1}};
+ assert.throws(()=>act(s,"pm.publish",payload(s)),/plan/i);
+});
