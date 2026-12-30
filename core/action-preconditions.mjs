@@ -6,14 +6,14 @@ const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fro
 async function digest(x){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(x))))),v=>v.toString(16).padStart(2,'0')).join('')}
 const src=p=>p?{id:p.id,identity:p.identity,sourceUrl:p.sourceUrl,shelved:p.status==='shelved',shelfRequested:p.shelfRequested??false}:null;
 const worker=w=>w?{taskId:w.taskId,runId:w.runId,generation:w.generation,phase:w.phase,control:w.control,checkpoint:w.checkpoint,terminal:w.terminal}:null;
-const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,retirement:i.retirement,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId}:null;
+const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,retirement:i.retirement,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId,plannedBatchId:i.plannedBatchId}:null;
 function records(s){
  const out={create:true,unassigned:true};
  for(const p of s.projects||[]){
   const id=p.id;out['project-source:'+id]=src(p);
   out['project-edit:'+id]={source:src(p),name:p.name,description:p.description,objective:p.objective,sourceReceipt:p.sourceReceipt};
   out['project-life:'+id]={source:src(p),worker:worker(p.worker),activeIssueId:p.queueControl?.activeIssueId};
-  out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch,batchAvailability:batchAvailability(s,p),batchTargets:(s.issues||[]).filter(i=>i.projectId===id&&(i.queued||i.id===p.queueControl?.activeIssueId)).map(issueTarget)};
+  out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch,plannedBatches:p.queueControl?.plannedBatches,batchAvailability:batchAvailability(s,p),batchTargets:(s.issues||[]).filter(i=>i.projectId===id&&(i.queued||i.id===p.queueControl?.activeIssueId)).map(issueTarget)};
   out['ci:'+id]={source:src(p),policy:effectiveCIPolicy(p)};
   out['guide:'+id]={source:src(p),guide:p.guide};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};

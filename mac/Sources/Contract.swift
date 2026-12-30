@@ -19,8 +19,9 @@ enum ProjectLanes {
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
-struct BatchAvailability:Codable,Equatable {let queueRevision:Int;let eligibleIssueIds:[String];let available:Bool;let splitAvailable:Bool;let reason:String}
-struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil}
+struct PlannedBatch:Codable,Identifiable,Equatable {let id:String;let issueIds:[String];let reason:String;var eligibleIssueIds:[String]?=nil;var blockedReason:String?=nil}
+struct BatchAvailability:Codable,Equatable {let queueRevision:Int;let eligibleIssueIds:[String];let available:Bool;let splitAvailable:Bool;let reason:String;var plannedEligibleIssueIds:[String]?=nil;var plannedAvailable:Bool?=nil;var plannedBatches:[PlannedBatch]?=nil}
+struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil;var plannedBatches:[PlannedBatch]?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
@@ -35,7 +36,7 @@ struct AdoptionPriorWork:Codable,Equatable {let status:String;let candidate:Stri
 struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:String;let summary:String;let evidenceUrl:String}
 struct RetirementReplacement:Codable,Equatable {let issueId:String;let title:String;let externalId:String?;let url:String?}
 struct IssueRetirement:Codable,Equatable {let id:String;let status:String;let reason:String;let approvedAt:String;let replacement:RetirementReplacement?}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil;var presentationStatus:PresentationStatus?=nil}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil;var presentationStatus:PresentationStatus?=nil;var plannedBatchId:String?=nil}
 struct CIRunnerRoute:Codable,Equatable {
     var github:Bool=true;var local:Bool=true;var priority:String="github";var required:Bool?=nil
     var payload:[String:Any]{var result:[String:Any]=["github":github,"local":local,"priority":priority];if let required{result["required"]=required};return result}

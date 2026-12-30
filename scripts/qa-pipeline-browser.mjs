@@ -71,7 +71,7 @@ try{
    await dialog().getByRole("checkbox",{name:"I confirm this exact selected issue should be retired.",exact:true}).check();
    await proof("retirement-owner-decision",dialog());
    await dialog().getByRole("button",{name:"Approve Retirement",exact:true}).click();await dialog().waitFor({state:"hidden"});
-   await old.getByText("Retirement Pending",{exact:true}).waitFor();await proof("retirement-pending",old);
+   await old.locator("[data-lifecycle-status=verifying]").waitFor();await proof("retirement-pending",old);
    const pendingState=await state(),rp=pendingState.projects.find(p=>p.id===fixture.retirement),ri=pendingState.issues.find(i=>i.id===fixture.retiredRoot);
    assert.equal(rp.worker.phase,"cancel_requested");assert.equal(rp.queueControl.activeIssueId,ri.id);
    // Independently simulated trusted adapter result. The provider URLs and
@@ -91,11 +91,20 @@ try{
    assert.equal(await dialog().getByRole("checkbox").count(),3);assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),0);
    await dialog().getByRole("button",{name:"Select All",exact:true}).click();assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),3);
    await dialog().getByRole("button",{name:"Deselect All",exact:true}).click();assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),0);
-   await dialog().getByRole("checkbox",{name:"Fictional Related Alpha",exact:true}).check();await dialog().getByRole("checkbox",{name:"Fictional Related Beta",exact:true}).check();
+   await dialog().getByRole("checkbox",{name:"#2 · Fictional Related Alpha",exact:true}).check();await dialog().getByRole("checkbox",{name:"#3 · Fictional Related Beta",exact:true}).check();
    await dialog().getByText("Primary Issue: Fictional Related Alpha",{exact:true}).waitFor();await dialog().getByLabel("Compatibility And Dependency Reason",{exact:true}).fill("Synthetic related scoped changes");
    await proof("explicit-batch-selection",dialog());await dialog().getByRole("button",{name:"Select Batch",exact:true}).click();await dialog().waitFor({state:"hidden"});let batchState=await state(),bp=batchState.projects.find(p=>p.id===fixture.batchPid);
    assert.deepEqual(bp.queueControl.activeBatch.issueIds,fixture.batchItems.slice(1));assert.equal(bp.queueControl.activeIssueId,fixture.batchItems[1]);assert.equal(batchState.issues.find(i=>i.id===fixture.batchItems[0]).queued,true);assert.equal(bp.worker,undefined);
-   await page.getByRole("button",{name:"Split Batch",exact:true}).click();assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),0);await dialog().getByRole("checkbox",{name:"Fictional Related Beta",exact:true}).check();await dialog().getByRole("button",{name:"Requeue Selected",exact:true}).click();await dialog().waitFor({state:"hidden"});batchState=await state();bp=batchState.projects.find(p=>p.id===fixture.batchPid);assert.equal(bp.queueControl.activeBatch,undefined);assert.equal(bp.queueControl.activeIssueId,fixture.batchItems[1]);
+   await page.getByRole("button",{name:"Split Batch",exact:true}).click();assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),0);await dialog().getByRole("checkbox",{name:"#3 · Fictional Related Beta",exact:true}).check();await dialog().getByRole("button",{name:"Requeue Selected",exact:true}).click();await dialog().waitFor({state:"hidden"});batchState=await state();bp=batchState.projects.find(p=>p.id===fixture.batchPid);assert.equal(bp.queueControl.activeBatch,undefined);assert.equal(bp.queueControl.activeIssueId,fixture.batchItems[1]);
+   // Future planned grouping excludes untouched selected root and preserves exact current scope.
+   await page.getByRole("button",{name:"Plan Related Issues",exact:true}).click();
+   assert.equal(await dialog().getByRole("checkbox").count(),2);assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),0);
+   await dialog().getByRole("button",{name:"Select All",exact:true}).click();assert.equal(await dialog().locator("input[type=checkbox]:checked").count(),2);
+   await dialog().getByLabel("Compatibility And Dependency Reason",{exact:true}).fill("Synthetic future related work");await proof("planned-explicit-selection",dialog());
+   await dialog().getByRole("button",{name:"Save Planned Batch",exact:true}).click();await dialog().waitFor({state:"hidden"});
+   let planned=(await state()).projects.find(p=>p.id===fixture.batchPid);assert.equal(planned.queueControl.activeIssueId,fixture.batchItems[1]);const plan=planned.queueControl.plannedBatches[0];assert.deepEqual(new Set(plan.issueIds),new Set([fixture.batchItems[0],fixture.batchItems[2]]));
+   await page.reload();await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.batchPid);const planCard=page.locator('[data-planned-batch="'+plan.id+'"]');await planCard.waitFor();await proof("planned-persistent",planCard);
+   await planCard.getByRole("button",{name:"Split Planned Batch",exact:true}).click();await dialog().getByRole("button",{name:"Split Planned Batch",exact:true}).click();await dialog().waitFor({state:"hidden"});planned=(await state()).projects.find(p=>p.id===fixture.batchPid);assert.equal(planned.queueControl.plannedBatches.length,0);assert.equal(planned.queueControl.activeIssueId,fixture.batchItems[1]);
    await page.goto(base+"/#capture");await page.getByRole("heading",{name:"Capture",exact:true}).waitFor();await page.getByRole("button",{name:"Request Issue",exact:true}).click();await dialog().getByLabel("Project",{exact:true}).selectOption(fixture.local);await dialog().getByLabel("Request",{exact:true}).fill("Fictional Capture request");await dialog().getByRole("button",{name:"Prepare Draft",exact:true}).click();await dialog().waitFor({state:"hidden"});assert.ok((await state()).issues.some(i=>i.title==="Fictional Capture request"));
    assert.deepEqual(errors,[]);console.log(name,width+"x"+height,"PASS: actual owner request split, draft feedback/revision/exact approval, local identity, queue order, settings, unqueue/requeue/manual Start, unknown adapter, Capture request");
   }finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true})}

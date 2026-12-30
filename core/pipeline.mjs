@@ -19,7 +19,7 @@ const queue=p=>p.queueControl??=( {revision:0,autoImplementation:false,autoOrder
 const bump=p=>{queue(p).revision++;delete queue(p).recommendation};
 export const ordered=(s,p)=>(s.issues||[]).filter(i=>i.projectId===p.id&&i.status==="open"&&i.queued).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));
 const exactQueue=(p,v)=>{if(queue(p).revision!==v)fail("Queue revision changed",409)};
-const compatible=(p,i)=>i.status==="open"&&i.queued&&scopeCurrent(p,i);
+const compatible=(p,i)=>i.status==="open"&&i.queued&&scopeCurrent(p,i)&&i.approval?.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.state==="open";
 function fillPending(s,p){for(const i of (s.issues||[]).filter(i=>i.projectId===p.id&&i.queuePending&&scopeCurrent(p,i)&&i.status==="open").sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id))){if(!enqueue(s,p,i))break}}
 function select(s,p,i,now,reason){
  if(p.status==="shelved"||p.shelfRequested||queue(p).activeIssueId||ownsRun(p.worker))fail("Project cannot select another root",409);
@@ -31,7 +31,7 @@ function select(s,p,i,now,reason){
 export function autoSelect(s,p,now){
  const q=queue(p);
  if(!q.autoImplementation||q.activeIssueId||p.status==="shelved"||p.shelfRequested||ownsRun(p.worker))return;
- const eligible=ordered(s,p).find(i=>compatible(p,i));if(eligible)select(s,p,eligible,now,"automatic");
+ const eligible=ordered(s,p).find(i=>compatible(p,i)||i.plannedBatchId);if(eligible)selectQueued(s,p,eligible,now,"automatic");else{const blocked=(q.plannedBatches||[]).find(b=>planStatus(s,p,b));if(blocked&&!q.plannedBlocked){q.plannedBlocked={planId:blocked.id,reason:planStatus(s,p,blocked),observedAt:now};bump(p)}}
 }
 function enqueue(s,p,i){
  if(i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId===i.id||i.batchRootId)fail("Only an eligible open issue can enter queue",409);
@@ -42,18 +42,74 @@ function enqueue(s,p,i){
 function reorder(s,p,ids){
  const rows=ordered(s,p),existing=rows.map(i=>i.id);
  if(!Array.isArray(ids)||ids.length!==existing.length||new Set(ids).size!==ids.length||ids.some(id=>!existing.includes(id)))fail("Order must contain every current queued issue exactly once",409);
+ for(const plan of queue(p).plannedBatches||[]){
+  const members=plan.issueIds.filter(id=>existing.includes(id)),indices=members.map(id=>ids.indexOf(id));
+  if(indices.some((index,n)=>n&&index!==indices[n-1]+1))fail("Order planned batch as one complete group; preserve member order",409);
+ }
  if(same(ids,existing))return false;
  ids.forEach((id,n)=>{rows.find(i=>i.id===id).position=n+1});bump(p);return true;
 }
 const previouslyStarted=(s,p,i)=>p.worker?.taskId===i.id||(s.workstreams||[]).some(w=>w.projectId===p.id&&w.id==="issue:"+i.id&&!!w.workerRun);
-const batchMemberEligible=(s,p,i)=>!!i&&i.projectId===p.id&&i.status==="open"&&i.approval?.authority==="authenticated-instance-owner"&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.provider==="github"&&i.external.repositoryId===p.identity.externalId&&i.external.state==="open"&&!i.adoption&&!i.batchRootId&&!i.pm&&!i.retirement&&!i.release&&!evidenceOnlyScope(i)&&scopeCurrent(p,i)&&!previouslyStarted(s,p,i);
+const batchMemberEligible=(s,p,i,planId=null)=>!!i&&i.projectId===p.id&&i.status==="open"&&i.approval?.authority==="authenticated-instance-owner"&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.provider==="github"&&i.external.repositoryId===p.identity.externalId&&i.external.state==="open"&&!i.adoption&&!i.batchRootId&&(!i.plannedBatchId||i.plannedBatchId===planId)&&!i.pm&&!i.retirement&&!i.release&&!evidenceOnlyScope(i)&&scopeCurrent(p,i)&&!previouslyStarted(s,p,i);
+const completePlan=(s,p,plan)=>{
+ const all=plan.issueIds.map(id=>(s.issues||[]).find(i=>i.id===id));
+ return all.every((i,n)=>batchMemberEligible(s,p,i,plan.id)&&i.queued&&i.plannedBatchId===plan.id&&i.draftRevision===plan.original[n].draftRevision&&i.external.externalId===plan.original[n].providerIssueId&&same(i.target,plan.target));
+};
+const planLookup=(p,id)=>(queue(p).plannedBatches||[]).find(b=>b.id===id);
+function planEligibility(s,p,editing=null){return ordered(s,p).filter(i=>batchMemberEligible(s,p,i,editing)).map(i=>i.id)}
+function planStatus(s,p,plan){return completePlan(s,p,plan)?null:"Planned batch member lost its exact approved source, eligibility or queue position; edit or split before dispatch.";}
 export function batchAvailability(s,p){
- const q=p.queueControl??{},base={queueRevision:q.revision??0,eligibleIssueIds:[],available:false,splitAvailable:false,reason:""},selected=(s.issues||[]).find(i=>i.projectId===p.id&&i.id===q.activeIssueId);
+ const q=p.queueControl??{},base={queueRevision:q.revision??0,eligibleIssueIds:[],available:false,splitAvailable:false,plannedEligibleIssueIds:[],plannedAvailable:false,plannedBatches:[],reason:""},selected=(s.issues||[]).find(i=>i.projectId===p.id&&i.id===q.activeIssueId);
  if(p.identity?.provider!=="github"||p.status==="shelved"||p.shelfRequested||q.retiringIssueId)return {...base,reason:"Batching Unavailable For This Project"};
+ base.plannedEligibleIssueIds=planEligibility(s,p);base.plannedAvailable=base.plannedEligibleIssueIds.length>=2;
+ base.plannedBatches=(q.plannedBatches||[]).map(b=>({...b,eligibleIssueIds:planEligibility(s,p,b.id),blockedReason:planStatus(s,p,b)}));
  if(q.activeBatch)return {...base,splitAvailable:!ownsRun(p.worker)&&!!selected&&selected.status==="open"&&!selected.pm&&!previouslyStarted(s,p,selected),reason:"A Related Batch Is Already Selected"};
  if(ownsRun(p.worker)||q.activeIssueId&&!batchMemberEligible(s,p,selected))return {...base,reason:"Batching Available After The Current Issue Completes"};
  const ids=[...selected?[selected]:[],...ordered(s,p).filter(i=>batchMemberEligible(s,p,i))].map(i=>i.id);
  return {...base,available:ids.length>=2,eligibleIssueIds:ids,reason:ids.length>=2?"":"At Least Two Eligible Approved Issues Are Required"};
+}
+// A future plan is only queue intent. It grants no worker/provider execution.
+// All original approvals and exact external identities are retained.
+function editPlan(s,p,x,now,uuid,source){
+ const q=queue(p);exactQueue(p,x.queueRevision);
+ if(p.identity?.provider!=="github"||p.status==="shelved"||p.shelfRequested||q.retiringIssueId)fail("Planned batching unavailable for this project",409);
+ const existing=x.planId?planLookup(p,x.planId):null;if(x.planId&&!existing)fail("Planned batch changed or no longer exists",409);
+ const ids=x.issueIds;if(!Array.isArray(ids)||ids.length<2||ids.length>20||new Set(ids).size!==ids.length)fail("Choose 2–20 unique eligible planned issues");
+ const eligible=planEligibility(s,p,existing?.id??null);if(ids.some(id=>!eligible.includes(id)))fail("Choose only exact approved eligible queued issues not in another batch",409);
+ if(!same(ids,eligible.filter(id=>ids.includes(id))))fail("Preserve queue member order",409);
+ const reason=need(x.reason,"compatibility and dependency reason",1200), all=ids.map(id=>s.issues.find(i=>i.id===id)),id=existing?.id??uuid();
+ const original=all.map(i=>({issueId:i.id,position:i.position,draftRevision:i.draftRevision,providerIssueId:i.external.externalId}));
+ for(const i of s.issues)if(i.projectId===p.id&&i.plannedBatchId===id)delete i.plannedBatchId;
+ for(const i of all)i.plannedBatchId=id;
+ const plan={id,issueIds:[...ids],original,reason,target:target(p),source,createdAt:existing?.createdAt??now,updatedAt:now};
+ q.plannedBatches=[...(q.plannedBatches||[]).filter(b=>b.id!==id),plan];
+ // Compact group is indivisible in ordering; unrelated relative order is unchanged.
+ const rows=ordered(s,p),at=rows.findIndex(i=>ids.includes(i.id)),before=rows.slice(0,at).filter(i=>!ids.includes(i.id)),after=rows.slice(at).filter(i=>!ids.includes(i.id));
+ [...before,...all,...after].forEach((i,n)=>i.position=n+1);
+ delete q.plannedBlocked;bump(p);autoSelect(s,p,now);
+ return {event:record(p,null,"Future planned batch saved; exact current worker unchanged",{planId:id,batchIssueIds:ids}),plan};
+}
+function splitPlan(s,p,x,now){
+ const q=queue(p);exactQueue(p,x.queueRevision);const plan=planLookup(p,x.planId);if(!plan)fail("Planned batch no longer exists",409);
+ for(const i of s.issues)if(i.projectId===p.id&&i.plannedBatchId===plan.id)delete i.plannedBatchId;
+ q.plannedBatches=q.plannedBatches.filter(b=>b.id!==plan.id);delete q.plannedBlocked;bump(p);autoSelect(s,p,now);
+ return record(p,null,"Future planned batch split; individual approvals preserved",{planId:plan.id,batchIssueIds:plan.issueIds});
+}
+function selectQueued(s,p,i,now,source){
+ const q=queue(p),plan=i.plannedBatchId?planLookup(p,i.plannedBatchId):null;
+ if(!i.plannedBatchId){const first=ordered(s,p).find(v=>compatible(p,v)||v.plannedBatchId);if(source==="manual"&&first?.plannedBatchId&&first.id!==i.id)fail("Move or split the first planned batch before starting later work",409);return select(s,p,i,now,source);}
+ if(q.activeIssueId||ownsRun(p.worker)||p.status==="shelved"||p.shelfRequested)fail("Current active root must finish before planned dispatch",409);
+ const reason=!plan?"Planned batch identity missing; reconcile before dispatch":planStatus(s,p,plan);
+ if(reason){if(q.plannedBlocked?.planId!==i.plannedBatchId||q.plannedBlocked.reason!==reason){q.plannedBlocked={planId:i.plannedBatchId,reason,observedAt:now};bump(p);}if(source==="manual")fail(reason,409);return;}
+ const first=ordered(s,p).find(v=>compatible(p,v)||v.plannedBatchId);
+ if(i.id!==plan.issueIds[0]||first?.id!==i.id)fail("Only the first eligible member may dispatch the complete planned batch",409);
+ const all=plan.issueIds.map(id=>s.issues.find(v=>v.id===id));
+ q.plannedBatches=q.plannedBatches.filter(b=>b.id!==plan.id);delete q.plannedBlocked;
+ for(const member of all)delete member.plannedBatchId;
+ select(s,p,i,now,source+" planned batch");
+ for(const member of all.slice(1)){member.queued=false;member.batchRootId=i.id;member.updatedAt=now}
+ q.activeBatch={id:i.id,rootIssueId:i.id,issueIds:[...plan.issueIds],original:plan.original,reason:plan.reason,source:plan.source,selectedAt:now,plannedBatchId:plan.id,plannedAt:plan.createdAt};
+ bump(p);fillPending(s,p);
 }
 function selectBatch(s,p,x,now,source){
  const q=queue(p);exactQueue(p,x.queueRevision);
@@ -119,7 +175,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.prioritize_adopted","issue.local_close","issue.retire"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -155,6 +211,8 @@ export function pipelineAction(s,type,payload,now,uuid){
  }
  if(type==="queue.batch_select"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return selectBatch(s,p,x,now,"owner") }
  if(type==="queue.batch_split"){allowed(x,["projectId","queueRevision","issueIds"]);return splitBatch(s,p,x,now)}
+ if(type==="queue.plan_save"){allowed(x,["projectId","queueRevision","planId","issueIds","reason"]);return editPlan(s,p,x,now,uuid,"owner").event}
+ if(type==="queue.plan_split"){allowed(x,["projectId","queueRevision","planId"]);return splitPlan(s,p,x,now)}
  if(type==="queue.settings"){
   allowed(x,["projectId","queueRevision","autoImplementation","autoOrder"]);exactQueue(p,x.queueRevision);
   if(typeof x.autoImplementation!=="boolean"||typeof x.autoOrder!=="boolean")fail("Both independent automation flags required");
@@ -213,8 +271,8 @@ export function pipelineAction(s,type,payload,now,uuid){
  if(["queue.add","queue.remove","queue.start"].includes(type)){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
   if(type==="queue.add"){if(i.queued)return {duplicate:true};if(!enqueue(s,p,i))fail("Queue full; unqueue an item first",409);autoSelect(s,p,now)}
-  if(type==="queue.remove"){if(queue(p).activeIssueId===i.id)fail("Selected root cannot be unqueued; verified closure required",409);if(!i.queued)return {duplicate:true};i.queued=false;bump(p);fillPending(s,p)}
-  if(type==="queue.start")select(s,p,i,now,"manual");
+  if(type==="queue.remove"){if(i.plannedBatchId)fail("Edit or split the whole planned batch before unqueueing a member",409);if(queue(p).activeIssueId===i.id)fail("Selected root cannot be unqueued; verified closure required",409);if(!i.queued)return {duplicate:true};i.queued=false;bump(p);fillPending(s,p)}
+  if(type==="queue.start")selectQueued(s,p,i,now,"manual");
   return record(p,i,type==="queue.start"?"Root selected; awaiting actual worker start":type==="queue.add"?"Issue queued":"Issue unqueued");
  }
  fail("Unsupported pipeline action");
@@ -224,7 +282,7 @@ function requireAdoptionAllowed(s,p){if(p.status==="shelved"||p.shelfRequested)f
 function prioritizeAdoption(s,p,i,x,now){
  const q=queue(p);exactQueue(p,x.queueRevision);requireAdoptionAllowed(s,p);
  const old=s.issues.find(v=>v.id===q.activeIssueId&&v.projectId===p.id),evidenceUrl=https(x.evidenceUrl,"owner priority evidence");
- if(x.confirmUntouched!==true||q.retiringIssueId||q.activeBatch||!old||old.id===i.id||old.status!=="open"||old.selection?.reason!=="automatic"||old.pm||p.worker?.taskId===old.id||ownsRun(p.worker)||!i.adoption?.ownerConfirmedStopped||!i.queued||i.status!=="open"||!scopeCurrent(p,i))fail("Only a verified adopted issue can replace an untouched automatically selected root; never preempt actual work",409);
+ if(x.confirmUntouched!==true||q.retiringIssueId||q.activeBatch||!old||old.id===i.id||old.status!=="open"||old.selection?.reason!=="automatic"||old.pm||p.worker?.taskId===old.id||ownsRun(p.worker)||!i.adoption?.ownerConfirmedStopped||i.plannedBatchId||!i.queued||i.status!=="open"||!scopeCurrent(p,i))fail("Only a verified adopted issue can replace an untouched automatically selected root; never preempt actual work",409);
  // Atomic selection change. Retain history, source and exact old queue priority.
  old.priorSelections=[...(old.priorSelections||[]),{...old.selection,requeuedAt:now,evidenceUrl}];delete old.selection;old.queued=true;
  const remaining=ordered(s,p).filter(v=>v.id!==old.id);old.position=0;[old,...remaining].forEach((v,n)=>v.position=n+1);
@@ -334,12 +392,13 @@ function retirementReport(s,p,i,x,grant,now,uuid){
  return finalizeRetirement(s,p,i,r,ext,now);
 }
 
-export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","ci.due","ci.health","ci.observe"].includes(type)}
+export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","ci.due","ci.health","ci.observe"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
  if(payload.type.startsWith("ci."))return ciReport(s,p,payload,grant,now,uuid);
  if(payload.type==="issue.batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const event=selectBatch(s,p,payload,now,"agent");return {event,receipt:{batch:structuredClone(queue(p).activeBatch),executionPermit:false}};}
+ if(payload.type==="issue.plan"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","planId","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const result=editPlan(s,p,payload,now,uuid,"agent");return {event:result.event,receipt:{plan:result.plan,executionPermit:false}};}
  if(payload.type==="issue.order"){
   allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason","recommendOnly"]);fresh(payload.observedAt,now);
   if(payload.recommendOnly!==undefined&&typeof payload.recommendOnly!=="boolean")fail("Invalid recommendation mode");
@@ -387,11 +446,26 @@ export function pipelineReport(s,payload,grant,now,uuid){
   if(!i.attempt||i.attempt.id!==payload.attemptId||i.attempt.reporterId!==grant.id||i.status!=="verification_pending")fail("Unknown attempt",409);
   i.attempt.outcome=payload.op;i.updatedAt=now;return {event:record(p,i,"Provider creation outcome "+payload.op+"; lookup only"),receipt:{verificationPending:true}};
  }
+ // GitHub may fail to close every related issue automatically (e.g.
+ // non-default merge targets or provider linked-issue limits). A single
+ // exact completion scope is recorded only after the combined approved
+ // candidate, terminal worker, current checks and required delivery.
+ // It is evidence, not permission to bypass the provider or platform gate.
+ if(payload.op==="close_scope"){
+  const b=queue(p).activeBatch,root=b&&s.issues.find(x=>x.id===b.rootIssueId),r=s.pmReviews?.find(v=>v.id===root?.pm?.id);
+  if(!b?.issueIds.includes(i.id)||!r||!i.pmRequired||i.status!=="open"||i.retirement||i.completionAttempt||ownsRun(p.worker)||p.worker?.taskId!==b.rootIssueId||p.worker?.phase!=="succeeded"||root.release?.phase!=="verified"||!r.releasePlan||payload.attemptId!==undefined)fail("Exact delivered combined PM and one open member required; lookup only after an attempt",409);
+  const ext=externalIdentity(p,i,payload.receipt,now);
+  if(ext.state!=="open"||ext.externalId!==i.external?.externalId||ext.prUrl!==r.source.prUrl||ext.prHead!==r.candidate||Date.parse(ext.receipt.observedAt)<Date.parse(i.external.receipt.observedAt))fail("Exact currently open provider issue and designated candidate receipt required",409);
+  requirePMClosure(s,p,i,ext);
+  i.completionAttempt={id:uuid(),reviewId:r.id,revision:r.revision,candidate:r.candidate,providerIssueId:ext.externalId,reporterId:grant.id,reservedAt:now};
+  i.updatedAt=now;i.external=ext;
+  return {event:record(p,i,"Verified delivery completion scope recorded; independent provider authorization required",{evidenceUrl:ext.receipt.evidenceUrl}),receipt:{completionScope:{issueId:i.id,attemptId:i.completionAttempt.id,reviewId:r.id,revision:r.revision,candidate:r.candidate,repositoryId:ext.repositoryId,issueNumber:ext.number,issueUrl:ext.url,externalId:ext.externalId,state:"closed",stateReason:"completed"},executionPermit:false}};
+ }
  if(!["created","lookup"].includes(payload.op))fail("Invalid adapter operation");
  if(payload.op==="created"&&(!i.attempt||i.attempt.id!==payload.attemptId||i.attempt.reporterId!==grant.id||i.status!=="verification_pending"))fail("No matching reserved creation attempt",409);
  if(payload.op==="lookup"&&(!["approved","verification_pending","open","closed"].includes(i.status)))fail("Issue cannot be reconciled",409);
  const external=externalIdentity(p,i,payload.receipt,now);
- if(i.retirement||external.stateReason==="not_planned")fail("Retirement is distinct from successful closure; use exact owner retirement scope",409);
+ if(i.retirement||external.stateReason==="not_planned"||external.stateReason==="duplicate"&&queue(p).activeBatch?.issueIds.includes(i.id))fail("Retirement is distinct from successful closure; use exact owner retirement scope",409);
  if(s.issues.some(other=>other.id!==i.id&&other.external?.provider===external.provider&&other.external?.externalId===external.externalId&&(external.provider==="github"||other.target.identity.externalId===i.target.identity.externalId)))fail("Duplicate provider issue identity",409);
  if(i.external?.provider==="github"&&i.external.prUrl&&!external.prUrl)fail("Previously verified designated PR continuity required",409);
  if(i.external&&i.external.externalId!==external.externalId)fail("Provider identity cannot change",409);
@@ -406,7 +480,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
   const b=queue(p).activeBatch;
   if(b?.issueIds.includes(i.id)){
    if(ownsRun(p.worker)||p.worker?.taskId!==b.rootIssueId||p.worker?.phase!=="succeeded")fail("Batch closure requires actual terminal success for its one worker",409);
-   requirePMClosure(s,p,i,external);i.closedAt=external.receipt.observedAt;i.queued=false;
+   requirePMClosure(s,p,i,external);if(i.completionAttempt)i.completionAttempt.verifiedAt=external.receipt.observedAt;i.closedAt=external.receipt.observedAt;i.queued=false;
    if(b.issueIds.every(id=>s.issues.find(v=>v.id===id)?.status==="closed")){
     queue(p).lastBatch={...b,closedAt:now};delete queue(p).activeBatch;queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;delete queue(p).selectedRelease;bump(p);fillPending(s,p);autoSelect(s,p,now);
    }
