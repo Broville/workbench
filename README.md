@@ -23,7 +23,7 @@ npm start
 
 Open `http://127.0.0.1:8765`. The service binds only to loopback, with default storage at `private/state.json` and its SQLite companion. Use `npm start -- --data /absolute/private/state.json` for your own private data directory. Keep both storage artifacts and use the documented backup procedure.
 
-On macOS 14+ with Xcode command-line tools, build the native app with `zsh mac/build.sh` and launch `open mac/build/Workbench.app`. It connects to the same local service by default. See [macOS Client Setup](mac/README.md) for supported remote connections and authentication. The ChatGPT Site uses its browser and MCP identity; it is not a drop-in native authentication endpoint.
+On macOS 14+ with Xcode command-line tools, build the native app with `zsh mac/build.sh` and launch `open mac/build/Workbench.app`. It connects to the same local service by default. See [macOS Client Setup](mac/README.md) for supported remote connections and authentication. The ChatGPT Site uses its browser and MCP identity; native owner API access is not currently supported. See the [verified managed Site connection boundary](docs/native-managed-site-auth.md).
 
 For independently hosted remote access, follow the [Cloudflare Access / D1 Setup](docs/deployment.md). Do not expose the local server publicly. For a fictional demonstration, stop the local app first and use `npm run demo` instead; it does not contain your real workspace data.
 

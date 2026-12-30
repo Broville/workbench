@@ -74,6 +74,7 @@ struct UploadSetReceipt:Codable,Equatable{
 }
 extension APIClient {
     func attachment(_ op:String,_ body:[String:Any])async throws->[String:Any]{
+        try base.requireNativeSupport()
         var r=request(base.endpoint("attachments").appendingPathComponent(op),method:"POST",body:try JSONSerialization.data(withJSONObject:body))
         r.timeoutInterval=30
         let (data,res)=try await session.data(for:r);guard data.count<1024*1024,let h=res as? HTTPURLResponse,let j=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw APIError.invalidResponse}
@@ -83,6 +84,7 @@ extension APIClient {
         let j=try await attachment(op,body);return try JSONDecoder().decode(UploadSetReceipt.self,from:JSONSerialization.data(withJSONObject:j))
     }
     func privateArtifact(_ meta:PrivateArtifactBinding,download:Bool=false)async throws->Data{
+        try base.requireNativeSupport()
         var parts=URLComponents(url:base.endpoint("attachments").appendingPathComponent("files").appendingPathComponent(meta.id),resolvingAgainstBaseURL:false)!
         if download{parts.queryItems=[URLQueryItem(name:"download",value:"1")]}
         guard let u=parts.url,base.sameOrigin(u) else{throw APIError.invalidURL}

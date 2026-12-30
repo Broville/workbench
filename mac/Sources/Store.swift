@@ -75,10 +75,12 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func selectReview(_ id:String){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=id}
     func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
     func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
-    func client()throws->APIClient{APIClient(base:try APIEndpoint(baseURL),token:token,session:session)}
+    func client()throws->APIClient{let ep=try APIEndpoint(baseURL);try ep.requireNativeSupport();return APIClient(base:ep,token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
-        do{_ = try APIEndpoint(base);guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
+        do{let ep=try APIEndpoint(base);if ep.isManagedChatGPTSite{
+            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;projectLayerOpen=false;reviewLayerOpen=false;sessionDrafts.removeAll();pendingMutationIDs.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
+        };guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
         if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
         generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false;reviewLayerOpen=false
