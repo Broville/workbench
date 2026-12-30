@@ -159,6 +159,8 @@ import UniformTypeIdentifiers
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
+    if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
+    m.changeSection(.reviews);m.reviewLayerOpen=false;render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -229,6 +231,17 @@ import UniformTypeIdentifiers
         verify(m.state.questions?.first(where:{$0.id==q.id})?.status=="obsolete" && m.state.questions?.first(where:{$0.id==q.id})?.response==nil && !m.attention.contains{$0.targetId==q.id},"Native actual CI ready clears only linked question without fake response")
         verify(m.attention.contains{$0.targetId=="question:fictional-scope"},"Native unrelated project question remains pending")
     }
+    if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}),let available=batch.batchAvailability{
+        let ids=available.eligibleIssueIds,items=(m.state.issues ?? []).filter{$0.projectId==batch.id}
+        verify(available.available && ids.count==3 && ids.first==batch.queueControl?.activeIssueId,"Native authoritative exact eligible batch choice")
+        if let long=items.first(where:{$0.external?.number==2}){let label=replacementIssueLabel(long);verify(label.short.hasPrefix("#2 — ") && label.short.hasSuffix("…") && label.full.hasSuffix("Dropdown"),"Native replacement number prefix, ellipsis and full accessible title")}
+        if let short=items.first(where:{$0.external?.number==3}){verify(replacementIssueLabel(short).short=="#3 — "+short.title,"Native replacement short label unchanged")}
+        let selected=Array(ids.dropFirst()),didGroup=await m.write("queue.batch_select",["projectId":batch.id,"queueRevision":available.queueRevision,"issueIds":selected,"reason":"Synthetic exact explicitly selected related scope"])
+        let grouped=m.state.projects.first{$0.id==batch.id}
+        verify(didGroup && grouped?.queueControl?.activeBatch?.issueIds==selected && grouped?.queueControl?.activeIssueId==selected.first && m.state.issues?.first(where:{$0.id==ids[0]})?.queued==true,"Native explicit batch selection requeues untouched old selection; no hidden primary")
+        if let q=grouped?.queueControl{let didSplit=await m.write("queue.batch_split",["projectId":batch.id,"queueRevision":q.revision,"issueIds":[selected[1]]]);verify(didSplit && m.state.projects.first{$0.id==batch.id}?.queueControl?.activeBatch==nil,"Native valid split requeues only explicit companion")}
+        verify(m.state.projects.first(where:{$0.name=="Fictional Release Provenance"})?.batchAvailability?.available==false,"Native approved releasing issue exposes no batch availability")
+    }else{fatalError("Missing native batch choice fixture")}
     let before=m.state.revision
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
