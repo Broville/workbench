@@ -44,19 +44,36 @@ function reorder(s,p,ids){
  if(same(ids,existing))return false;
  ids.forEach((id,n)=>{rows.find(i=>i.id===id).position=n+1});bump(p);return true;
 }
+const previouslyStarted=(s,p,i)=>p.worker?.taskId===i.id||(s.workstreams||[]).some(w=>w.projectId===p.id&&w.id==="issue:"+i.id&&!!w.workerRun);
+const batchMemberEligible=(s,p,i)=>!!i&&i.projectId===p.id&&i.status==="open"&&i.approval?.authority==="authenticated-instance-owner"&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.provider==="github"&&i.external.repositoryId===p.identity.externalId&&i.external.state==="open"&&!i.adoption&&!i.batchRootId&&!i.pm&&!i.retirement&&!i.release&&!evidenceOnlyScope(i)&&scopeCurrent(p,i)&&!previouslyStarted(s,p,i);
+export function batchAvailability(s,p){
+ const q=p.queueControl??{},base={queueRevision:q.revision??0,eligibleIssueIds:[],available:false,splitAvailable:false,reason:""},selected=(s.issues||[]).find(i=>i.projectId===p.id&&i.id===q.activeIssueId);
+ if(p.identity?.provider!=="github"||p.status==="shelved"||p.shelfRequested||q.retiringIssueId)return {...base,reason:"Batching Unavailable For This Project"};
+ if(q.activeBatch)return {...base,splitAvailable:!ownsRun(p.worker)&&!!selected&&selected.status==="open"&&!selected.pm&&!previouslyStarted(s,p,selected),reason:"A Related Batch Is Already Selected"};
+ if(ownsRun(p.worker)||q.activeIssueId&&!batchMemberEligible(s,p,selected))return {...base,reason:"Batching Available After The Current Issue Completes"};
+ const ids=[...selected?[selected]:[],...ordered(s,p).filter(i=>batchMemberEligible(s,p,i))].map(i=>i.id);
+ return {...base,available:ids.length>=2,eligibleIssueIds:ids,reason:ids.length>=2?"":"At Least Two Eligible Approved Issues Are Required"};
+}
 function selectBatch(s,p,x,now,source){
  const q=queue(p);exactQueue(p,x.queueRevision);
- if(q.retiringIssueId||q.activeBatch||p.identity.provider!=="github"||p.status==="shelved"||p.shelfRequested||ownsRun(p.worker))fail("Batch requires an idle same-project GitHub root",409);
+ const availability=batchAvailability(s,p);
+ if(!availability.available)fail(availability.reason,409);
  const ids=x.issueIds;if(!Array.isArray(ids)||ids.length<2||ids.length>20||new Set(ids).size!==ids.length)fail("Choose 2–20 unique approved related issues");
- const rows=ordered(s,p),all=ids.map(id=>s.issues.find(i=>i.id===id&&i.projectId===p.id));
- if(all.some(i=>!i||i.status!=="open"||!i.approval||!i.external||i.external.provider!=="github"||i.adoption||i.batchRootId||i.pm||evidenceOnlyScope(i)||!scopeCurrent(p,i)))fail("Batch must contain only exact approved compatible same-project GitHub issues",409);
- const rootIssue=all[0];if(q.activeIssueId&&q.activeIssueId!==rootIssue.id||p.worker?.taskId===rootIssue.id)fail("Batch cannot preempt an owned or previously started root",409);
- if(all.slice(q.activeIssueId?1:0).some(i=>!i.queued))fail("Only queued compatible issues can join a batch",409);
- const queuedOrder=rows.map(i=>i.id),chosen=ids.filter(id=>queuedOrder.includes(id));
- if(!same(chosen,queuedOrder.filter(id=>ids.includes(id))))fail("Preserve current owner queue order",409);
- const reason=need(x.reason,"compatibility and dependency reason",1200);
+ if(ids.some(id=>!availability.eligibleIssueIds.includes(id)))fail("Batch must contain only exact approved compatible same-project GitHub issues",409);
+ if(!same(ids,availability.eligibleIssueIds.filter(id=>ids.includes(id))))fail("Preserve current owner queue order",409);
+ const all=ids.map(id=>s.issues.find(i=>i.id===id&&i.projectId===p.id)),rootIssue=all[0],reason=need(x.reason,"compatibility and dependency reason",1200);
  const original=all.map(i=>({issueId:i.id,position:i.position??0,draftRevision:i.draftRevision,providerIssueId:i.external.externalId}));
- // Reserve the root before companions are removed. One selected worker root remains canonical.
+ // An explicitly checked group determines its primary. Only an untouched selected
+ // issue can return to the queue, in the same transaction; no hidden member or
+ // dispatch of an unapproved/previously started root.
+ if(q.activeIssueId&&q.activeIssueId!==rootIssue.id){
+  if(source!=="owner")fail("Agent batch cannot preempt an existing selection",409);
+  const old=s.issues.find(i=>i.id===q.activeIssueId);if(!batchMemberEligible(s,p,old))fail("Selected issue is no longer eligible for requeue",409);
+  old.queued=true;old.updatedAt=now;delete old.selectedAt;delete old.selection;
+  const stream=(s.workstreams||[]).find(w=>w.id==="issue:"+old.id&&w.projectId===p.id);if(stream){stream.status="queued";stream.nextStep="Requeued before worker start by explicit owner batch selection";stream.updatedAt=now;}
+  q.activeIssueId=null;delete q.activeWorkstreamId;delete q.selectedRelease;
+  ordered(s,p).forEach((i,n)=>i.position=n+1);
+ }
  if(!q.activeIssueId)select(s,p,rootIssue,now,source+" batch");
  const members=all.slice(1);for(const i of members){i.queued=false;i.batchRootId=rootIssue.id;i.updatedAt=now;}
  q.activeBatch={id:rootIssue.id,rootIssueId:rootIssue.id,issueIds:ids,original,reason,source,selectedAt:now};bump(p);fillPending(s,p);
@@ -64,7 +81,7 @@ function selectBatch(s,p,x,now,source){
 }
 function splitBatch(s,p,x,now){
  const q=queue(p);exactQueue(p,x.queueRevision);const b=q.activeBatch;if(!b||!Array.isArray(x.issueIds)||!x.issueIds.length||x.issueIds.includes(b.rootIssueId)||new Set(x.issueIds).size!==x.issueIds.length||x.issueIds.some(id=>!b.issueIds.includes(id)))fail("Choose only batch companions to requeue",409);
- const rootIssue=s.issues.find(i=>i.id===b.rootIssueId);if(ownsRun(p.worker)||rootIssue?.pm||!rootIssue||rootIssue.status!=="open")fail("Cannot split an active worker or reviewed batch",409);
+ const rootIssue=s.issues.find(i=>i.id===b.rootIssueId);if(ownsRun(p.worker)||rootIssue?.pm||!rootIssue||rootIssue.status!=="open"||previouslyStarted(s,p,rootIssue))fail("Cannot split an active worker or reviewed batch",409);
  const rows=ordered(s,p);const released=x.issueIds.map(id=>s.issues.find(i=>i.id===id&&i.batchRootId===b.rootIssueId));if(released.some(i=>!i||i.status!=="open")||rows.length+released.length>40)fail("Batch split requires eligible open items and queue capacity",409);
  for(const i of released){delete i.batchRootId;i.queued=true;i.updatedAt=now;}
  // Restore companions at their recorded places and leave other queue order intact.
