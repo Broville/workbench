@@ -1,3 +1,4 @@
+import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
@@ -67,7 +68,7 @@ test("retirement preserves and invalidates prior PM authority, cannot retire act
  const pr={prUrl:source+"/pull/2",prNumber:2,prHead:head,prIssueId:"401",checksUrl:source+"/pull/2/checks",checksHead:head};
  s=(await adapter(s,root,"lookup","pr",{receipt:provider(root,1,pr)})).state;
  s=(await report(s,{...common,reportId:"done",op:"success",seq:1,evidenceUrl:"https://example.test/done"})).state;
- s=act(s,"pm.publish",{projectId:pId,issueId:root.id,revision:1,candidate:head,title:"Fictional PM",changes:["Fictional"],whatToTest:["Fictional"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.test/check"}],appUrl:"https://example.test/canary",evidenceUrl:"https://example.test/done",artifactIds:[],mergeAfterPM:true});
+ s=act(s,"pm.publish",{projectId:pId,issueId:root.id,revision:1,candidate:head,title:"Fictional PM",changes:["Fictional"],whatToTest:["Fictional"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.test/check"}],appUrl:"https://example.test/canary",evidenceUrl:"https://example.test/done",artifactIds:[],mergeAfterPM:true,releasePlan:fixtureSourcePlan});
  const pm=s.pmReviews.at(-1);s=act(s,"pm.decide",{projectId:pId,issueId:root.id,id:pm.id,revision:1,candidate:head,outcome:"approved"});
  const decision=structuredClone(s.pmReviews.at(-1).decision);s=act(s,"issue.retire",ownerPayload(s,root,next));const r=issue(s,root.id).retirement;assert.equal(s.pmReviews.at(-1).status,"superseded");assert.deepEqual(s.pmReviews.at(-1).decision,decision);
  await assert.rejects(report(s,{type:"pm.merge_scope",reportId:"no-merge",issueId:root.id,id:pm.id,revision:1,candidate:head,prUrl:pr.prUrl}),/outside scope|selected open root/);

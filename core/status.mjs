@@ -2,6 +2,7 @@ import {eligibleOrphan,visibleWorkstream} from "./workstreams.mjs";
 import {effectiveCIPolicy} from "./ci-policy.mjs";
 import {batchAvailability} from "./pipeline.mjs";
 import {commandDeck} from "./command-deck.mjs";
+import {ciMonitoring} from "./ci-monitor.mjs";
 import {reconcileStatus} from "./reconciliation.mjs";
 import {projectObservation} from "./lifecycle.mjs";
 // One server decision, shared by web and native clients. A report is not a live lease.
@@ -22,7 +23,7 @@ export function observation(workstream, now = new Date().toISOString()) {
   };
 }
 export function presentRecord(kind, value, now, hasPendingReview=false) {
-  if(kind === "projects")return {...value,ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
+  if(kind === "projects")return {...value,ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now)};
   return kind === "workstreams" ? {...value, observation: observation(value, now)} : value;
 }
 export function presentState(state, now = new Date().toISOString()) {

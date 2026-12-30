@@ -1,3 +1,4 @@
+import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
@@ -89,9 +90,9 @@ test("selected root fences actual worker and verifies closure before next automa
  assert.match(presentState(s,now).projects[0].lifecycle.reason,/closure/);
  await assert.rejects(send(s,i,"lookup","close-before-pm",{receipt:actual(i,1,{state:"closed"})}),/PM Testing/);
  s=(await send(s,i,"lookup","pr-verified",{receipt:actual(i,1,prProof())})).state;
- s=act(s,"pm.publish",{projectId:"atlas",issueId:i.id,revision:1,candidate:"a".repeat(40),title:"Fictional PM",changes:["Change"],whatToTest:["Test"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.com/check"}],limitations:[],appUrl:"https://example.com/canary",artifactIds:[],mergeAfterPM:true,evidenceUrl:"https://example.com/done"});
+ s=act(s,"pm.publish",{projectId:"atlas",issueId:i.id,revision:1,candidate:"a".repeat(40),title:"Fictional PM",changes:["Change"],whatToTest:["Test"],checks:[{label:"Check",status:"passed",required:true,evidenceUrl:"https://example.com/check"}],limitations:[],appUrl:"https://example.com/canary",artifactIds:[],mergeAfterPM:true,releasePlan:fixtureSourcePlan,evidenceUrl:"https://example.com/done"});
  s=act(s,"pm.decide",{projectId:"atlas",issueId:i.id,id:s.pmReviews[0].id,revision:1,candidate:"a".repeat(40),outcome:"approved"});
- s=(await send(s,i,"lookup","close-verified",{receipt:actual(i,1,{state:"closed",...prProof()})})).state;assert.equal(q(s).activeIssueId,j.id);assert.equal(s.issues[0].status,"closed");assert.equal(presentState(s,now).projects[0].lifecycle.lane,"waiting");
+ s=await qualifySource(s,issueGrant,now,i.id);s=(await send(s,i,"lookup","close-verified",{receipt:actual(i,1,{state:"closed",...prProof()})})).state;assert.equal(q(s).activeIssueId,j.id);assert.equal(s.issues[0].status,"closed");assert.equal(presentState(s,now).projects[0].lifecycle.lane,"waiting");
  await assert.rejects(send(s,i,"lookup","replay-open",{receipt:actual(i,1,prProof())}),/cannot reopen/);
 });
 test("Site/local materialization has no fictional issue number and requires terminal evidence for local closure",async()=>{

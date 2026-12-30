@@ -36,7 +36,7 @@ async function fixture(db,sourceCommit){
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","release.record"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","release.record","ci.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{
   await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"});const i=state.issues.find(x=>x.projectId===ids[name]);
@@ -121,6 +121,9 @@ async function fixture(db,sourceCommit){
   await report({...rr,reportId:"seed-release-checks",phase:"qualified",qualification:{mainSha:merged,mainTree:tree,status:"passed",evidenceUrl:e}},when(2));
   await report({...rr,reportId:"seed-release-prepared",phase:"prepared",preparation:{siteProjectId:site.projectId,siteOrigin:site.origin,priorSiteSourceSha:oldSite,priorCanonicalSha:oldCanonical,priorVersionId:site.priorVersionId,aclRevision:1,canonicalReleaseSha:merged,canonicalTree:tree,trackedBytesDigest:"7".repeat(64),privateOverlayPreserved:true,evidenceUrl:e}},when(3));
   await report({...rr,reportId:"seed-release-blocked",phase:"blocked",blocker:{kind:"platform_contract",reason:"Fictional platform could not distinguish prior private Site source from approved canonical release",evidenceUrl:e}},when(4));
+  const ci=(over={})=>{const v={repositoryId:p.identity.externalId,ref:"refs/heads/main",head:merged,tree,currentHead:merged,currentTree:tree,workflowId:"verify",runId:"52660164865",runNumber:68,attempt:1,jobId:"162966439096",jobKey:"portable",runnerKind:"github",lane:"standardLinux",state:"completed",conclusion:"failure",executed:true,noRunnerConfirmed:false,providerRequired:true,providerCheckVerified:true,prUrl:null,summary:"Fictional portable assertion failure; no live GitHub action",...over};return {...v,sourceEvidenceUrl:p.sourceUrl+"/commit/"+v.currentHead,evidenceUrl:p.sourceUrl+"/actions/runs/"+v.runId+"/job/"+v.jobId}};
+  await report({type:"ci.observe",projectId:pid,reportId:"seed-release-ci-failure",record:ci()},when(5));
+
  });
  await report({type:"question.request",reportId:"canary-question",projectId:root,id:"canary-question",title:"Choose Fictional Workflow",prompt:"## What Is Being Asked?\nChoose a synthetic direction.",responseType:"choice",options:[{id:"a",label:"First Direction",description:"Fictional only"},{id:"b",label:"Second Direction",description:"Fictional only"}]});
  // The actual validated upload path is shared, with owner-only original bytes and exact receipt.

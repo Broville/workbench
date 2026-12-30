@@ -4,15 +4,15 @@ import ImageIO
 
 struct ProjectIdentity:Codable,Equatable {let provider:String;let externalId:String}
 struct SourceReceipt:Codable,Equatable {let sourceUrl:String;let identity:ProjectIdentity;let evidenceUrl:String;let observedAt:String;let provenance:String}
-struct ProjectLifecycle:Codable,Equatable {let lane:String;let reason:String;let needsOwner:Bool;let activeWorker:Bool;let leaseExpired:Bool;let shelfPending:Bool;let observedAt:String}
+struct ProjectLifecycle:Codable,Equatable {let lane:String;let reason:String;let needsOwner:Bool;let activeWorker:Bool;let leaseExpired:Bool;let shelfPending:Bool;let observedAt:String;var releaseLabel:String?=nil}
 struct WorkerCheckpoint:Codable,Equatable {let id:String;let evidenceUrl:String;let observedAt:String;let recordedAt:String}
 struct WorkerTerminal:Codable,Equatable {let outcome:String;let evidenceUrl:String;let summary:String;let observedAt:String;let recordedAt:String;let seq:Int}
 struct WorkerHold:Codable,Equatable {let reason:String;let resumeCondition:String;let checkpointId:String;let observedAt:String;let recordedAt:String;let source:String;let requiresOwnerResume:Bool?}
 struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let reporterId:String;let reporterLabel:String;let phase:String;let startedAt:String;let lastSeq:Int;let lastObservedAt:String;let lastSummary:String;let leaseExpiresAt:String?;let lastHeartbeatAt:String?;let checkpoint:WorkerCheckpoint?;let terminal:WorkerTerminal?;let evidenceUrl:String?;let hold:WorkerHold?}
 struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
 enum ProjectLanes {
-    static let order=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"]
-    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+    static let order=["needs_me","actively_working","on_hold","waiting","releasing","verification_pending","completed","shelved"]
+    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "releasing":return "Releasing";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
@@ -42,9 +42,11 @@ struct CICompatibility:Codable,Equatable {
     var payload:[String:Any]{["linux":linux.payload,"macos":macos.payload,"windows":windows.payload]}
 }
 struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=CIRunnerRoute();var compatibility=CICompatibility()}
+struct CIAlert:Codable,Equatable{let jobKey:String;let status:String;let evidenceUrl:String}
+struct CIMonitoring:Codable,Equatable{let health:String;let reason:String;let alerts:[CIAlert]}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }
@@ -77,7 +79,7 @@ struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetI
     var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}
 }
 struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
-struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil}
+struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil;var ciLabel:String?=nil;var ciEvidenceUrl:String?=nil}
 struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction];var progress:[CommandProgress]?=nil}
 struct WorkbenchState:Codable,Equatable {
     let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil

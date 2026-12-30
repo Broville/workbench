@@ -1,6 +1,7 @@
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
+import {ciReport} from "./ci-monitor.mjs";
 import {ownsRun,controlWorker} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const need=(v,n,max=2000)=>{if(typeof v!=="string"||!v.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||new TextEncoder().encode(v).length>max)fail("Invalid "+n);return v};
@@ -105,6 +106,16 @@ function proposalList(raw,scopes){
 }
 function makeIssue(s,p,request,d,now,uuid){
  const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};s.issues.push(i);return i;
+}
+// An attributed CI finding is an unapproved intake, never an owner request or a provider creation permit.
+export function createCIRemediationDraft(s,p,f,now,uuid){
+ const sourceId="ci:"+p.id+":"+f.key,id=sourceId;
+ s.intakes??=[];s.issues??=[];
+ const prior=s.intakes.find(x=>x.id===id);if(prior)return s.issues.find(x=>x.requestId===id);
+ const title=("Remediate CI Failure: "+f.jobKey+" ("+f.ref+")").slice(0,150);
+ const body="## Goal\nResolve the genuine failed check without retries or unrelated scope.\n\n## Verified Observation\nRepository: "+p.sourceUrl+"\nRef: "+f.ref+"\nHead: "+f.head+"\nTree: "+f.tree+"\nWorkflow/run/attempt/job: "+f.workflowId+"/"+f.runId+"/"+f.attempt+"/"+f.jobId+"\nEvidence: "+f.evidenceUrl+"\nObserved problem: "+f.summary+"\n\n## Required Behavior\nDiagnose the exact failure, repair the cause, verify only affected checks with independently qualified evidence, and preserve unrelated projects and approval gates.\n\n## Acceptance Criteria\n- [ ] Root cause and candidate are independently verified.\n- [ ] Correct required checks pass for the exact current revision.\n- [ ] Preserve the historical failure and show verified remediation or exact supersession.\n- [ ] No provider write before owner draft approval.";
+ const d=draft(title,body),req={id,projectId:p.id,source:{channel:"ci",sourceId,authority:"scoped-ci-monitor",receivedAt:now},input:{text:body,artifactIds:[]},createdAt:now};
+ s.intakes.push(req);return makeIssue(s,p,req,d,now,uuid);
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
@@ -323,10 +334,11 @@ function retirementReport(s,p,i,x,grant,now,uuid){
  return finalizeRetirement(s,p,i,r,ext,now);
 }
 
-export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch"].includes(type)}
+export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","ci.due","ci.health","ci.observe"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
+ if(payload.type.startsWith("ci."))return ciReport(s,p,payload,grant,now,uuid);
  if(payload.type==="issue.batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const event=selectBatch(s,p,payload,now,"agent");return {event,receipt:{batch:structuredClone(queue(p).activeBatch),executionPermit:false}};}
  if(payload.type==="issue.order"){
   allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason","recommendOnly"]);fresh(payload.observedAt,now);
@@ -412,4 +424,4 @@ export function pipelineReport(s,payload,grant,now,uuid){
  return {event:record(p,i,"Verified provider issue "+external.state+"; canonical identity retained"),receipt:{issueId:i.id,status:i.status,externalId:external.externalId}};
 }
 
-export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if(r?.releasePlan&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:selected.release?.phase??"awaiting_merge",reason:selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;}
+export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if((r?.releasePlan||r?.normalDelivery&&r?.source?.provider==="github")&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:r.decision?.promotionRestricted&&selected.release?.phase!=="verified"?"restricted":selected.release?.phase??(r.releasePlan?"awaiting_merge":"target_unverified"),reason:r.decision?.promotionRestricted?r.decision.notes:!r.releasePlan?"Actual normal delivery target or source-only policy must be verified; no owner action or destination inferred":selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;}

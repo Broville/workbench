@@ -12,7 +12,7 @@ const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const key=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const validKey=(id)=>typeof id==="string"&&key.test(id);
-const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe"];
+const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"];
 const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture"];
 const shape=(properties,required=Object.keys(properties))=>({type:"object",properties,required,additionalProperties:false});
 const str={type:"string"},obj={type:"object",additionalProperties:true};
