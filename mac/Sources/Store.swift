@@ -48,7 +48,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verification_pending"}}
     func projectActive(_ p:Project)->Bool{p.activeWorker(connected:link == .connected)}
     func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
-    func projectLabel(_ p:Project)->String{ProjectLanes.label(projectLane(p))}
+    func projectLabel(_ p:Project)->String{projectLane(p)=="releasing" ? (p.lifecycle?.releaseLabel ?? "Releasing"):ProjectLanes.label(projectLane(p))}
     func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
     var attention:[CommandAttention] {
         if let deck=state.commandDeck{return deck.attention}

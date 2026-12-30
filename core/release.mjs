@@ -13,22 +13,50 @@ const stages=["merged","qualified","prepared","publishing","verified"];
 // A release plan is review content, not a platform execution entitlement.
 // Site identity and rollback are typed separately from the canonical repository.
 export function releasePlan(raw,p,i,candidate){
- const r=obj(raw,["policy","policyEvidenceUrl","candidateTree","candidateEvidenceUrl","site"]);
- if(r.policy!=="current-main-after-pm"||p.identity?.provider!=="github"||!sha(candidate)||!sha(r.candidateTree))fail("Exact GitHub release plan required");
+ const r=obj(raw,["policy","policyEvidenceUrl","candidateTree","candidateEvidenceUrl","site","branch","target"]);
+ if(p.identity?.provider!=="github"||!sha(candidate)||!sha(r.candidateTree))fail("Exact GitHub release plan required");
+ if(["source-only-after-pm","existing-production-after-pm"].includes(r.policy)){
+   if(r.site!==undefined||typeof r.branch!=="string"||!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,149}$/.test(r.branch)||r.branch.includes("..")||r.branch.endsWith("/")||r.branch.includes("//"))fail("Exact established release branch required");
+   const base={policy:r.policy,policyEvidenceUrl:link(r.policyEvidenceUrl,"project release policy evidence"),candidateTree:r.candidateTree,candidateEvidenceUrl:link(r.candidateEvidenceUrl,"candidate tree evidence"),branch:r.branch};
+   if(r.policy==="source-only-after-pm"){if(r.target!==undefined)fail("Source-only delivery has no Production destination");return base;}
+   const t=obj(r.target,["id","origin","priorRevision","priorReleaseId","policyEvidenceUrl"]);
+   return {...base,target:{id:token(t.id,"existing release target ID"),origin:origin(t.origin),priorRevision:token(t.priorRevision,"prior release revision"),priorReleaseId:token(t.priorReleaseId,"rollback release ID"),policyEvidenceUrl:link(t.policyEvidenceUrl,"existing target evidence")}};
+ }
+ if(r.policy!=="current-main-after-pm"||r.branch!==undefined||r.target!==undefined)fail("Unsupported release policy");
  const s=obj(r.site,["projectId","origin","priorSiteSourceSha","priorCanonicalSha","priorVersionId","aclRevision"]);
  const projectId=token(s.projectId,"Site project ID"),priorVersionId=token(s.priorVersionId,"rollback version");
  if(!projectId.startsWith("appgprj_")||!priorVersionId.startsWith(projectId+"~")||!sha(s.priorSiteSourceSha)||!sha(s.priorCanonicalSha)||s.priorSiteSourceSha===s.priorCanonicalSha||!Number.isSafeInteger(s.aclRevision)||s.aclRevision<1)fail("Exact distinct private Site checkout and canonical rollback required");
  return {policy:r.policy,policyEvidenceUrl:link(r.policyEvidenceUrl,"project release policy evidence"),candidateTree:r.candidateTree,candidateEvidenceUrl:link(r.candidateEvidenceUrl,"candidate tree evidence"),site:{projectId,origin:origin(s.origin),priorSiteSourceSha:s.priorSiteSourceSha,priorCanonicalSha:s.priorCanonicalSha,priorVersionId,aclRevision:s.aclRevision}};
 }
 function mergeProof(x,r,i){
- const m=obj(x,["repositoryId","prUrl","candidate","candidateTree","mergeSha","mainSha","mainTree","parents","evidenceUrl"]);
- if(m.repositoryId!==i.target.identity.externalId||m.prUrl!==r.source.prUrl||m.candidate!==r.candidate||m.candidateTree!==r.releasePlan.candidateTree||!sha(m.mergeSha)||m.mainSha!==m.mergeSha||m.mainTree!==m.candidateTree||!Array.isArray(m.parents)||m.parents.length!==2||!sha(m.parents[0])||m.parents[1]!==m.candidate||m.mergeSha===m.candidate||m.mergeSha===r.releasePlan.site.priorSiteSourceSha)fail("Merged source differs from exact approved tree or designated candidate");
+ const m=obj(x,["repositoryId","prUrl","candidate","candidateTree","mergeSha","mainSha","mainTree","parents","evidenceUrl","branch"]);
+ if(m.repositoryId!==i.target.identity.externalId||m.prUrl!==r.source.prUrl||m.candidate!==r.candidate||m.candidateTree!==r.releasePlan.candidateTree||!sha(m.mergeSha)||m.mainSha!==m.mergeSha||m.mainTree!==m.candidateTree||!Array.isArray(m.parents)||m.parents.length!==2||!sha(m.parents[0])||m.parents[1]!==m.candidate||m.mergeSha===m.candidate||m.mergeSha===r.releasePlan.site?.priorSiteSourceSha||(r.releasePlan.branch&&m.branch!==r.releasePlan.branch)||(!r.releasePlan.branch&&m.branch!==undefined&&m.branch!=="main"))fail("Merged source differs from exact approved tree or designated candidate");
  return {...m,evidenceUrl:link(m.evidenceUrl,"merge evidence")};
 }
 function qualified(x,m){
  const q=obj(x,["mainSha","mainTree","status","evidenceUrl"]);
  if(q.mainSha!==m.mainSha||q.mainTree!==m.mainTree||q.status!=="passed")fail("Actual current-main qualification required");
  return {...q,evidenceUrl:link(q.evidenceUrl,"current-main qualification")};
+}
+function externalPrepared(x,r,m){
+ const t=r.releasePlan.target,b=obj(x,["targetId","targetOrigin","priorRevision","priorReleaseId","releaseSha","releaseTree","artifactDigest","evidenceUrl"]);
+ if(b.targetId!==t.id||origin(b.targetOrigin)!==t.origin||b.priorRevision!==t.priorRevision||b.priorReleaseId!==t.priorReleaseId||b.releaseSha!==m.mainSha||b.releaseTree!==m.mainTree||!digest(b.artifactDigest))fail("Exact existing Production target, source tree, artifact and rollback required");
+ return {...b,evidenceUrl:link(b.evidenceUrl,"prepared external release evidence")};
+}
+function externalPublication(x,r,m,b){
+ const t=r.releasePlan.target,v=obj(x,["targetId","releaseSha","releaseTree","artifactDigest","releaseId","deploymentId","evidenceUrl"]);
+ if(v.targetId!==t.id||v.releaseSha!==m.mainSha||v.releaseTree!==m.mainTree||v.artifactDigest!==b.artifactDigest||token(v.releaseId,"new release ID")===t.priorReleaseId||!token(v.deploymentId,"deployment ID"))fail("Exact actual external publication required");
+ return {...v,evidenceUrl:link(v.evidenceUrl,"publication evidence")};
+}
+function externalVerified(x,r,m,v){
+ const t=r.releasePlan.target,k=obj(x,["targetId","targetOrigin","releaseId","deploymentId","releaseSha","releaseTree","artifactDigest","healthy","dataPreserved","accessPreserved","rollbackReleaseId","evidenceUrl"]);
+ if(k.targetId!==t.id||origin(k.targetOrigin)!==t.origin||k.releaseId!==v.releaseId||k.deploymentId!==v.deploymentId||k.releaseSha!==m.mainSha||k.releaseTree!==m.mainTree||k.artifactDigest!==v.artifactDigest||k.healthy!==true||k.dataPreserved!==true||k.accessPreserved!==true||k.rollbackReleaseId!==t.priorReleaseId)fail("Exact live external delivery and protection evidence required");
+ return {...k,evidenceUrl:link(k.evidenceUrl,"verified external delivery")};
+}
+function sourceVerified(x,r,m){
+ const k=obj(x,["releaseSha","releaseTree","releaseBranch","distributionVerified","evidenceUrl"]);
+ if(k.releaseSha!==m.mainSha||k.releaseTree!==m.mainTree||k.releaseBranch!==r.releasePlan.branch||k.distributionVerified!==true)fail("Exact source or distribution qualification required; no fictitious live Production");
+ return {...k,evidenceUrl:link(k.evidenceUrl,"source-only delivery evidence")};
 }
 function prepared(x,r,m){
  const b=obj(x,["siteProjectId","siteOrigin","priorSiteSourceSha","priorCanonicalSha","priorVersionId","aclRevision","canonicalReleaseSha","canonicalTree","trackedBytesDigest","privateOverlayPreserved","evidenceUrl"]),s=r.releasePlan.site;
@@ -50,11 +78,12 @@ function verified(x,r,m,v){
 export function applyReleaseObservation(s,p,i,r,input,now){
  const x=obj(input,["projectId","issueId","id","revision","candidate","phase","merge","qualification","preparation","publication","verification","blocker","observedAt"]);
  fresh(x.observedAt,now);
- if(!r.releasePlan||r.decision?.authority!=="authenticated-instance-owner"||r.decision?.outcome!=="approved"||r.decision.mergeAuthorized!==true||!eq(r.decision.releasePlan,r.releasePlan)||r.checks.some(c=>c.required&&c.status!=="passed")||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Exact approved release plan and terminal worker required");
+ const terminal=p.worker?.taskId===i.id&&p.worker?.phase==="succeeded",adopted=i.adoption?.ownerConfirmedStopped===true&&i.adoption.priorWork?.status==="completed"&&i.adoption.priorWork.candidate===r.candidate&&i.adoption.external?.prHead===r.candidate&&(!p.worker||p.worker.taskId!==i.id&&["succeeded","failed","cancelled"].includes(p.worker.phase));
+ if(!r.releasePlan||r.decision?.authority!=="authenticated-instance-owner"||r.decision?.outcome!=="approved"||r.decision.mergeAuthorized!==true||!eq(r.decision.releasePlan,r.releasePlan)||r.checks.some(c=>c.required&&c.status!=="passed")||!terminal&&!adopted)fail("Exact approved release plan and terminal worker required");
  const prev=i.release;
  if(prev&&(prev.reviewId!==r.id||prev.revision!==r.revision||prev.candidate!==r.candidate||!eq(prev.plan,r.releasePlan)))fail("Release plan changed; do not overwrite retained evidence");
  if(prev&&Date.parse(x.observedAt)<=Date.parse(prev.observedAt))fail("Stale release observation");
- const phase=x.phase,step=stages.indexOf(phase),last=stages.indexOf(prev?.lastStage);
+ const phase=x.phase,path=r.releasePlan.policy==="source-only-after-pm"?["merged","qualified","verified"]:stages,step=path.indexOf(phase),last=path.indexOf(prev?.lastStage);
  if(prev?.phase==="verified")fail("Verified release evidence is immutable");
  if(phase!=="blocked"&&(step<0||step!==last+1))fail("Release phases must progress from actual evidence in order");
  if(phase==="blocked"&&prev?.phase==="blocked")fail("Existing blocker retained; do not repeatedly request approval");
@@ -63,9 +92,9 @@ export function applyReleaseObservation(s,p,i,r,input,now){
  if(!field||!x[field]||["merge","qualification","preparation","publication","verification","blocker"].some(k=>k!==field&&x[k]!==undefined))fail("Exactly one typed release observation required");
  if(phase==="merged")next.merge=mergeProof(x.merge,r,i);
  if(phase==="qualified")next.qualification=qualified(x.qualification,next.merge);
- if(phase==="prepared")next.preparation=prepared(x.preparation,r,next.merge);
- if(phase==="publishing")next.publication=publication(x.publication,r,next.merge,next.preparation);
- if(phase==="verified")next.verification=verified(x.verification,r,next.merge,next.publication);
+ if(phase==="prepared")next.preparation=r.releasePlan.target?externalPrepared(x.preparation,r,next.merge):prepared(x.preparation,r,next.merge);
+ if(phase==="publishing"){if(r.decision.promotionRestricted)fail("Owner explicitly restricted promotion; no normal Production publication");next.publication=r.releasePlan.target?externalPublication(x.publication,r,next.merge,next.preparation):publication(x.publication,r,next.merge,next.preparation);}
+ if(phase==="verified")next.verification=r.releasePlan.policy==="source-only-after-pm"?sourceVerified(x.verification,r,next.merge):r.releasePlan.target?externalVerified(x.verification,r,next.merge,next.publication):verified(x.verification,r,next.merge,next.publication);
  if(phase==="blocked"){
    const b=obj(x.blocker,["kind","reason","evidenceUrl"]);
    if(!["platform_confirmation","platform_contract","provider","verification"].includes(b.kind))fail("Unknown release blocker");
@@ -73,10 +102,10 @@ export function applyReleaseObservation(s,p,i,r,input,now){
  } else {next.lastStage=phase;if(next.blocker){next.priorBlocker=next.blocker;delete next.blocker;}}
  next.phase=phase;next.observedAt=x.observedAt;next.recordedAt=now;i.release=next;i.updatedAt=now;
  p.queueControl.selectedRelease={issueId:i.id,phase,reviewId:r.id,reason:next.blocker?.reason??null,evidenceUrl:next[field].evidenceUrl};
- return {event:{summary:"Attributed exact release observation: "+phase,context:{entityId:i.id,status:phase,evidenceUrl:next[field].evidenceUrl}},receipt:{issueId:i.id,phase,releaseEvidence:next,executionPermit:false,productionAuthorized:false}};
+ return {event:{summary:"Attributed exact release observation: "+phase,context:{entityId:i.id,status:phase,evidenceUrl:next[field].evidenceUrl}},receipt:{issueId:i.id,phase,releaseEvidence:next,executionPermit:false,productionAuthorized:r.decision.productionAuthorized===true}};
 }
 export function releaseProgress(p){
  const v=p.queueControl?.selectedRelease;if(!v||v.issueId!==p.queueControl?.activeIssueId)return null;
- const labels={awaiting_merge:"Awaiting Verified Merge",merged:"Post-Merge Checks",qualified:"Release Preparation",prepared:"Ready To Publish",publishing:"Deploying",verified:"Delivery Verified",blocked:"Release Blocked"};
- return {label:labels[v.phase]||"Release Pending",reason:v.phase==="blocked"?"Release blocked: "+v.reason:v.phase==="verified"?"Live delivery verified; awaiting exact provider closure":labels[v.phase]||"Release pending",phase:v.phase,evidenceUrl:v.evidenceUrl??null};
+ const labels={awaiting_merge:"Awaiting Verified Merge",merged:"Post-Merge Checks",qualified:"Release Preparation",prepared:"Ready To Publish",publishing:"Deploying",verified:"Delivery Verified",blocked:"Release Blocked",restricted:"Promotion Restricted",target_unverified:"Release Target Verification"};
+ return {label:labels[v.phase]||"Release Pending",reason:["blocked","restricted","target_unverified"].includes(v.phase)?v.reason||labels[v.phase]:v.phase==="verified"?"Live delivery verified; awaiting exact provider closure":labels[v.phase]||"Release pending",phase:v.phase,evidenceUrl:v.evidenceUrl??null};
 }

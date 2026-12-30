@@ -4,15 +4,15 @@ import ImageIO
 
 struct ProjectIdentity:Codable,Equatable {let provider:String;let externalId:String}
 struct SourceReceipt:Codable,Equatable {let sourceUrl:String;let identity:ProjectIdentity;let evidenceUrl:String;let observedAt:String;let provenance:String}
-struct ProjectLifecycle:Codable,Equatable {let lane:String;let reason:String;let needsOwner:Bool;let activeWorker:Bool;let leaseExpired:Bool;let shelfPending:Bool;let observedAt:String}
+struct ProjectLifecycle:Codable,Equatable {let lane:String;let reason:String;let needsOwner:Bool;let activeWorker:Bool;let leaseExpired:Bool;let shelfPending:Bool;let observedAt:String;var releaseLabel:String?=nil}
 struct WorkerCheckpoint:Codable,Equatable {let id:String;let evidenceUrl:String;let observedAt:String;let recordedAt:String}
 struct WorkerTerminal:Codable,Equatable {let outcome:String;let evidenceUrl:String;let summary:String;let observedAt:String;let recordedAt:String;let seq:Int}
 struct WorkerHold:Codable,Equatable {let reason:String;let resumeCondition:String;let checkpointId:String;let observedAt:String;let recordedAt:String;let source:String;let requiresOwnerResume:Bool?}
 struct WorkerRecord:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let reporterId:String;let reporterLabel:String;let phase:String;let startedAt:String;let lastSeq:Int;let lastObservedAt:String;let lastSummary:String;let leaseExpiresAt:String?;let lastHeartbeatAt:String?;let checkpoint:WorkerCheckpoint?;let terminal:WorkerTerminal?;let evidenceUrl:String?;let hold:WorkerHold?}
 struct WorkerStreamBinding:Codable,Equatable {let taskId:String;let runId:String;let generation:Int;let retained:Bool;let phase:String;let leaseExpiresAt:String?}
 enum ProjectLanes {
-    static let order=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"]
-    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
+    static let order=["needs_me","actively_working","on_hold","waiting","releasing","verification_pending","completed","shelved"]
+    static func label(_ lane:String)->String{switch lane{case "needs_me":return "Needs Review";case "actively_working":return "Actively Working";case "on_hold":return "On Hold";case "releasing":return "Releasing";case "verification_pending":return "Verification Pending";case "completed":return "Completed";case "shelved":return "Shelved";default:return "Waiting"}}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
 struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}

@@ -113,7 +113,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
  if(p.evidenceUrl)stream.evidenceUrl=p.evidenceUrl;
  return {worker:workerReceipt(w),context:{entityId:stream.id,title:stream.title,status:stream.status,nextStep:stream.nextStep,worker:structuredClone(w)}};
 }
-export const LANES=["needs_me","actively_working","on_hold","waiting","verification_pending","completed","shelved"];
+export const LANES=["needs_me","actively_working","on_hold","waiting","releasing","verification_pending","completed","shelved"];
 export function projectObservation(project,hasPendingReview,now){
  const w=project.worker;let lane="waiting",reason="No current worker lease";
  if(project.status==="shelved"){lane="shelved";reason="Shelved; existing history retained";}
@@ -129,7 +129,7 @@ export function projectObservation(project,hasPendingReview,now){
   else{lane="waiting";reason="Awaiting worker acknowledgement";}
  }else if(project.queueControl?.retiringIssueId){lane="verification_pending";reason="Owner retirement approved; awaiting exact stopped worker and provider closure";}
  else if(project.queueControl?.verificationPending){lane="verification_pending";reason="Provider issue creation awaiting verified source receipt";}
- else if(project.queueControl?.activeIssueId){const release=releaseProgress(project);lane=release?"verification_pending":"waiting";reason=release?.reason??(project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start");}
+ else if(project.queueControl?.activeIssueId){const release=releaseProgress(project);lane=release?"releasing":"waiting";reason=release?.reason??(project.queueControl.selectedPMStatus==="changes_requested"?"PM feedback received; awaiting revised candidate":project.queueControl.selectedPMStatus==="superseded"?"Source changed; awaiting fresh PM Testing Showcase":w?.taskId===project.queueControl.activeIssueId&&w?.phase==="succeeded"?"Worker succeeded; awaiting verified issue closure":"Selected issue awaiting actual worker start");}
  else if(project.queueControl?.queuedCount){lane="waiting";reason="Issues queued; source and selection checks apply";}
  else if(project.queueControl?.approvedDrafts){lane="waiting";reason="Draft approved; awaiting scoped provider adapter";}
  else if(project.queueControl?.changesRequested){lane="waiting";reason="Draft changes requested; awaiting revision";}
@@ -140,5 +140,5 @@ export function projectObservation(project,hasPendingReview,now){
  else if(w?.phase==="cancelled"){reason="Latest task cancellation acknowledged";}
  else if(project.status==="complete"){lane="verification_pending";reason="Legacy completion reported without a verified terminal receipt";}
  const expired=ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&w.leaseExpiresAt!==null&&!leaseFresh(w,now);
- return {lane,reason,needsOwner:!!(hasPendingReview||project.queueControl?.pendingDrafts),activeWorker:ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&leaseFresh(w,now),leaseExpired:!!expired,shelfPending:!!project.shelfRequested,observedAt:now};
+ return {lane,reason,...lane==="releasing"?{releaseLabel:releaseProgress(project)?.label}: {},needsOwner:!!(hasPendingReview||project.queueControl?.pendingDrafts),activeWorker:ownsRun(w)&&["running","pause_requested","cancel_requested"].includes(w.phase)&&leaseFresh(w,now),leaseExpired:!!expired,shelfPending:!!project.shelfRequested,observedAt:now};
 }

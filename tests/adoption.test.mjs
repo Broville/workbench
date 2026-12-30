@@ -1,3 +1,4 @@
+import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAction,demoState} from '../core/state.mjs';
@@ -17,7 +18,7 @@ const prior=(h=head)=>({priorWork:{status:'completed',candidate:h,summary:'Prior
 const observed=(s,i,r=provider(),extra=prior(),rid='observe-1',t=now,g=grant)=>applyReport(s,{type:'issue.adopt',projectId:'atlas',issueId:i.id,reportId:rid,observedAt:t,receipt:r,...extra},g,{now:t});
 const approve=(s,i,over={},t=now)=>act(s,'issue.approve',{projectId:'atlas',issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body,confirmHandoff:true,...over},t);
 const adapter=(s,i,op,receipt,rid,t=now)=>applyReport(s,{type:'issue.adapter',projectId:'atlas',issueId:i.id,draftRevision:i.draftRevision,reportId:rid,observedAt:t,op,...receipt?{receipt}:{}},grant,{now:t});
-const pm=(s,i,h=head,rid='showcase-1',t=now)=>applyReport(s,{type:'pm.showcase',projectId:'atlas',issueId:i.id,reportId:rid,observedAt:t,revision:(i.pm?.revision??0)+1,candidate:h,title:'Fresh exact PM review',description:'Prior qualification retained; new approval required.',changes:['Existing exact candidate'],whatToTest:['Review candidate'],checks:[{label:'Portable',status:'passed',required:true,evidenceUrl:repo+'/pull/19/checks'}],limitations:[],appUrl:repo+'/pull/19',evidenceUrl:repo+'/pull/19',mergeAfterPM:true},grant,{now:t});
+const pm=(s,i,h=head,rid='showcase-1',t=now)=>applyReport(s,{type:'pm.showcase',projectId:'atlas',issueId:i.id,reportId:rid,observedAt:t,revision:(i.pm?.revision??0)+1,candidate:h,title:'Fresh exact PM review',description:'Prior qualification retained; new approval required.',changes:['Existing exact candidate'],whatToTest:['Review candidate'],checks:[{label:'Portable',status:'passed',required:true,evidenceUrl:repo+'/pull/19/checks'}],limitations:[],appUrl:repo+'/pull/19',evidenceUrl:repo+'/pull/19',mergeAfterPM:true,releasePlan:fixtureSourcePlan},grant,{now:t});
 const choose=(s,i)=>act(s,'queue.start',{projectId:'atlas',issueId:i.id,queueRevision:s.projects[0].queueControl.revision});
 test('markerless existing issue, fresh scoped receipt, explicit handoff approval, unchanged provider identity and never a create permit',async()=>{
  let s=request(start()),i=s.issues[0];assert.equal(i.status,'adoption_pending');assert.equal(presentState(s,now).projects[0].lifecycle.lane,'verification_pending');
@@ -36,7 +37,7 @@ test('markerless existing issue, fresh scoped receipt, explicit handoff approval
  await assert.rejects(adapter(s,i,'lookup',provider(18,{state:'closed'}),'premature-close'),/PM Testing/);
  s=(await pm(s,i)).state;i=s.issues[0];const p=s.pmReviews[0];assert.equal(p.status,'pending');assert.equal(p.source.prUrl,repo+'/pull/19');assert.equal(p.decision,undefined);
  s=act(s,'pm.decide',{projectId:'atlas',issueId:i.id,id:p.id,revision:p.revision,candidate:head,outcome:'approved',grade:'',notes:'Fresh owner PM'});i=s.issues[0];
- s=(await adapter(s,i,'lookup',provider(18,{state:'closed'}),'verified-close')).state;assert.equal(s.issues[0].status,'closed');assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.projects[0].worker,undefined);assert.equal(s.projects[0].adoptedTerminal.candidate,head);assert.equal(presentState(s,now).projects[0].lifecycle.lane,'completed');
+ s=await qualifySource(s,grant,now,i.id);s=(await adapter(s,i,'lookup',provider(18,{state:'closed'}),'verified-close')).state;assert.equal(s.issues[0].status,'closed');assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.projects[0].worker,undefined);assert.equal(s.projects[0].adoptedTerminal.candidate,head);assert.equal(presentState(s,now).projects[0].lifecycle.lane,'completed');
 });
 test('marked issue exact full body, revised head before approval and stale PM invalidation after adoption',async()=>{
  let s=request(start()),i=s.issues[0];const mark='<!-- workbench-request:legacy-18 -->',body='Original scope\n\n'+mark;

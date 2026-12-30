@@ -4,13 +4,14 @@ import AppKit
 struct PMPointer:Codable,Equatable{let id:String;let revision:Int;let candidate:String;let status:String;let latestGrade:String}
 struct PMSource:Codable,Equatable{let provider:String;let repositoryId:String;let externalId:String;let issueNumber:Int?;let issueUrl:String;let prUrl:String;let checksUrl:String}
 struct PMCheck:Codable,Equatable{let label:String;let status:String;let required:Bool;let evidenceUrl:String}
-struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool;var closureAuthorized:Bool?=nil}
+struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool;var closureAuthorized:Bool?=nil;var normalDeliveryAuthorized:Bool?=nil;var promotionRestricted:Bool?=nil}
 struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let issueId:String;let issueNumber:Int;let issueUrl:String;let title:String;let acceptance:String;let evidenceUrl:String}
 struct EvidenceApprovedDraft:Codable,Equatable{let draftRevision:Int;let approvedAt:String}
 struct EvidenceWorker:Codable,Equatable{let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let terminal:WorkerTerminal}
 struct EvidenceManifest:Codable,Equatable{let approvedDraft:EvidenceApprovedDraft;let source:NoCodeSource;let worker:EvidenceWorker;let evidenceUrl:String}
 struct PMReleaseSite:Codable,Equatable{let projectId:String;let origin:String;let priorSiteSourceSha:String;let priorCanonicalSha:String;let priorVersionId:String;let aclRevision:Int}
-struct PMReleasePlan:Codable,Equatable{let policy:String;let policyEvidenceUrl:String;let candidateTree:String;let candidateEvidenceUrl:String;let site:PMReleaseSite}
+struct PMReleaseTarget:Codable,Equatable{let id:String;let origin:String;let priorRevision:String;let priorReleaseId:String;let policyEvidenceUrl:String}
+struct PMReleasePlan:Codable,Equatable{let policy:String;let policyEvidenceUrl:String;let candidateTree:String;let candidateEvidenceUrl:String;let site:PMReleaseSite?;var branch:String?=nil;var target:PMReleaseTarget?=nil}
 struct PMReview:Codable,Identifiable,Equatable{
     let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
@@ -73,12 +74,12 @@ struct PMReleasePlanCard:View{
     let plan:PMReleasePlan
     var body:some View{Card{VStack(alignment:.leading,spacing:5){
         Text("Exact Release Plan").font(.system(size:17,weight:.semibold))
-        Text("Current main after PM. Platform authorization and live verification remain required.").small()
+        Text(plan.policy=="source-only-after-pm" ? "Source/distribution only; no live Production deployment.":"Normal release after PM. Platform authorization and live verification remain required.").small()
         Text("Candidate Tree: "+plan.candidateTree).caption()
-        Text("Target: "+plan.site.origin).small()
-        Text("Previous Private Site Source (Checkout Prerequisite): "+plan.site.priorSiteSourceSha).caption()
-        Text("Previous Canonical Release (Rollback): "+plan.site.priorCanonicalSha).caption()
-        Text("Rollback Version: "+plan.site.priorVersionId+" · ACL Revision "+String(plan.site.aclRevision)).caption()
+        if let site=plan.site{Text("Target: "+site.origin).small()
+        Text("Previous Private Site Source (Checkout Prerequisite): "+site.priorSiteSourceSha).caption()
+        Text("Previous Canonical Release (Rollback): "+site.priorCanonicalSha).caption()
+        Text("Rollback Version: "+site.priorVersionId+" · ACL Revision "+String(site.aclRevision)).caption()} else {if let branch=plan.branch{Text("Release Branch: "+branch).small()};if let target=plan.target{Text("Target: "+target.origin+" · Rollback: "+target.priorReleaseId).small()}}
         ButtonP(title:"Policy Evidence"){m.openReviewURL(plan.policyEvidenceUrl)}
         ButtonP(title:"Exact Tree Evidence"){m.openReviewURL(plan.candidateEvidenceUrl)}
     }}}
@@ -117,6 +118,7 @@ struct PMDecisionSheet:View{
     @Environment(\.dismiss) var dismiss
     @State var grade=""
     @State var notes=""
+    @State var promotionRestricted=false
     @StateObject var attachments=NativeAttachmentDraft()
     var draftKey:String{"pm:"+r.id+":"+r.candidate+":"+outcome}
     func saveDraft(){m.stageDraft(draftKey,["grade":grade,"notes":notes])}
@@ -124,12 +126,13 @@ struct PMDecisionSheet:View{
     var body:some View{SheetShell(title:approve ? "Approve PM Testing?":"Request Changes",help:r.title+" · "+m.projectName(r.projectId)+" · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
         if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
-        Text(approve ? (r.evidenceOnly ? "Approve exact evidence; verified issue closure scope only, no merge or production authority.":r.mergeAfterPM ? (r.releasePlan != nil ? "Approve exact candidate and displayed release plan; platform permission remains separate.":"Approve exact candidate; normal exact-head merge scope only, no production approval."):"Approve exact candidate; no merge or production authority."):(r.evidenceOnly ? "Keep the same issue, then present a fresh evidence-only revision.":"Keep the same issue and PR, then present a fresh revision.")).small()
+        Text(approve ? (r.evidenceOnly ? "Approve exact evidence; verified issue closure scope only, no merge or production authority.":r.mergeAfterPM ? (r.releasePlan != nil ? "Approve exact candidate and normal release; platform permission remains separate.":"Approve exact candidate; normal merge and established delivery follow."):"Approve exact candidate; normal source delivery follows without inventing a live destination."):(r.evidenceOnly ? "Keep the same issue, then present a fresh evidence-only revision.":"Keep the same issue and PR, then present a fresh revision.")).small()
+        if approve && (r.releasePlan?.site != nil || r.releasePlan?.target != nil){Toggle("Exception: Hold Production Promotion (Explain In Comments)",isOn:$promotionRestricted)}
         Picker("Grade (Optional)",selection:$grade){ForEach(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F"],id:\.self){Text($0.isEmpty ? "Not Graded":$0).tag($0)}}
         LabelCaps(value:approve ? "Comments (Optional)":"Actionable Feedback");TextEditor(text:$notes).frame(height:90)
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:180)
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let guardToken=m.guardFor("pm.decide",["id":r.id]);guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id)],precondition:guardToken){m.clearDraft(draftKey);dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:approve ? "Approve Exact Candidate":"Request Changes",prominent:true,disabled:!m.writable || (!approve && notes.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){Task{let guardToken=m.guardFor("pm.decide",["id":r.id]);guard let files=await m.upload(attachments,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{return};if await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":outcome,"grade":grade,"notes":notes,"artifactIds":files.map(\.id),"promotionRestricted":promotionRestricted],precondition:guardToken){m.clearDraft(draftKey);dismiss()}}}}
     }.onAppear{let d=m.savedDraft(draftKey);grade=d["grade"] ?? "";notes=d["notes"] ?? ""}.onChange(of:grade){_,_ in saveDraft()}.onChange(of:notes){_,_ in saveDraft()}}
 }
 struct QuestionDetail:View{

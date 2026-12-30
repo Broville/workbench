@@ -258,7 +258,7 @@ struct ReviewDetail:View{
     }
 }
 
-func laneTint(_ lane:String)->Color{switch lane{case "actively_working","completed":return P.green;case "needs_me","on_hold","waiting","verification_pending":return P.amber;default:return P.muted}}
+func laneTint(_ lane:String)->Color{switch lane{case "actively_working","completed":return P.green;case "needs_me","on_hold","waiting","releasing","verification_pending":return P.amber;default:return P.muted}}
 struct ProjectOperation:Identifiable {let id:String;let title:String}
 struct ProjectDetail:View{
     @ObservedObject var m:WorkbenchStore
