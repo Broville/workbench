@@ -2,6 +2,7 @@ import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOn
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 import {ciReport} from "./ci-monitor.mjs";
+import {draftSummary} from "./owner-summary.mjs";
 import {ownsRun,controlWorker} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const need=(v,n,max=2000)=>{if(typeof v!=="string"||!v.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||new TextEncoder().encode(v).length>max)fail("Invalid "+n);return v};
@@ -19,7 +20,7 @@ const queue=p=>p.queueControl??=( {revision:0,autoImplementation:false,autoOrder
 const bump=p=>{queue(p).revision++;delete queue(p).recommendation};
 export const ordered=(s,p)=>(s.issues||[]).filter(i=>i.projectId===p.id&&i.status==="open"&&i.queued).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));
 const exactQueue=(p,v)=>{if(queue(p).revision!==v)fail("Queue revision changed",409)};
-const compatible=(p,i)=>i.status==="open"&&i.queued&&scopeCurrent(p,i)&&i.approval?.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.state==="open";
+const compatible=(p,i)=>i.status==="open"&&i.queued&&scopeCurrent(p,i)&&i.approval?.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.ownerSummary??null,i.ownerSummary??null)&&same(i.approval.target,i.target)&&i.external?.state==="open";
 function fillPending(s,p){for(const i of (s.issues||[]).filter(i=>i.projectId===p.id&&i.queuePending&&scopeCurrent(p,i)&&i.status==="open").sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id))){if(!enqueue(s,p,i))break}}
 function select(s,p,i,now,reason){
  if(p.status==="shelved"||p.shelfRequested||queue(p).activeIssueId||ownsRun(p.worker))fail("Project cannot select another root",409);
@@ -50,7 +51,7 @@ function reorder(s,p,ids){
  ids.forEach((id,n)=>{rows.find(i=>i.id===id).position=n+1});bump(p);return true;
 }
 const previouslyStarted=(s,p,i)=>p.worker?.taskId===i.id||(s.workstreams||[]).some(w=>w.projectId===p.id&&w.id==="issue:"+i.id&&!!w.workerRun);
-const batchMemberEligible=(s,p,i,planId=null)=>!!i&&i.projectId===p.id&&i.status==="open"&&i.approval?.authority==="authenticated-instance-owner"&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&i.external?.provider==="github"&&i.external.repositoryId===p.identity.externalId&&i.external.state==="open"&&!i.adoption&&!i.batchRootId&&(!i.plannedBatchId||i.plannedBatchId===planId)&&!i.pm&&!i.retirement&&!i.release&&!evidenceOnlyScope(i)&&scopeCurrent(p,i)&&!previouslyStarted(s,p,i);
+const batchMemberEligible=(s,p,i,planId=null)=>!!i&&i.projectId===p.id&&i.status==="open"&&i.approval?.authority==="authenticated-instance-owner"&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.ownerSummary??null,i.ownerSummary??null)&&same(i.approval.target,i.target)&&i.external?.provider==="github"&&i.external.repositoryId===p.identity.externalId&&i.external.state==="open"&&!i.adoption&&!i.batchRootId&&(!i.plannedBatchId||i.plannedBatchId===planId)&&!i.pm&&!i.retirement&&!i.release&&!evidenceOnlyScope(i)&&scopeCurrent(p,i)&&!previouslyStarted(s,p,i);
 const completePlan=(s,p,plan)=>{
  const all=plan.issueIds.map(id=>(s.issues||[]).find(i=>i.id===id));
  return all.every((i,n)=>batchMemberEligible(s,p,i,plan.id)&&i.queued&&i.plannedBatchId===plan.id&&i.draftRevision===plan.original[n].draftRevision&&i.external.externalId===plan.original[n].providerIssueId&&same(i.target,plan.target));
@@ -146,7 +147,7 @@ function splitBatch(s,p,x,now){
  b.issueIds=b.issueIds.filter(id=>!x.issueIds.includes(id));if(b.issueIds.length===1)delete q.activeBatch;
  bump(p);return record(p,rootIssue,"Batch companions requeued; original root retained",{releasedIssueIds:x.issueIds});
 }
-function draft(title,body){if(/<!--\s*workbench-request:/i.test(String(title)+String(body)))fail("Draft must not contain provider receipt markers");return {title:need(title,"draft title",160),body:need(body,"draft body",12000)}}
+function draft(title,body,summary){if(/<!--\s*workbench-request:/i.test(String(title)+String(body)))fail("Draft must not contain provider receipt markers");const d={title:need(title,"draft title",160),body:need(body,"draft body",12000)};if(summary!==undefined){draftSummary(d.body,summary,1);d.ownerSummary=summary;}return d}
 function initialDraft(raw){
  const source=raw.trim(),lines=source.split(/\r?\n/),first=lines[0],heading=first.match(/^#{1,6}\s+(.+)$/),title=(heading?.[1]??first.replace(/^[-*\s]+/,"")).slice(0,160)||"New issue";
  const fenced=lines.reduce((result,line)=>{if(/^\s*(?:`{3,}|~{3,})/.test(line)){result.inside=!result.inside;return result}if(!result.inside&&/^\s*#{1,6}\s+acceptance(?: criteria)?\s*#*\s*$/i.test(line))result.criteria=true;return result},{inside:false,criteria:false});
@@ -155,13 +156,13 @@ function initialDraft(raw){
  return draft(title,content+(fenced.criteria?"":"\n\n## Acceptance Criteria\n- [ ] Verify the requested behavior and preserve unrelated behavior.\n- [ ] Provide test evidence before PM Testing."));
 }
 function proposalList(raw,scopes){
- if(scopes!==undefined){if(!Array.isArray(scopes)||scopes.length<1||scopes.length>8)fail("Provide 1–8 distinct draft scopes");return scopes.map(x=>{allowed(x,["title","body"]);return draft(x.title,x.body)})}
+ if(scopes!==undefined){if(!Array.isArray(scopes)||scopes.length<1||scopes.length>8)fail("Provide 1–8 distinct draft scopes");return scopes.map(x=>{allowed(x,["title","body","ownerSummary"]);return draft(x.title,x.body,x.ownerSummary)})}
  const lines=raw.trim().split(/\r?\n/).filter(x=>x.trim());
  if(lines.length>=2&&lines.length<=8&&lines.every(x=>/^\s*[-*]\s+/.test(x)))return lines.map(x=>initialDraft(x.replace(/^\s*[-*]\s+/,"")));
  return [initialDraft(raw)];
 }
 function makeIssue(s,p,request,d,now,uuid){
- const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};s.issues.push(i);return i;
+ const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};const summary=draftSummary(i.body,d.ownerSummary,1);if(summary)i.ownerSummary=summary;s.issues.push(i);return i;
 }
 // An attributed CI finding is an unapproved intake, never an owner request or a provider creation permit.
 export function createCIRemediationDraft(s,p,f,now,uuid){
@@ -243,7 +244,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   return record(p,i,"Draft split into "+proposals.length+" separately reviewable scopes");
  }
  if(type==="issue.revise"||type==="issue.feedback"||type==="issue.approve"){
-  allowed(x,type==="issue.feedback"?["projectId","issueId","draftRevision","feedback","artifactIds"]:type==="issue.revise"?["projectId","issueId","draftRevision","title","body","artifactIds"]:["projectId","issueId","draftRevision","title","body",...(i.adoption?["confirmHandoff"]:[])]);
+  allowed(x,type==="issue.feedback"?["projectId","issueId","draftRevision","feedback","artifactIds"]:type==="issue.revise"?["projectId","issueId","draftRevision","title","body","artifactIds","ownerSummary"]:["projectId","issueId","draftRevision","title","body",...(i.adoption?["confirmHandoff"]:[])]);
   draftExact(i,x);if(!scopeCurrent(p,i))fail("Project source changed; new request required",409);
   if(!["draft","changes_requested"].includes(i.status))fail("Draft already decided or superseded",409);
   if(i.adoption){
@@ -252,15 +253,15 @@ export function pipelineAction(s,type,payload,now,uuid){
     requireAdoptionAllowed(s,p);const a=i.adoption;
     if(i.status!=="draft"||x.confirmHandoff!==true||x.title!==i.title||x.body!==i.body||!a.external||!a.observedAt||Date.parse(now)-Date.parse(a.observedAt)>900000)fail("Fresh exact source observation and explicit no-overlap transfer approval required",409);
     if(s.issues.some(other=>other.id!==i.id&&other.external?.provider==="github"&&other.external.externalId===a.external.externalId))fail("Duplicate provider issue identity",409);
-    i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target,receiptOnly:true};a.approvedAt=now;a.ownerConfirmedStopped=true;i.external=structuredClone(a.external);i.status="open";i.updatedAt=now;enqueue(s,p,i);autoSelect(s,p,now);
+    i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target,receiptOnly:true,...i.ownerSummary?{ownerSummary:structuredClone(i.ownerSummary)}:{}};a.approvedAt=now;a.ownerConfirmedStopped=true;i.external=structuredClone(a.external);i.status="open";i.updatedAt=now;enqueue(s,p,i);autoSelect(s,p,now);
     return record(p,i,"Issue Draft Approval recorded; existing GitHub issue adopted, no creation permit",{evidenceUrl:a.external.receipt.evidenceUrl});
    }
   }
   if(type==="issue.feedback"){const prior={feedback:i.feedback??null,artifactIds:i.feedbackArtifacts??[]};i.feedback=need(x.feedback,"actionable feedback",4000);i.feedbackArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_feedback",sourceId:i.id+":"+i.draftRevision});i.status="changes_requested";i.updatedAt=now;return record(p,i,"Draft changes requested",{nextStep:i.feedback,prior,artifactIds:i.feedbackArtifacts})}
-  const d=draft(x.title,x.body);
-  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};i.draftArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_draft",sourceId:i.id+":"+i.draftRevision});i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;i.updatedAt=now;delete i.feedback;delete i.feedbackArtifacts;return record(p,i,"Draft revised; fresh approval required",{prior})}
+  const d=draft(x.title,x.body,x.ownerSummary);
+  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,ownerSummary:i.ownerSummary??null,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};i.draftArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_draft",sourceId:i.id+":"+i.draftRevision});i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;delete i.feedbackArtifacts;return record(p,i,"Draft revised; fresh approval required",{prior})}
   if(i.status!=="draft"||i.title!==d.title||i.body!==d.body)fail("Approval must match exact presented draft",409);
-  i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target};
+  i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target,...i.ownerSummary?{ownerSummary:structuredClone(i.ownerSummary)}:{}};
   i.updatedAt=now;
   if(p.identity.provider==="local"||p.identity.provider==="site"){
    i.external={provider:p.identity.provider,externalId:i.id,state:"open",receipt:{observedAt:now,source:"local-materialization",marker:i.id}};
@@ -420,14 +421,14 @@ export function pipelineReport(s,payload,grant,now,uuid){
   const prior=a.external?{title:i.title,body:i.body,marker:a.marker,external:a.external,priorWork:a.priorWork,priorReview:a.priorReview,priorChecks:a.priorChecks??[]}:null;
   const revised=Boolean(prior&&!same(comparable(prior),comparable(received)));if(revised)i.draftRevision++;
   if(i.status==="changes_requested"&&same(comparable(prior),comparable(received)))fail("Refresh must address owner feedback; submit changed verified evidence",409);
-  i.title=received.title;i.body=received.body;Object.assign(a,{marker:received.marker,external:received.external,priorWork:received.priorWork,priorReview:received.priorReview,priorChecks:received.priorChecks,observedAt:received.external.receipt.observedAt,reporterId:grant.id});delete i.feedback;i.status="draft";i.updatedAt=now;
+  i.title=received.title;i.body=received.body;const summary=draftSummary(i.body,undefined,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;Object.assign(a,{marker:received.marker,external:received.external,priorWork:received.priorWork,priorReview:received.priorReview,priorChecks:received.priorChecks,observedAt:received.external.receipt.observedAt,reporterId:grant.id});delete i.feedback;i.status="draft";i.updatedAt=now;
   return {event:record(p,i,"Verified existing issue receipt; exact adoption draft awaits owner approval",{evidenceUrl:a.external.receipt.evidenceUrl,...revised?{priorAdoption:prior}:{} }),receipt:{issueId:i.id,draftRevision:i.draftRevision,status:i.status,externalId:a.external.externalId,createPermit:false}};
  }
  if(payload.type==="issue.draft"){
-  allowed(payload,["type","projectId","reportId","observedAt","issueId","draftRevision","title","body"]);fresh(payload.observedAt,now);
+  allowed(payload,["type","projectId","reportId","observedAt","issueId","draftRevision","title","body","ownerSummary"]);fresh(payload.observedAt,now);
   draftExact(i,payload);if(i.adoption||!["draft","changes_requested"].includes(i.status))fail("Cannot revise approved or adopted source scope",409);
-  const d=draft(payload.title,payload.body),prior={title:i.title,body:i.body,draftRevision:i.draftRevision,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};
-  i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;i.updatedAt=now;delete i.feedback;
+  const d=draft(payload.title,payload.body,payload.ownerSummary),prior={title:i.title,body:i.body,draftRevision:i.draftRevision,ownerSummary:i.ownerSummary??null,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};
+  i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;
   return {event:record(p,i,"Agent draft revision ready for owner approval",{prior}),receipt:{draftRevision:i.draftRevision}};
  }
  allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","attemptId","receipt"]);fresh(payload.observedAt,now);

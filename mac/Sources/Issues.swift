@@ -98,13 +98,21 @@ struct IssueLibraryDetail:View{
 struct IssueDraftReviewDetail:View{
     @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
     @State private var operation:IssueOperation?
+    @State private var technicalOpen=false
+    var summary:OwnerSummary?{i.ownerSummary?.draftRevision==i.draftRevision ? i.ownerSummary:nil}
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:14){
         Text("Issue Draft Approval · Revision "+String(i.draftRevision)).small();Text(i.title).font(.system(size:24,weight:.semibold));Badge(value:m.issueLabel(i))
-        if let a=i.adoption{AdoptionSummary(m:m,a:a)};DraftText(bodyText:i.body)
-        if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text("Original Request").font(.headline);Text(r.input.text).small();PrivateAttachmentList(m:m,ids:r.input.artifactIds)}
+        if i.adoption != nil{Text("Existing issue adoption; no duplicate or transferred PM approval.").small()};OwnerSummaryCard(summary:summary,fallback:i.body);ButtonP(title:"Technical Details"){technicalOpen=true}
+        if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){PrivateAttachmentList(m:m,ids:r.input.artifactIds)}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []));if let feedback=i.feedback{Text(feedback).small()}
         if ["draft","changes_requested"].contains(i.status){HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op("approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op("feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op("revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op("split")}}}}
-    }.padding(24)}.sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}}
+    }.padding(24)}.sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}
+    .sheet(isPresented:$technicalOpen){SheetShell(title:"Technical Details",help:i.title+" · Draft Revision "+String(i.draftRevision)){
+       DraftText(bodyText:i.body);if let a=i.adoption{AdoptionSummary(m:m,a:a)}
+       if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text("Original Request").font(.headline);Text(r.input.text).small();Text(r.source.sourceId).caption().textSelection(.enabled)}
+       if let x=i.external{HStack{if let v=x.url{ButtonP(title:"Source Issue"){m.openReviewURL(v)}};if let v=x.prUrl{ButtonP(title:"Pull Request"){m.openReviewURL(v)}};if let v=x.checksUrl{ButtonP(title:"Checks"){m.openReviewURL(v)}}}}
+       ButtonP(title:"Close Technical Details",prominent:true){technicalOpen=false}
+    }}}
     func op(_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
 }
 struct RetireIssueSheet:View{
@@ -255,13 +263,16 @@ struct ManagedIssueSheet:View{
     @State var title:String
     @State var content:String
     @State var confirmHandoff=false
+    @State var ownerSummaryText=""
+    @State var ownerTests=""
+    @State var ownerLimits=""
     @StateObject var attachments=NativeAttachmentDraft()
     var i:ManagedIssue{op.issue}
-    init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;initialGuard=m.guardFor(["approve","feedback","revise","split"].contains(op.mode) ? "issue.approve":op.mode,["projectId":p.id,"issueId":op.issue.id]);_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"")}
+    init(m:WorkbenchStore,p:Project,op:IssueOperation){self.m=m;self.p=p;self.op=op;initialGuard=m.guardFor(["approve","feedback","revise","split"].contains(op.mode) ? "issue.approve":op.mode,["projectId":p.id,"issueId":op.issue.id]);_title=State(initialValue:op.issue.title);_content=State(initialValue:op.mode=="revise" ? op.issue.body:"");_ownerSummaryText=State(initialValue:op.issue.ownerSummary?.summary ?? "");_ownerTests=State(initialValue:op.issue.ownerSummary?.whatToTest.joined(separator:"\n") ?? "");_ownerLimits=State(initialValue:op.issue.ownerSummary?.limitations.joined(separator:"\n") ?? "")}
     var label:String{switch op.mode{case "approve":return i.adoption==nil ? "Approve Draft":"Approve Adoption";case "feedback":return "Request Changes";case "revise":return "Save Revision";case "split":return "Prepare Drafts";case "queue.add":return "Queue Issue";case "queue.remove":return "Unqueue";case "queue.start":return "Start";default:return "Verify Local Closure"}}
     var body:some View{SheetShell(title:op.mode=="approve" ? "Approve Issue Draft?":label,help:p.name+" · "+i.title+" · Revision "+String(i.draftRevision)){
         if op.mode=="approve"{if i.adoption != nil{Text("Receipt-only. No provider creation or transferred PM approval.").small();Toggle("I confirm old dispatch is stopped and approve this exact handoff",isOn:$confirmHandoff)}else{Text("Approve this exact revision and scope. Configured adapter may create the provider issue once.").small()}}
-        else if op.mode=="revise"{TextField("Title",text:$title);TextEditor(text:$content).frame(height:160)}
+        else if op.mode=="revise"{TextField("Title",text:$title);LabelCaps(value:"Exact Technical Body");TextEditor(text:$content).frame(height:160);LabelCaps(value:"Summary (Optional)");TextEditor(text:$ownerSummaryText).frame(height:80);LabelCaps(value:"What To Test (Optional)");TextEditor(text:$ownerTests).frame(height:90);LabelCaps(value:"Important Limitations (Optional)");TextEditor(text:$ownerLimits).frame(height:60)}
         else if ["feedback","split"].contains(op.mode){Text(op.mode=="split" ? "One distinct scope per line (2–8)":"Describe what should change.").small();TextEditor(text:$content).frame(height:120)}
         else{Text(op.mode=="queue.start" ? "Select this root; actual worker start remains separately verified.":"Retain issue history and apply the scoped queue action.").small()}
         if ["feedback","revise"].contains(op.mode){ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
@@ -273,7 +284,7 @@ struct ManagedIssueSheet:View{
         var type:String
         if ["approve","feedback","split","revise"].contains(op.mode){data["draftRevision"]=i.draftRevision
             switch op.mode{case "approve":type="issue.approve";data["title"]=i.title;data["body"]=i.body;if i.adoption != nil{data["confirmHandoff"]=confirmHandoff}
-            case "revise":type="issue.revise";data["title"]=title;data["body"]=content
+            case "revise":type="issue.revise";data["title"]=title;data["body"]=content;if !ownerSummaryText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{data["ownerSummary"]=["summary":ownerSummaryText,"whatToTest":ownerTests.components(separatedBy:"\n").filter{!$0.trimmingCharacters(in:.whitespaces).isEmpty},"limitations":ownerLimits.components(separatedBy:"\n").filter{!$0.trimmingCharacters(in:.whitespaces).isEmpty}]}
             case "feedback":type="issue.feedback";data["feedback"]=content
             default:type="intake.split";data["scopes"]=content.components(separatedBy:"\n").map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}.map{["title":String($0.prefix(160)),"body":$0]}}
         }else{type=op.mode;data["queueRevision"]=p.queueControl?.revision ?? 0}

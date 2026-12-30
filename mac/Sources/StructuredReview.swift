@@ -5,7 +5,7 @@ struct PMPointer:Codable,Equatable{let id:String;let revision:Int;let candidate:
 struct PMSource:Codable,Equatable{let provider:String;let repositoryId:String;let externalId:String;let issueNumber:Int?;let issueUrl:String;let prUrl:String;let checksUrl:String}
 struct PMCheck:Codable,Equatable{let label:String;let status:String;let required:Bool;let evidenceUrl:String}
 struct PMDecision:Codable,Equatable{let outcome:String;let grade:String;let notes:String;let artifactIds:[String];let candidate:String;let revision:Int;let createdAt:String;let mergeAuthorized:Bool;let productionAuthorized:Bool;var closureAuthorized:Bool?=nil;var normalDeliveryAuthorized:Bool?=nil;var promotionRestricted:Bool?=nil}
-struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let issueId:String;let issueNumber:Int;let issueUrl:String;let title:String;let acceptance:String;let evidenceUrl:String}
+struct BatchPMIssue:Codable,Identifiable,Equatable{var id:String{issueId};let issueId:String;let issueNumber:Int;let issueUrl:String;let title:String;let acceptance:String;let evidenceUrl:String;var draftRevision:Int?=nil;var ownerSummary:OwnerSummary?=nil}
 struct EvidenceApprovedDraft:Codable,Equatable{let draftRevision:Int;let approvedAt:String}
 struct EvidenceWorker:Codable,Equatable{let taskId:String;let runId:String;let generation:Int;let workstreamId:String;let terminal:WorkerTerminal}
 struct EvidenceManifest:Codable,Equatable{let approvedDraft:EvidenceApprovedDraft;let source:NoCodeSource;let worker:EvidenceWorker;let evidenceUrl:String}
@@ -13,7 +13,7 @@ struct PMReleaseSite:Codable,Equatable{let projectId:String;let origin:String;le
 struct PMReleaseTarget:Codable,Equatable{let id:String;let origin:String;let priorRevision:String;let priorReleaseId:String;let policyEvidenceUrl:String}
 struct PMReleasePlan:Codable,Equatable{let policy:String;let policyEvidenceUrl:String;let candidateTree:String;let candidateEvidenceUrl:String;let site:PMReleaseSite?;var branch:String?=nil;var target:PMReleaseTarget?=nil}
 struct PMReview:Codable,Identifiable,Equatable{
-    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil;var ownerSummary:OwnerSummary?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
     var recordedScope:String{guard let d=decision else{return ""};if status=="superseded"{return "Historical decision. No current merge or closure authority."};if d.outcome != "approved"{return "No current merge or production authority."};if evidenceOnly && d.closureAuthorized==true{return "Verified issue closure scope only. No merge or production authority."};if d.promotionRestricted==true{return "Exact merge approved; Production promotion explicitly held by owner."};if d.productionAuthorized{return "Exact merge and normal Production promotion approved. Independent qualification and platform permissions remain required."};if d.normalDeliveryAuthorized==true{return releasePlan?.policy=="source-only-after-pm" ? "Normal source/distribution delivery approved; no live Production destination.":"Normal source completion approved; no live Production destination asserted."};return d.mergeAuthorized ? "Historical recorded exact merge scope; no new promotion authority inferred.":"No current merge or production authority."}
 
@@ -86,16 +86,38 @@ struct PMReleasePlanCard:View{
         ButtonP(title:"Exact Tree Evidence"){m.openReviewURL(plan.candidateEvidenceUrl)}
     }}}
 }
+struct OwnerSummaryCard:View{
+ let summary:OwnerSummary?;let fallback:String;var tests:[String]=[];var limitations:[String]=[]
+ var limits:[String]{var seen=Set<String>();return ((summary?.limitations ?? [])+limitations).filter{seen.insert($0).inserted}}
+ var body:some View{Card{VStack(alignment:.leading,spacing:10){
+  Text("Summary").font(.headline);if summary==nil{Text("Original recorded overview; no separate plain-English summary was supplied.").caption()};NativeMarkdown(raw:summary?.summary ?? fallback)
+  Text("What To Test").font(.headline);let steps=summary?.whatToTest ?? tests;if steps.isEmpty{Text("No separate hands-on steps were supplied. Review exact technical scope.").caption()}else{NativeMarkdown(raw:steps.map{"- "+$0}.joined(separator:"\n"))}
+  if !limits.isEmpty{Text("Important Limitations").font(.headline);NativeMarkdown(raw:limits.map{"- "+$0}.joined(separator:"\n"))}
+ }.frame(maxWidth:.infinity,alignment:.leading)}}
+}
 struct PMReviewDetail:View{
     @ObservedObject var m:WorkbenchStore
     let r:PMReview
     @State var decision:String?
+    @State var technicalOpen=false
+    var summary:OwnerSummary?{r.ownerSummary?.revision==r.revision && r.ownerSummary?.candidate==r.candidate ? r.ownerSummary:nil}
     var actionable:Bool{guard let i=m.state.issues?.first(where:{$0.id==r.issueId}),let p=m.state.projects.first(where:{$0.id==r.projectId}) else{return false};return r.status=="pending" && i.pm?.id==r.id && i.pm?.status=="pending" && i.target?.sourceUrl==p.sourceUrl && (r.evidenceOnly ? evidenceCurrent(i,p) : (r.source.provider != "github" || i.external?.prHead==r.candidate))}
     func evidenceCurrent(_ i:ManagedIssue,_ p:Project)->Bool{guard let e=r.evidenceManifest,let w=p.worker else{return false};return i.external?.noCode==e.source && i.draftRevision==e.approvedDraft.draftRevision && (i.external?.prUrl ?? "").isEmpty && w.phase=="succeeded" && w.taskId==r.issueId && w.runId==e.worker.runId && w.generation==e.worker.generation && w.terminal==e.worker.terminal}
     var history:[PMReview]{(m.state.pmReviews ?? []).filter{$0.issueId==r.issueId && $0.id != r.id}.sorted{$0.revision<$1.revision}}
     var body:some View{FlowScroll{VStack(alignment:.leading,spacing:15){
         LabelCaps(value:m.projectName(r.projectId)+(r.evidenceOnly ? " / Evidence Only · PM Testing" : " / PM Testing"))
         HStack{Text(r.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:structuredLabel(r.status))}
+        OwnerSummaryCard(summary:summary,fallback:r.description,tests:r.whatToTest,limitations:r.limitations)
+        HStack{link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);ButtonP(title:"Technical Details"){technicalOpen=true}}
+        if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").small()}
+        let incomplete=r.checks.filter{$0.required && $0.status != "passed"};if !incomplete.isEmpty{Text(String(incomplete.count)+" required check(s) not verified. See Technical Details before deciding.").small().foregroundStyle(P.amber)}
+        if let members=r.batchIssues,!members.isEmpty{Text("Included Issues").font(.headline);ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("#"+String(x.issueNumber)+" · "+x.title).small();if let summary=x.ownerSummary,summary.revision==r.revision,summary.candidate==r.candidate,summary.draftRevision==x.draftRevision{NativeMarkdown(raw:summary.summary);NativeMarkdown(raw:summary.whatToTest.map{"- "+$0}.joined(separator:"\n"));if !summary.limitations.isEmpty{NativeMarkdown(raw:summary.limitations.map{"- "+$0}.joined(separator:"\n"))}}else{Text("Exact acceptance and evidence in Technical Details.").caption()}}}}}
+        PrivateAttachmentList(m:m,ids:r.artifactIds)
+        if !history.isEmpty{Text("Review History").font(.system(size:16,weight:.semibold));ForEach(history){h in ButtonP(title:"Revision "+String(h.revision)+" · "+structuredLabel(h.status)+(h.decision?.grade.isEmpty==false ? " · "+h.decision!.grade:"")){m.selectReview(h.id)}}}
+        if let d=r.decision{Text("Recorded Feedback").font(.system(size:17,weight:.semibold));Text("Decision: "+structuredLabel(d.outcome)+" · Grade: "+(d.grade.isEmpty ? "Not Graded":d.grade)).small();NativeMarkdown(raw:d.notes);PrivateAttachmentList(m:m,ids:d.artifactIds);Text(r.recordedScope).caption()}
+        if actionable{Text("Approval is explicit. Grade and comments are optional.").small();HStack{ButtonP(title:"Request Changes",disabled:!m.writable){decision="changes_requested"};Spacer();ButtonP(title:"Approve Exact Candidate",prominent:true,disabled:!m.writable){decision="approved"}}}
+    }.padding(24)}.sheet(isPresented:Binding(get:{decision != nil},set:{if !$0{decision=nil}})){PMDecisionSheet(m:m,r:r,outcome:decision ?? "changes_requested")}
+    .sheet(isPresented:$technicalOpen){SheetShell(title:"Technical Details",help:r.title+" · Revision "+String(r.revision)){
         NativeMarkdown(raw:r.description)
         Card{VStack(alignment:.leading,spacing:7){Text((r.evidenceOnly ? "Exact Evidence · No Repository Changes" : "Exact Candidate")+" · Revision "+String(r.revision)).font(.system(size:14,weight:.semibold));Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled);Text(r.source.provider+" · "+r.source.externalId+" · "+r.reporterLabel).caption();CopyMarkdown(value:r.markdown)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.evidenceOnly ? "Terminal Evidence" : "Source Evidence",r.evidenceUrl);if let e=r.evidenceManifest{link("Verified Source Revision",e.source.sourceUrl)}}
@@ -107,11 +129,9 @@ struct PMReviewDetail:View{
         Text("What To Test").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.whatToTest.map{"- "+$0}.joined(separator:"\n"))
         Text("Verified Checks").font(.system(size:17,weight:.semibold));if r.evidenceOnly && r.checks.isEmpty{Text("No build or CI checks required for this read-only audit.").caption()};ForEach(Array(r.checks.enumerated()),id:\.offset){_,c in HStack{Text(c.label).small();Spacer();Badge(value:c.status.replacingOccurrences(of:"_",with:" ").capitalized,tint:c.status=="passed" ? P.green:P.amber);Text(c.required ? "Required":"Optional").caption();link("Evidence",c.evidenceUrl)}}
         if !r.limitations.isEmpty{Text("Limitations").font(.system(size:15,weight:.semibold));NativeMarkdown(raw:r.limitations.map{"- "+$0}.joined(separator:"\n"))}
-        PrivateAttachmentList(m:m,ids:r.artifactIds)
-        if !history.isEmpty{Text("Review History").font(.system(size:16,weight:.semibold));ForEach(history){h in ButtonP(title:"Revision "+String(h.revision)+" · "+structuredLabel(h.status)+(h.decision?.grade.isEmpty==false ? " · "+h.decision!.grade:"")){m.selectReview(h.id)}}}
-        if let d=r.decision{Text("Recorded Feedback").font(.system(size:17,weight:.semibold));Text("Decision: "+structuredLabel(d.outcome)+" · Grade: "+(d.grade.isEmpty ? "Not Graded":d.grade)).small();NativeMarkdown(raw:d.notes);PrivateAttachmentList(m:m,ids:d.artifactIds);Text(r.recordedScope).caption()}
-        if actionable{Text("Approval is explicit. Grade and comments are optional.").small();HStack{ButtonP(title:"Request Changes",disabled:!m.writable){decision="changes_requested"};Spacer();ButtonP(title:"Approve Exact Candidate",prominent:true,disabled:!m.writable){decision="approved"}}}
-    }.padding(24)}.sheet(isPresented:Binding(get:{decision != nil},set:{if !$0{decision=nil}})){PMDecisionSheet(m:m,r:r,outcome:decision ?? "changes_requested")}}
+
+    ButtonP(title:"Close Technical Details",prominent:true){technicalOpen=false}
+    }}}
     @ViewBuilder func link(_ title:String,_ value:String)->some View{if !value.isEmpty{ButtonP(title:title){m.openReviewURL(value)}}}
 }
 struct PMDecisionSheet:View{

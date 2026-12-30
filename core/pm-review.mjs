@@ -1,6 +1,7 @@
 import {APIError} from "./state.mjs";
 import {releasePlan,applyReleaseObservation} from "./release.mjs";
 import {ciSelected} from "./ci-monitor.mjs";
+import {ownerSummary} from "./owner-summary.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 const fail=(m,s=400)=>{throw new APIError(m,s)};
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -42,7 +43,7 @@ export function qualifiedNoCodeReceipt(p,i,r){
  return {startRevision:n.startRevision,sourceRevision:n.sourceRevision,sourceUrl:n.sourceUrl,noSourceChanges:true};
 }
 const evidenceType=r=>r?.candidateType==="evidence_only";
-const approvedBinding=i=>({draftRevision:i.approval?.draftRevision,approvedAt:i.approval?.approvedAt,title:i.approval?.title,body:i.approval?.body,target:i.approval?.target});
+const approvedBinding=i=>({draftRevision:i.approval?.draftRevision,approvedAt:i.approval?.approvedAt,title:i.approval?.title,body:i.approval?.body,target:i.approval?.target,...i.approval?.ownerSummary?{ownerSummary:i.approval.ownerSummary}:{}});
 const terminalBinding=p=>{const w=p.worker;return w&&{taskId:w.taskId,runId:w.runId,generation:w.generation,workstreamId:w.workstreamId,reporterId:w.reporterId,terminal:w.terminal}};
 function validTerminal(p,i){
  const w=p.worker,t=w?.terminal;
@@ -70,7 +71,7 @@ const result=(p,r,message)=>({projectId:p.id,summary:message,context:{entityId:r
 export const isStructuredAction=t=>["pm.publish","pm.decide","question.create","question.respond"].includes(t);
 export const isStructuredReport=t=>["pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record"].includes(t);
 function showcase(s,p,i,input,now,reporter){
- keys(input,["projectId","issueId","revision","candidate","candidateType","title","description","changes","whatToTest","checks","limitations","appUrl","guideUrl","artifactIds","mergeAfterPM","evidenceUrl","batchIssues","releasePlan"]);
+ keys(input,["projectId","issueId","revision","candidate","candidateType","title","description","changes","whatToTest","checks","limitations","appUrl","guideUrl","artifactIds","mergeAfterPM","evidenceUrl","batchIssues","releasePlan","ownerSummary"]);
  active(p,i);const previous=i.pm?s.pmReviews?.find(r=>r.id===i.pm.id):null;
  if(i.pm&&!previous)fail("Prior review unavailable",409);
  const revision=input.revision;if(!Number.isSafeInteger(revision)||revision!==(previous?.revision??0)+1)fail("Review revision changed",409);
@@ -93,7 +94,7 @@ function showcase(s,p,i,input,now,reporter){
  if(typeof input.mergeAfterPM!=="boolean"||!isGit&&input.mergeAfterPM)fail("Only explicit GitHub exact-head merge scope supported");
  let batchIssues;const b=p.queueControl?.activeBatch;
  if(b){if(!Array.isArray(input.batchIssues)||!equal(b.issueIds,input.batchIssues.map(x=>x.issueId)))fail("Exact combined scope must include every selected batch issue in order",409);
-  batchIssues=input.batchIssues.map(x=>{keys(x,["issueId","acceptance","evidenceUrl"]);const v=issue(s,p,x.issueId);const prior=b.original.find(a=>a.issueId===v.id);if(v.status!=="open"||!sameTarget(p,v)||v.approval?.draftRevision!==prior?.draftRevision||v.external?.externalId!==prior?.providerIssueId||v.external?.prUrl!==i.external.prUrl||v.external?.prHead!==candidate||!v.external?.checksUrl)fail("Batch members must bind exact approved draft and shared PR checks head",409);fresh(v.external.receipt.observedAt,now);return {issueId:v.id,issueNumber:v.external.number,issueUrl:v.external.url,title:v.title,draftRevision:v.draftRevision,externalId:v.external.externalId,acceptance:text(x.acceptance,"per-issue acceptance",1500,true),evidenceUrl:link(x.evidenceUrl,"per-issue evidence")};});
+  batchIssues=input.batchIssues.map(x=>{keys(x,["issueId","acceptance","evidenceUrl","ownerSummary"]);const v=issue(s,p,x.issueId);const prior=b.original.find(a=>a.issueId===v.id);if(v.status!=="open"||!sameTarget(p,v)||v.approval?.draftRevision!==prior?.draftRevision||v.external?.externalId!==prior?.providerIssueId||v.external?.prUrl!==i.external.prUrl||v.external?.prHead!==candidate||!v.external?.checksUrl)fail("Batch members must bind exact approved draft and shared PR checks head",409);fresh(v.external.receipt.observedAt,now);return {issueId:v.id,issueNumber:v.external.number,issueUrl:v.external.url,title:v.title,draftRevision:v.draftRevision,externalId:v.external.externalId,acceptance:text(x.acceptance,"per-issue acceptance",1500,true),evidenceUrl:link(x.evidenceUrl,"per-issue evidence"),...x.ownerSummary?{ownerSummary:ownerSummary(x.ownerSummary,{draftRevision:v.draftRevision,revision,candidate})}:{}};});
  }else if(input.batchIssues!==undefined)fail("No selected batch",409);
  const checks=input.checks;if(!Array.isArray(checks)||(!evidenceOnly&&checks.length<1)||checks.length>12)fail("Provide verified checks");
  const checked=checks.map(c=>{keys(c,["label","status","required","evidenceUrl"]);if(!["passed","failed","pending","skipped","not_applicable"].includes(c.status)||typeof c.required!=="boolean")fail("Invalid check status");return {label:text(c.label,"check label",160,true),status:c.status,required:c.required,evidenceUrl:link(c.evidenceUrl,"check evidence",c.status!=="passed",!isGit)}});
@@ -111,7 +112,8 @@ function showcase(s,p,i,input,now,reporter){
  const knownProduction=(s.pmReviews||[]).some(v=>v.projectId===p.id&&(v.releasePlan?.site||v.releasePlan?.target))||p.guide?.environments?.some(v=>String(v).toLowerCase()==="production");
  if(normalDelivery&&isGit&&(!plan||knownProduction&&plan.policy==="source-only-after-pm"))fail("Exact established Production target or verified source-only normal release plan required before PM Testing",409);
  const manifest=evidenceOnly?evidenceManifest(p,i,i.external,revision,artifactIds,s,evidenceUrl):null;
- const r={id,projectId:p.id,issueId:i.id,revision,candidate,...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
+ const summary=ownerSummary(input.ownerSummary,{revision,candidate});
+ const r={id,projectId:p.id,issueId:i.id,revision,candidate,...summary?{ownerSummary:summary}:{},...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
  s.pmReviews??=[];if(s.pmReviews.some(x=>x.id===id))fail("Duplicate PM revision",409);
  s.pmReviews.push(r);i.pmRequired=true;i.pm={id,revision,candidate,status:r.status,prUrl:r.source.prUrl,latestGrade:previous?.decision?.grade??i.pm?.latestGrade??""};i.updatedAt=now;
  return result(p,r,"PM Testing Showcase ready for exact owner decision");
@@ -167,7 +169,7 @@ export function structuredAction(s,type,x,now){
  if(x.outcome==="changes_requested"&&!notes&&!artifactIds.length)fail("Provide actionable feedback or an attachment");
  if(x.promotionRestricted!==undefined&&typeof x.promotionRestricted!=="boolean"||x.promotionRestricted===true&&(x.outcome!=="approved"||evidenceType(r)||!r.releasePlan||r.releasePlan.policy==="source-only-after-pm"||!notes))fail("An exceptional owner promotion restriction requires explicit approval and reason");
  const productionAuthorized=x.outcome==="approved"&&!evidenceType(r)&&!!(r.releasePlan?.site||r.releasePlan?.target)&&x.promotionRestricted!==true;
- r.status=x.outcome;r.decision={outcome:x.outcome,grade:g,notes,artifactIds,candidate:r.candidate,revision:r.revision,createdAt:now,authority:"authenticated-instance-owner",mergeAuthorized:x.outcome==="approved"&&r.mergeAfterPM,...evidenceType(r)?{closureAuthorized:x.outcome==="approved"&&r.checks.every(c=>!c.required||c.status==="passed")}:{},...r.releasePlan&&x.outcome==="approved"?{releasePlan:structuredClone(r.releasePlan)}:{},productionAuthorized,...r.normalDelivery?{normalDeliveryAuthorized:x.outcome==="approved"&&x.promotionRestricted!==true,promotionRestricted:x.promotionRestricted===true}:{}};i.pm.status=r.status;i.pm.latestGrade=g;i.updatedAt=now;
+ r.status=x.outcome;r.decision={outcome:x.outcome,grade:g,notes,artifactIds,candidate:r.candidate,revision:r.revision,createdAt:now,authority:"authenticated-instance-owner",...r.ownerSummary?{ownerSummary:structuredClone(r.ownerSummary)}:{},mergeAuthorized:x.outcome==="approved"&&r.mergeAfterPM,...evidenceType(r)?{closureAuthorized:x.outcome==="approved"&&r.checks.every(c=>!c.required||c.status==="passed")}:{},...r.releasePlan&&x.outcome==="approved"?{releasePlan:structuredClone(r.releasePlan)}:{},productionAuthorized,...r.normalDelivery?{normalDeliveryAuthorized:x.outcome==="approved"&&x.promotionRestricted!==true,promotionRestricted:x.promotionRestricted===true}:{}};i.pm.status=r.status;i.pm.latestGrade=g;i.updatedAt=now;
  return result(p,r,r.status==="approved"?"Exact PM Testing approval recorded; normal delivery follows":"Changes requested on same issue; fresh PM revision required");
 }
 export function structuredReport(s,x,grant,now){
