@@ -2,9 +2,9 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",workshops="Workshops",activity="Activity",capture="Capture"
     var id:String{rawValue}
-    var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
+    var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .workshops:return "bubble.left.and.bubble.right";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
 }
 enum LinkState {case disconnected,connecting,connected,failed}
 @MainActor final class WorkbenchStore:ObservableObject {
@@ -44,35 +44,40 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if fixture{state=Fixtures.state;link = .disconnected;message="Generic design fixture · not connected";section = .reviews;selected="r1"}
     }
     var writable:Bool{!fixture && link == .connected && !busy}
-    var activelyWorkingProjects:[Project]{state.projects.filter{projectActive($0)}}
-    var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verification_pending"}}
+    var activelyWorkingProjects:[Project]{state.projects.filter{projectLane($0)=="working"}}
+    var verificationPendingProjects:[Project]{state.projects.filter{projectLane($0)=="verifying"}}
     func projectActive(_ p:Project)->Bool{p.activeWorker(connected:link == .connected)}
-    func projectLane(_ p:Project)->String{p.lane(connected:link == .connected)}
-    func projectLabel(_ p:Project)->String{projectLane(p)=="releasing" ? (p.lifecycle?.releaseLabel ?? "Releasing"):ProjectLanes.label(projectLane(p))}
-    func projectReason(_ p:Project)->String{if projectLane(p)=="verification_pending" && p.lifecycle?.lane=="actively_working" && link != .connected{return "Cannot verify current worker lease while disconnected"};return p.laneReason}
+    func projectLane(_ p:Project)->String{let raw=p.presentationStatus?.key ?? ProjectLanes.legacy[p.lane(connected:link == .connected)] ?? "verifying";return raw=="working" && !projectActive(p) ? "verifying":raw}
+    func statusLabel(_ key:String)->String{state.statusCatalog?[key]?.label ?? ProjectLanes.label(key)}
+    func projectLabel(_ p:Project)->String{statusLabel(projectLane(p))}
+    func projectReason(_ p:Project)->String{if projectLane(p)=="verifying" && p.presentationStatus?.key=="working"{return link == .connected ? "Worker lease expired; retained ownership needs reconciliation":"Cannot verify current worker lease while disconnected"};return p.presentationStatus?.reason ?? p.laneReason}
+    func issueLabel(_ i:ManagedIssue)->String{let k=i.presentationStatus?.key ?? ["draft":"needs_review","closed":"closed","retired":"canceled","superseded":"canceled","open":"queued","approved":"queued","changes_requested":"queued"][i.status] ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==i.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
+    func progressLabel(_ w:CommandProgress)->String{let k=w.presentationStatus?.key ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==w.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
     var attention:[CommandAttention] {
         if let deck=state.commandDeck{return deck.attention}
         var result:[CommandAttention]=[]
         for r in pendingPM{result.append(CommandAttention(id:"pm:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"pm_testing",actionLabel:"Open Showcase",createdAt:""))}
         for r in pendingQuestions{result.append(CommandAttention(id:"q:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"question",actionLabel:"Answer Question",createdAt:""))}
-        for r in pending{result.append(CommandAttention(id:"r:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:"visual",actionLabel:"Compare Options",createdAt:""))}
+        for r in state.reviews.filter({$0.status=="pending"}){result.append(CommandAttention(id:"r:"+r.id,targetId:r.id,projectId:r.projectId,title:r.title,kind:r.mode=="workshop" ? "workshop":"visual",actionLabel:"Compare Options",createdAt:""))}
         return result
     }
-    func openAttention(_ a:CommandAttention){selectReview(a.targetId)}
+    func openAttention(_ a:CommandAttention){if a.kind=="workshop"{selectWorkshop(a.targetId)}else{selectReview(a.targetId)}}
     func nextAction(_ id:String)->CommandProjectAction?{state.commandDeck?.projectActions.first{$0.projectId==id}}
     var pendingPM:[PMReview]{(state.pmReviews ?? []).filter{$0.status=="pending"}}
     var pendingQuestions:[StructuredQuestion]{(state.questions ?? []).filter{$0.status=="pending"}}
-    var pendingCount:Int{attention.count}
-    var firstReviewId:String?{pendingPM.first?.id ?? pendingQuestions.first?.id ?? pending.first?.id ?? state.pmReviews?.first?.id ?? state.questions?.first?.id ?? state.reviews.first?.id}
-    var pending:[Review]{state.reviews.filter{$0.status=="pending"}}
+    var reviewAttention:[CommandAttention]{attention.filter{$0.kind != "workshop"}}
+    var pendingCount:Int{reviewAttention.count}
+    var firstReviewId:String?{pendingPM.first?.id ?? pendingQuestions.first?.id ?? pending.first?.id ?? state.pmReviews?.first?.id ?? state.questions?.first?.id ?? state.reviews.first(where:{$0.mode != "workshop"})?.id}
+    var pending:[Review]{state.reviews.filter{$0.status=="pending" && $0.mode != "workshop"}}
     var running:[Workstream]{state.workstreams.filter{$0.status=="running" && !$0.stale}}
     var stale:[Workstream]{state.workstreams.filter{$0.stale}}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func changeSection(_ s:Section){projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop"})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture:selected=state.captures.first?.id;case .today:break}
     }
-    func selectReview(_ id:String){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=id}
+    func selectReview(_ id:String){if state.reviews.contains(where:{$0.id==id && $0.mode=="workshop"}){selectWorkshop(id);return};projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=id}
+    func selectWorkshop(_ id:String){projectLayerOpen=false;reviewLayerOpen=true;section = .workshops;selected=id}
     func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
     func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
     func client()throws->APIClient{let ep=try APIEndpoint(baseURL);try ep.requireNativeSupport();return APIClient(base:ep,token:token,session:session)}
@@ -112,6 +117,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if ["workstream.update","workstream.remove_orphan"].contains(type){return "workstream:"+id}
         if type=="review.workshop_save"{let k="review:workshop:"+(p["draftId"] as? String ?? "");return state.actionGuards?[k] != nil ? k:"project-source:"+project}
         if type.hasPrefix("review.") && type != "review.create"{return "review:"+id}
+        if type.hasPrefix("workshop.") && type != "workshop.create"{return "workshop:"+(p["sessionId"] as? String ?? "")}
         if type.hasPrefix("guide."){return "guide:"+project};if type.hasPrefix("adapter."){return "adapter:"+project}
         if ["capture.create","event.record"].contains(type) && project.isEmpty{return "unassigned"}
         return project.isEmpty ? nil:"project-source:"+project
@@ -146,6 +152,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
             case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
             case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
             case .reviews:if !state.reviews.contains(where:{$0.id==selected}) && !(state.pmReviews ?? []).contains(where:{$0.id==selected}) && !(state.questions ?? []).contains(where:{$0.id==selected}) && !(state.issues ?? []).contains(where:{$0.id==selected}){selected=firstReviewId;reviewLayerOpen=false}
+            case .workshops:if !(state.workshopSessions ?? []).contains(where:{$0.id==selected}) && !state.reviews.contains(where:{$0.id==selected && $0.mode=="workshop"}){selected=nil;reviewLayerOpen=false}
             case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
             case .capture:if !state.captures.contains(where:{$0.id==selected}){selected=state.captures.first?.id}
             case .today:break

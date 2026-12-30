@@ -95,3 +95,61 @@ struct WorkshopDetail:View{
         _ = await m.write(decide ? "review.workshop_decide":"review.workshop_rate",["id":r.id,"draftRevision":r.draftRevision ?? 0,"ratingRevision":r.ratingRevision ?? 0,"optionId":chosen,"notes":notes,"ratings":values])
     }
 }
+
+struct WorkshopSessionCreate:View{
+ @ObservedObject var m:WorkbenchStore
+ @Environment(\.dismiss) var dismiss
+ @State private var project=""
+ @State private var title=""
+ @State private var sessionId=UUID().uuidString
+ var body:some View{SheetShell(title:"New Workshop",help:"Choose the project for this persistent conversation. No issue is created."){
+    Picker("Project",selection:$project){Text("Choose A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){Text($0.name).tag($0.id)}}
+    TextField("Title",text:$title)
+    HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Start Workshop",prominent:true,disabled:!m.writable || title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || project.isEmpty){Task{if await m.write("workshop.create",["projectId":project,"sessionId":sessionId,"title":title]){m.selectWorkshop(sessionId);dismiss()}}}}
+ }}
+}
+struct WorkshopChatDetail:View{
+ @ObservedObject var m:WorkbenchStore
+ let sessionId:String
+ @State private var text=""
+ @State private var agreed=false
+ @State private var revisesIssue=""
+ @State private var messageId=UUID().uuidString
+ @State private var generationId=UUID().uuidString
+ @StateObject private var files=NativeAttachmentDraft()
+ var session:WorkshopSession?{m.state.workshopSessions?.first{$0.id==sessionId}}
+ var messages:[WorkshopMessage]{(m.state.workshopMessages ?? []).filter{$0.sessionId==sessionId && $0.projectId==session?.projectId}.sorted{$0.sequence<$1.sequence}}
+ var body:some View{VStack(alignment:.leading,spacing:12){
+   if let w=session{
+    Text(w.title).font(.title2.bold())
+    Text(m.projectName(w.projectId)+" · "+w.responseStatus).small()
+    if let p=m.state.projects.first(where:{$0.id==w.projectId}){
+      if p.guideAccess?.state=="external",let url=p.guideAccess?.url{ButtonP(title:"Development Field Guide"){m.openReviewURL(url)};Text((p.guideAccess?.coverage ?? []).map{$0.environment+" · "+$0.release+" ("+$0.status+")"}.joined(separator:" · ")).caption()}
+      else if p.guideAccess?.state=="native",let base=try? APIEndpoint(m.baseURL){ButtonP(title:"Development Field Guide"){if let u=URL(string:"/field-guide/index.html?project="+p.id,relativeTo:base.url){m.openURL(u.absoluteURL.absoluteString)}}}
+      else{Text(p.guideAccess?.reason ?? "Field Guide availability not verified.").caption()}
+    }
+    HStack{ButtonP(title:"Generate Issues",disabled:!m.writable || !w.available || w.generation != nil || w.newDecisions==0){Task{if await m.write("workshop.generate",["projectId":w.projectId,"sessionId":w.id,"expectedRevision":w.revision,"generationId":generationId]){generationId=UUID().uuidString}}};if w.generation != nil{Text("Awaiting Agent Draft Generation").caption()}}
+    if let question=w.generationHistory.last?.clarification,!question.isEmpty{Text("Clarification Needed: "+question).small()}
+    ForEach(w.generated){g in ButtonP(title:"Open Issue Draft · "+(m.state.issues?.first(where:{$0.id==g.issueId})?.title ?? g.issueId)){m.selectReview(g.issueId)}}
+    ScrollView{VStack(alignment:.leading,spacing:12){ForEach(messages){msg in HStack{
+       if msg.role=="owner"{Spacer(minLength:30)}
+       Card{VStack(alignment:.leading,spacing:8){Text((msg.role=="owner" ? "You":(msg.reporterLabel ?? "Agent"))+" · "+Stamp.display(msg.createdAt)).caption();NativeMarkdown(raw:msg.text);if msg.agreed==true{Text("Agreed Decision").caption()};PrivateAttachmentList(m:m,ids:msg.artifactIds);if let id=msg.reviewId{ButtonP(title:"Compare Visual Options"){m.selectWorkshop(id)}}}}
+       if msg.role != "owner"{Spacer(minLength:30)}
+    }}}}.accessibilityLabel("Workshop Conversation")
+    if w.available{
+      TextEditor(text:$text).frame(minHeight:80,maxHeight:130).accessibilityLabel("Message")
+      Toggle("This Message Records An Agreed Decision",isOn:$agreed)
+      if !w.generated.isEmpty{Picker("Related Prior Draft (Optional)",selection:$revisesIssue){Text("New Decision").tag("");ForEach(Array(Set(w.generated.map(\.issueId))).sorted(),id:\.self){i in Text(m.state.issues?.first(where:{$0.id==i})?.title ?? i).tag(i)}}}
+      NativeAttachmentPicker(m:m,draft:files,title:"Private Attachments (Optional)")
+      HStack{Spacer();Button{Task{await send(w)}}label:{HStack{if let image=WorkbenchBrandMark.asset("workshop-send"){Image(nsImage:image).resizable().frame(width:18,height:18)};Text("Send")}}.buttonStyle(.borderedProminent).accessibilityLabel("Send Message").disabled(!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
+    }else{Text("Project source changed; the transcript is read-only.").caption()}
+    Text(m.message).caption()
+   }else{Text("Workshop unavailable")}
+ }.padding(18)}
+ func send(_ w:WorkshopSession)async{
+    guard let attached=await m.upload(files,scope:UploadScope(projectId:w.projectId,kind:"workshop_message",sourceId:w.id+":"+messageId)),let latest=session else{return}
+    var payload:[String:Any]=["projectId":latest.projectId,"sessionId":latest.id,"expectedRevision":latest.revision,"messageId":messageId,"text":text,"agreed":agreed,"artifactIds":attached.map(\.id)]
+    if !revisesIssue.isEmpty{payload["revisesIssueId"]=revisesIssue}
+    if await m.write("workshop.message",payload){text="";agreed=false;revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave()}
+ }
+}

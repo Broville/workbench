@@ -163,3 +163,19 @@ test("structured Markdown keeps one authored Acceptance Criteria and short input
  assert.equal(draft.title,"Improve Search");assert.equal((draft.body.match(/^## Acceptance/gm)||[]).length,1);assert.ok(draft.body.includes("- [ ] Exact matching"));assert.ok(draft.body.includes("[source](https://example.com)"));
  const short=applyAction(made,{type:"intake.request",revision:made.revision,payload:{projectId:p.id,channel:"workbench",sourceId:"brief-source",text:"Improve text spacing"}}).issues.find(x=>x.requestId==="workbench:brief-source");assert.ok(short.body.includes("Acceptance Criteria"));assert.ok(!short.body.includes("Current Behavior"));
 });
+
+test("owner summary binds exact draft revision while original approved technical body remains byte-identical",async()=>{
+ const body="## Technical Details\nExact source and checks.\n\n## Acceptance Criteria\n- [ ] Verify fixture.";
+ const summary={summary:"Make the control easier to use.",whatToTest:["Open the control; it works."],limitations:["Fixture only."]};
+ let s=act(base(),"intake.request",{projectId:"atlas",channel:"chat",sourceId:"summary-scope",text:"Fictional summary",scopes:[{title:"Exact draft",body,ownerSummary:summary}]});
+ let i=s.issues[0];assert.equal(i.body,body);assert.deepEqual(i.ownerSummary,{draftRevision:1,...summary});
+ s=act(s,"issue.revise",{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body,ownerSummary:{...summary,summary:"Revised owner wording."}});
+ i=s.issues[0];assert.equal(i.ownerSummary.draftRevision,2);assert.equal(i.body,body);
+ assert.throws(()=>act(s,"issue.approve",{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body}),/revision changed/);
+ assert.throws(()=>act(s,"issue.revise",{projectId:"atlas",issueId:i.id,draftRevision:2,title:i.title,body,ownerSummary:{...summary,authority:"fake"}}),/summary field/);
+ s=approve(s,i);assert.deepEqual(s.issues[0].approval.ownerSummary,i.ownerSummary);assert.equal(s.issues[0].approval.body,body);
+ s=request(s,"summary-legacy","chat","atlas","Unstructured legacy fixture");assert.equal(s.issues.at(-1).ownerSummary,undefined);
+ const explicit="## Summary\nVisible authored text.\n\n## What To Test\n- Open and check.\n\n## Technical Details\nExact technical.";
+ s=act(s,"intake.request",{projectId:"atlas",channel:"chat",sourceId:"explicit-summary",text:"Fixture",scopes:[{title:"Explicit",body:explicit}]});
+ assert.equal(s.issues.at(-1).body,explicit);assert.equal(s.issues.at(-1).ownerSummary.summary,"Visible authored text.");assert.deepEqual(s.issues.at(-1).ownerSummary.whatToTest,["Open and check."]);
+});

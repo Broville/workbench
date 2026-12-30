@@ -45,15 +45,15 @@ try{
   async function checkWidth(){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" global overflow");}
   try{
    await page.goto(base+"/#projects");await page.getByRole("heading",{name:"Projects",exact:true}).waitFor();
-   await label("Forge","Actively Working").waitFor();await label("Older Fixture","Verification Pending").waitFor();await label("Atlas","Needs Review").waitFor();await label("Resource Hold Fixture","On Hold").waitFor();await checkWidth();
+   await label("Forge","Working").waitFor();await label("Older Fixture","Verifying").waitFor();await label("Atlas","Needs Review").waitFor();await label("Resource Hold Fixture","On Hold").waitFor();await checkWidth();
    await expand("Forge");await proof("current-worker",layer().getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await expand("Older Fixture");await proof("expired-worker",layer().getByRole("heading",{name:"Worker Lifecycle",exact:true}));
    await expand("Resource Hold Fixture");await proof("resource-hold",layer().getByText("Hold Reason:",{exact:true}));
    await acknowledge("hold_ready",2,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/resource-ready"},runParams.hold);
-   await label("Resource Hold Fixture","Waiting").waitFor();await expand("Resource Hold Fixture");await layer().getByText("Resource ready; awaiting actual worker continuation",{exact:true}).waitFor();
+   await label("Resource Hold Fixture","Queued").waitFor();await expand("Resource Hold Fixture");await layer().getByText("Resource ready; awaiting actual worker continuation",{exact:true}).waitFor();
    await proof("resource-ready",layer().getByText("Resource ready; awaiting actual worker continuation",{exact:true}));
    await acknowledge("hold_resume",3,{checkpointId:"fixture-held-checkpoint",evidenceUrl:"https://example.com/continued"},runParams.hold);
-   await label("Resource Hold Fixture","Actively Working").waitFor();
+   await label("Resource Hold Fixture","Working").waitFor();
    await page.getByRole("button",{name:"New Project",exact:true}).click();
    await dialog().getByLabel("Name",{exact:true}).fill("Browser Fixture");await dialog().getByLabel("Provider-Native ID",{exact:true}).fill("browser-"+name);
    await proof("register",dialog().getByRole("button",{name:"Save",exact:true}));
@@ -62,14 +62,14 @@ try{
    await dialog().getByLabel("Name",{exact:true}).fill("Renamed Browser Fixture");assert.equal(await dialog().getByLabel("Provider-Native ID",{exact:true}).isDisabled(),true);
    await dialog().getByRole("button",{name:"Save",exact:true}).click();await card("Renamed Browser Fixture").waitFor();await layer().waitFor({state:"visible"});await closeLayer();
    await control("Renamed Browser Fixture","Shelve Project");await label("Renamed Browser Fixture","Shelved").waitFor();
-   await control("Renamed Browser Fixture","Unshelve Project");await label("Renamed Browser Fixture","Waiting").waitFor();
+   await control("Renamed Browser Fixture","Unshelve Project");await label("Renamed Browser Fixture","Idle").waitFor();
    await control("Forge","Shelve Project");await card("Forge").getByText("Shelf requested; waiting for worker acknowledgement.",{exact:true}).waitFor();
    await proof("shelf-pending",card("Forge").getByText("Shelf requested; waiting for worker acknowledgement.",{exact:true}));
    await acknowledge("pause_ack",1,{checkpointId:"fixture-checkpoint",evidenceUrl:"https://example.com/checkpoint"});await label("Forge","Shelved").waitFor();
    await proof("shelved",card("Forge").getByRole("heading",{name:"Forge",exact:true}));
    await control("Forge","Unshelve Project");await label("Forge","On Hold").waitFor();await expand("Forge");await layer().getByText("Hold Reason:",{exact:true}).waitFor();await proof("on-hold",layer().getByText("Hold Reason:",{exact:true}));await control("Forge","Request Resume");
-   await acknowledge("resume_ack",2,{checkpointId:"fixture-checkpoint"});await label("Forge","Actively Working").waitFor();
-   await control("Forge","Request Cancellation");await acknowledge("cancel_ack",3,{evidenceUrl:"https://example.com/stopped"});await label("Forge","Waiting").waitFor();
+   await acknowledge("resume_ack",2,{checkpointId:"fixture-checkpoint"});await label("Forge","Working").waitFor();
+   await control("Forge","Request Cancellation");await acknowledge("cancel_ack",3,{evidenceUrl:"https://example.com/stopped"});await label("Forge","Idle").waitFor();
    const saved=await (await page.request.get(base+"/api/state")).json();
    assert.equal(saved.projects.find(p=>p.name==="Renamed Browser Fixture").identity.externalId,"browser-"+name);
    assert.equal(saved.projects.find(p=>p.id==="forge").worker.terminal.outcome,"cancelled");

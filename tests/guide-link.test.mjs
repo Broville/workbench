@@ -1,0 +1,34 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {emptyState,applyAction} from "../core/state.mjs";import {applyReport} from "../core/report.mjs";
+import {presentState} from "../core/status.mjs";import {SqlStore,reportSelectors,actionSelectors} from "../server/store.mjs";import {LocalDatabase} from "../server/local-store.mjs";
+const now="2026-01-01T00:00:00Z",pj={id:"p1",name:"Fictional",identity:{provider:"github",externalId:"987"},sourceUrl:"https://github.com/example/fictional"};
+const state=()=>({...emptyState(),projects:[structuredClone(pj)]});
+const grant={id:"fixture",label:"Fixture",projects:["p1"],types:["guide.link"],workstreams:[]};
+const known={identity:pj.identity,sourceUrl:pj.sourceUrl,status:"exists",url:"https://example.test/guide",evidenceUrl:"https://example.test/proof",access:"owner_verified",reason:"Historical only",coverage:[{environment:"Production",release:"0.1",source:"exact-source",status:"historical",evidenceUrl:"https://example.test/proof"}]};
+const absent={identity:pj.identity,sourceUrl:pj.sourceUrl,status:"absent",reason:"No Guide confirmed",evidenceUrl:"https://example.test/absence"};
+const report=(record,expectedRevision=0,reportId="r1",observedAt=now)=>({type:"guide.link",projectId:"p1",reportId,record,expectedRevision,observedAt});
+const call=(s,r,g=grant)=>applyReport(s,r,g,{now});
+const req=s=>applyAction(s,{type:"guide.request",revision:s.revision,payload:{projectId:"p1"}},{now});
+const view=s=>presentState(s,now).projects[0].guideAccess;
+test("Guide links are exact scoped, canonical and honest about historical coverage",async()=>{
+ const s=state();assert.equal(view(s).state,"unavailable");assert.throws(()=>req(s),/Verified absence/);
+ await assert.rejects(call(s,report({...known,identity:{provider:"github",externalId:"999"}})),/exact-source/);
+ await assert.rejects(call(s,report({...known,access:"claimed"})),/Verified canonical/);
+ await assert.rejects(call(s,report(known,0,"old","2025-12-31T00:00:00Z")),/Fresh exact-source/);
+ await assert.rejects(call(s,report(known),{...grant,projects:["p2"]}),/outside scope/);
+ const r=await call(s,report(known));assert.equal(r.receipt.executionPermit,false);assert.equal(view(r.state).state,"external");assert.equal(view(r.state).coverage[0].status,"historical");
+ assert.equal(presentState(r.state,"2026-01-05T00:00:00Z").projects[0].guideAccess.state,"stale");assert.throws(()=>req(r.state),/Verified absence/);
+ const unavailable=(await call(r.state,report({...absent,status:"unavailable"},1,"r2"))).state;
+ await assert.rejects(call(unavailable,report(absent,2,"r3")),/Known existing Guide/);
+ await assert.rejects(call(unavailable,report({...known,url:"https://example.test/duplicate"},2,"r4")),/cannot be replaced/);
+});
+test("Durable absent-only creation dedup and exact verified completion survive actual SQLite reload",async()=>{
+ const db=new LocalDatabase(":memory:"),store=new SqlStore(db);db.seedLegacy(state());await store.migrate();
+ let r=report(absent),b=await store.readMutation(reportSelectors(r,grant)),result=await call(b,r);assert.ok(await store.commit(b,result.state));assert.equal(view(await store.readSnapshot()).state,"absent");
+ const action={type:"guide.request",payload:{projectId:"p1"}};b=await store.readMutation(actionSelectors(action));let n=req(b);assert.ok(await store.commit(b,n));assert.equal(view(await store.readSnapshot()).state,"pending");
+ const fresh=await store.readSnapshot();assert.equal(req(fresh),fresh);
+ const requestId=fresh.projects[0].guideLink.request.id;
+ await assert.rejects(call(fresh,report(known,2,"r2")),/Exact pending creation/);
+ r=report({...known,requestId},2,"r3");b=await store.readMutation(reportSelectors(r,grant));result=await call(b,r);assert.ok(await store.commit(b,result.state));
+ const done=await store.readSnapshot();assert.equal(view(done).state,"external");assert.equal(done.projects[0].guideLink.request.status,"completed");assert.throws(()=>req(done),/Verified absence/);assert.equal(done.issues?.length??0,0);db.close();
+});

@@ -82,3 +82,13 @@ test("exact owner decision binds current selected checkpoint, expires on satisfi
  assert.throws(()=>act(s,"question.respond",{projectId:pid,id:obsolete.id,optionId:"local"}),/unavailable/);
  assert.equal((await report({type:"question.observe",projectId:pid,id:obsolete.id,reportId:"inspect-obsolete"})).executionPermit,false);
 });
+
+test("PM plain owner view is independently bound without reducing full checks, scope, limitations or old review",async()=>{
+ const summary={summary:"See the updated controls.",whatToTest:["Open Canary; expected changed panel."],limitations:["Synthetic data only."]};
+ let s=await selected(), original=payload(s,1,head,{ownerSummary:summary});
+ s=act(s,"pm.publish",original);let r=s.pmReviews[0];assert.deepEqual(r.ownerSummary,{revision:1,candidate:head,...summary});assert.equal(r.description,original.description);assert.deepEqual(r.changes,original.changes);assert.deepEqual(r.checks,original.checks);assert.deepEqual(r.whatToTest,original.whatToTest);
+ s=decide(s,"changes_requested","B","Review further");assert.deepEqual(s.pmReviews[0].decision.ownerSummary,r.ownerSummary);
+ s=(await applyReport(s,lookup(s,head2,4,"owner-summary-candidate2"),grant,{now})).state;
+ s=act(s,"pm.publish",payload(s,2,head2));assert.equal(s.pmReviews[1].ownerSummary,undefined);assert.deepEqual(s.pmReviews[0].ownerSummary,r.ownerSummary);
+ assert.throws(()=>decide(s,"approved","","",{candidate:head}),/exact/i);
+});

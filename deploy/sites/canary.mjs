@@ -8,7 +8,7 @@ import {applyReport} from "../../core/report.mjs";
 import {evidenceCandidate} from "../../core/pm-review.mjs";
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(m,s=409)=>{throw new APIError(m,s)};
-const privateTables=["workbench_records","workbench_pipeline_records","workbench_attachment_records","workbench_structured_review_records","workbench_guide_records","workbench_upload_sets","workbench_upload_chunks","workbench_upload_verified","workbench_review_ids","workbench_meta","workbench_state"];
+const privateTables=["workbench_records","workbench_pipeline_records","workbench_attachment_records","workbench_structured_review_records","workbench_guide_records","workbench_workshop_records","workbench_upload_sets","workbench_upload_chunks","workbench_upload_verified","workbench_review_ids","workbench_meta","workbench_state"];
 // Distinct authored small PNGs, verified by the same production upload processor.
 const PNGS=["iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGMwTZ9OU8QwasGoBaMWjFowasGoBaMWjFowNCwAAIRtmS6yh4zQAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGOIaEmlKWIYtWDUglELRi0YtWDUglELRi0YGhYAAIatwy4CmmgXAAAAAElFTkSuQmCC"];
 async function fixture(db,sourceCommit){
@@ -34,9 +34,9 @@ async function fixture(db,sourceCommit){
   await act("ci.configure",{projectId:ids["On Hold"],policyRevision:0,standardLinux:p.standardLinux,compatibility:p.compatibility});
  });
  const root=ids["Needs Review"];
- await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
+ await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Summary\nReview the fictional layout.\n\n## What To Test\n- Confirm the spacing and buttons behave as described.\n\n## Technical Details\nA synthetic draft with full exact technical structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","release.record","ci.observe"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","guide.link","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","release.record","ci.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{
   await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"});const i=state.issues.find(x=>x.projectId===ids[name]);
@@ -59,7 +59,7 @@ async function fixture(db,sourceCommit){
   }
   if(["Completed","PM Testing"].includes(name)){
    await report({...common,reportId:"seed-done-"+i.id,op:"success",seq:1,evidenceUrl:"https://example.test/fixture"});
-   await report({type:"pm.showcase",reportId:"seed-pm-"+i.id,projectId:ids[name],issueId:i.id,revision:1,candidate:"fixture-"+i.id,title:"Fictional PM Showcase",description:"Synthetic exact candidate, no real provider.",changes:["Synthetic UI change"],whatToTest:["Check fixture content"],checks:[{label:"Synthetic fixture",status:"passed",required:true,evidenceUrl:"https://example.test/fixture"}],limitations:[],appUrl:"https://example.test/fixture",guideUrl:"",evidenceUrl:"https://example.test/fixture",artifactIds:[],mergeAfterPM:false});
+   await report({type:"pm.showcase",reportId:"seed-pm-"+i.id,projectId:ids[name],issueId:i.id,revision:1,candidate:"fixture-"+i.id,title:"Fictional PM Showcase",ownerSummary:{summary:"Review the updated fictional panel.",whatToTest:["Open the sample; the panel should appear.","Check the fictional content; no live workspace data should change."],limitations:["Synthetic data only."]},description:"Synthetic exact candidate technical source and test details; no real provider.",changes:["Synthetic UI change"],whatToTest:["Check fixture content"],checks:[{label:"Synthetic fixture",status:"passed",required:true,evidenceUrl:"https://example.test/fixture"}],limitations:[],appUrl:"https://example.test/fixture",guideUrl:"",evidenceUrl:"https://example.test/fixture",artifactIds:[],mergeAfterPM:false});
    if(name==="Completed"){const r=state.pmReviews.find(r=>r.issueId===i.id);state=await act("pm.decide",{projectId:ids[name],issueId:i.id,id:r.id,revision:1,candidate:r.candidate,outcome:"approved",grade:"",notes:"Fictional approval",artifactIds:[]});const q=state.projects.find(p=>p.id===ids[name]).queueControl;await act("issue.local_close",{projectId:ids[name],issueId:i.id,queueRevision:q.revision});}
   }
  });
@@ -73,12 +73,16 @@ async function fixture(db,sourceCommit){
  }
  await group(async()=>{
   const guideProject=state.projects.find(x=>x.id===ids["On Hold"]);await report({type:"guide.inventory",reportId:"seed-guide-"+guideProject.id,projectId:guideProject.id,expectedRevision:0,record:{key:"fictional-inventory-"+guideProject.id,identity:guideProject.identity,environments:[{name:"Production",status:"observed",buildId:"fictional-production-2",reason:"Synthetic current environment",evidenceUrl:"https://example.test/fictional-production"},{name:"Canary",status:"unavailable",reason:"Fictional Canary temporarily unavailable",evidenceUrl:"https://example.test/fictional-canary"}]}});
+  const existing=state.projects.find(x=>x.id===ids["Waiting"]),absent=state.projects.find(x=>x.id===ids["Needs Review"]);
+  await report({type:"guide.link",reportId:"fictional-existing-guide",projectId:existing.id,expectedRevision:0,record:{identity:existing.identity,sourceUrl:existing.sourceUrl,status:"exists",url:"https://example.test/fictional-guide",access:"owner_verified",reason:"Fictional existing canonical Guide; historical only",evidenceUrl:"https://example.test/fictional-guide-proof",coverage:[{environment:"Production",release:"0.1.0",source:"fictional-source",status:"historical",evidenceUrl:"https://example.test/fictional-guide-proof"}]}});
+  await report({type:"guide.link",reportId:"fictional-absent-guide",projectId:absent.id,expectedRevision:0,record:{identity:absent.identity,sourceUrl:absent.sourceUrl,status:"absent",reason:"Synthetic existing inventory independently confirmed absent",evidenceUrl:"https://example.test/fictional-absent-proof"}});
   await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");});
 
- const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
+ let audit,auditState,auditIssue,auditProject;const auditEvidence="https://example.test/fictional-audit";
+ await group(async()=>{audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);
  await existingScope("Evidence Only","Fictional follow-up");
- let auditState=state,auditIssue=auditState.issues.find(i=>i.id===audit.issueId),auditProject=auditState.projects.find(p=>p.id===audit.pid);
- const auditEvidence="https://example.test/fictional-audit",auditWork={type:"worker.lifecycle",projectId:audit.pid,workstreamId:"issue:"+audit.issueId,taskId:audit.issueId,runId:"canary-audit-"+audit.issueId,generation:1,summary:"Synthetic no-code audit"};
+ auditState=state;auditIssue=auditState.issues.find(i=>i.id===audit.issueId);auditProject=auditState.projects.find(p=>p.id===audit.pid);
+ const auditWork={type:"worker.lifecycle",projectId:audit.pid,workstreamId:"issue:"+audit.issueId,taskId:audit.issueId,runId:"canary-audit-"+audit.issueId,generation:1,summary:"Synthetic no-code audit"};
  grant.workstreams.push(auditWork.workstreamId);
  await report({...auditWork,reportId:"seed-audit-start",op:"start",seq:0});
  await report({...auditWork,reportId:"seed-audit-success",op:"success",seq:1,evidenceUrl:auditEvidence});
@@ -88,16 +92,16 @@ async function fixture(db,sourceCommit){
  // Existing synthetic adapter configuration and observations are retained, but
  // there is no owner-facing editor for this legacy, optional reporting contract.
  await act("adapter.configure",{projectId:audit.pid,kinds:["issue","checks"],intervalMinutes:60,deploymentEnvironments:[]});
- await report({type:"adapter.observe",reportId:"canary-retained-issue-evidence",projectId:audit.pid,record:{kind:"issue",status:"verified",sourceRevision:auditIssue.external.externalId,evidenceUrl:auditIssue.external.url,reason:"Fictional existing verified issue receipt"}});
+ await report({type:"adapter.observe",reportId:"canary-retained-issue-evidence",projectId:audit.pid,record:{kind:"issue",status:"verified",sourceRevision:auditIssue.external.externalId,evidenceUrl:auditIssue.external.url,reason:"Fictional existing verified issue receipt"}});});
 
  const auditBytes=new TextEncoder().encode("Fictional audit findings: existing queue remains intact. No repository changes. Sample only.");
  const auditSet=await a.prepare({key:"canary-audit-evidence",scope:{projectId:audit.pid,kind:"pm_showcase",sourceId:audit.issueId+":1"},files:[{name:"Fictional-Audit-Findings.txt",mime:"text/plain",size:auditBytes.length,sha256:await sha256(auditBytes)}]});
  await a.chunk({setId:auditSet.id,fileId:auditSet.files[0].id,index:0,base64:btoa(String.fromCharCode(...auditBytes))});await a.finish({setId:auditSet.id,fileId:auditSet.files[0].id});const auditSeal=await a.seal({setId:auditSet.id,digest:auditSet.digest});state=await store.readSnapshot();
- await report({type:"pm.showcase",reportId:"seed-audit-pm",projectId:audit.pid,issueId:audit.issueId,revision:1,candidate:evidenceCandidate(auditIssue.external,auditProject.worker,1),candidateType:"evidence_only",title:"Fictional Evidence-Only Audit",description:"Synthetic audit; no source changes, PR or deployment.",changes:["Recorded fictional findings."],whatToTest:["Open or download Fictional Audit Findings and compare the stated scope."],checks:[],limitations:[],appUrl:"",guideUrl:"",artifactIds:auditSeal.files.map(f=>f.id),mergeAfterPM:false,evidenceUrl:auditEvidence});
+ await group(async()=>{await report({type:"pm.showcase",reportId:"seed-audit-pm",projectId:audit.pid,issueId:audit.issueId,revision:1,candidate:evidenceCandidate(auditIssue.external,auditProject.worker,1),candidateType:"evidence_only",title:"Fictional Evidence-Only Audit",description:"Synthetic audit; no source changes, PR or deployment.",changes:["Recorded fictional findings."],whatToTest:["Open or download Fictional Audit Findings and compare the stated scope."],checks:[],limitations:[],appUrl:"",guideUrl:"",artifactIds:auditSeal.files.map(f=>f.id),mergeAfterPM:false,evidenceUrl:auditEvidence});
  await existingScope("Provider Adoption","Fictional untouched automatic root");
  const adoptionId=ids["Provider Adoption"],aState=await act("issue.adopt_request",{projectId:adoptionId,number:199,handoffUrl:"https://example.test/stopped-fictional-work",handoffNote:"Synthetic receipt-only handoff; no actual external task.",confirmStopped:true}),adopt=aState.issues.find(i=>i.projectId===adoptionId&&i.status==="adoption_pending"),ap=aState.projects.find(p=>p.id===adoptionId),u=ap.sourceUrl+"/issues/199";
  await report({type:"issue.adopt",projectId:adoptionId,issueId:adopt.id,reportId:"fixture-adoption-receipt",receipt:{provider:"github",repositoryId:ap.identity.externalId,externalId:"999999999199",number:199,url:u,state:"open",title:"Fictional Existing Adopted Issue",body:"Synthetic existing receipt only.",marker:null,matches:1,observedAt:now,evidenceUrl:u}});
- const prepared=state.issues.find(i=>i.id===adopt.id);await act("issue.approve",{projectId:adoptionId,issueId:prepared.id,draftRevision:prepared.draftRevision,title:prepared.title,body:prepared.body,confirmHandoff:true});
+ const prepared=state.issues.find(i=>i.id===adopt.id);await act("issue.approve",{projectId:adoptionId,issueId:prepared.id,draftRevision:prepared.draftRevision,title:prepared.title,body:prepared.body,confirmHandoff:true});});
  await group(async()=>{const obsolete=await existingScope("Retirement","Fictional obsolete Mac qualification");
  await existingScope("Retirement","Fictional web-first candidate");
  const retirementWork={type:"worker.lifecycle",projectId:obsolete.pid,workstreamId:"issue:"+obsolete.issueId,taskId:obsolete.issueId,runId:"canary-retirement-"+obsolete.issueId,generation:1,summary:"Synthetic held worker only"};
@@ -132,7 +136,18 @@ async function fixture(db,sourceCommit){
  await act("capture.create",{sourceId:"fixture-photo",projectId:root,text:"Fictional image note",artifactIds:sealed.files.map(f=>f.id),channel:"workbench"});
  const draftId="fixture-workshop",images=PNGS.map(b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0))),manifest=await Promise.all(images.map(async (b,n)=>({name:"Fictional-Option-"+(n+1)+".png",mime:"image/png",size:b.length,sha256:await sha256(b)}))),ws=await a.prepare({key:"canary-workshop",scope:{projectId:root,kind:"review",sourceId:draftId},files:manifest});
  for(const [n,f] of ws.files.entries()){await a.chunk({setId:ws.id,fileId:f.id,index:0,base64:PNGS[n]});await a.finish({setId:ws.id,fileId:f.id})}
- const choices=await a.seal({setId:ws.id,digest:ws.digest});state=await store.readSnapshot();await act("review.workshop_save",{projectId:root,draftId,draftRevision:0,title:"Fictional Visual Workshop",description:"Choose and grade independently.",options:choices.files.map((f,n)=>({artifactId:f.id,label:"Fictional Option "+(n+1),description:"Synthetic raster"})),artifactIds:[]});await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
+ const choices=await a.seal({setId:ws.id,digest:ws.digest});state=await store.readSnapshot();await group(async()=>{await act("review.workshop_save",{projectId:root,draftId,draftRevision:0,title:"Fictional Visual Workshop",description:"Choose and grade independently.",options:choices.files.map((f,n)=>({artifactId:f.id,label:"Fictional Option "+(n+1),description:"Synthetic raster"})),artifactIds:[]});await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
+ const second=ids["Waiting"];
+ for(const [projectId,sessionId,title] of [[root,"fictional-chat-one","Fictional Product Discussion"],[root,"fictional-chat-two","Fictional Independent Discussion"],[second,"fictional-chat-three","Fictional Other Project Discussion"]])await act("workshop.create",{projectId,sessionId,title});
+ await act("workshop.message",{projectId:root,sessionId:"fictional-chat-one",expectedRevision:1,messageId:"owner-one",text:"Agreed: choose the fictional layout direction.",artifactIds:[],agreed:true});
+ await report({type:"workshop.claim",projectId:root,sessionId:"fictional-chat-one",reportId:"seed-workshop-claim",expectedRevision:2,claimId:"fictional-reply-claim"});
+ await report({type:"workshop.reply",projectId:root,sessionId:"fictional-chat-one",reportId:"seed-workshop-reply",expectedRevision:3,claimId:"fictional-reply-claim",messageId:"agent-one",text:"Synthetic fixture response: compare these verified fictional visual choices.",artifactIds:[],reviewId:"workshop:"+draftId});
+ await act("workshop.message",{projectId:root,sessionId:"fictional-chat-two",expectedRevision:1,messageId:"owner-two",text:"Fictional unrelated question; no agreed scope.",artifactIds:[],agreed:false});
+ await act("workshop.message",{projectId:second,sessionId:"fictional-chat-three",expectedRevision:1,messageId:"owner-three",text:"Agreed fictional other project decision.",artifactIds:[],agreed:true});
+ await act("workshop.generate",{projectId:second,sessionId:"fictional-chat-three",expectedRevision:2,generationId:"fixture-workshop-generation"});
+ await report({type:"workshop.generation_claim",projectId:second,sessionId:"fictional-chat-three",reportId:"seed-workshop-gen-claim",expectedRevision:3,generationId:"fixture-workshop-generation",claimId:"fixture-generation-claim"});
+ await report({type:"workshop.generated",projectId:second,sessionId:"fictional-chat-three",reportId:"seed-workshop-generated",expectedRevision:4,generationId:"fixture-workshop-generation",claimId:"fixture-generation-claim",snapshotSequence:1,proposals:[{title:"Fictional Generated Workshop Issue",ownerSummary:{summary:"Apply the agreed fictional choice.",whatToTest:["Check the fictional draft scope."],limitations:["Synthetic conversation only."]},body:"## Goal\nApply fictional choice only.\n\n## Acceptance Criteria\n- [ ] Verify the fictional draft scope.",decisionIds:["fictional-chat-three:owner-three"]}]});
+ });
  return {projects:Object.keys(ids).length};
 }
 export async function ensureCanary(db,config,sourceCommit){

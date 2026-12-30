@@ -12,8 +12,8 @@ const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const key=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const validKey=(id)=>typeof id==="string"&&key.test(id);
-const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"];
-const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture"];
+const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.plan","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link","workshop.observe","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"];
+const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture","workshop_message"];
 const shape=(properties,required=Object.keys(properties))=>({type:"object",properties,required,additionalProperties:false});
 const str={type:"string"},obj={type:"object",additionalProperties:true};
 const tool=(name,description,inputSchema)=>({name,description,inputSchema});
@@ -70,8 +70,8 @@ async function intake(db,a){
 }
 async function invoke(db,name,a){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
- if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,agentEnabled:await access(db,p)})))}}
- if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id;return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)]))}}
+ if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,presentationStatus:p.presentationStatus,agentEnabled:await access(db,p)})))}}
+ if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id,workshopSessions=(view.workshopSessions||[]).filter(w=>w.projectId===projectId&&w.available),sessions=new Set(workshopSessions.map(w=>w.id));return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)])),workshopSessions,workshopMessages:(view.workshopMessages||[]).filter(m=>m.projectId===projectId&&sessions.has(m.sessionId))}}
  if(name==="lookup_review"){const {s,p}=await grant(db,a.projectId);return lookupReview(db,s,p.id,a.reference)}
  if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id)}}
  if(name==="capture_note"){const g=await grant(db,a.projectId);if(!["chat","voice"].includes(a.channel))fail("Agent must identify chat or voice source");const action={type:"capture.create",payload:{projectId:a.projectId,sourceId:a.sourceId,channel:a.channel,text:a.text,artifactIds:a.artifactIds||[]}};for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,note:v.captures.find(c=>c.id==="note:"+a.sourceId)}}fail("Concurrent update; retry exact capture source",409)}
@@ -135,7 +135,19 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null}){
     }
     return json({error:"Method not allowed"},405)
    }
-   return baseline.fetch(request,{...env,ASSETS:assets});
+   const result=await baseline.fetch(request,{...env,ASSETS:assets});
+   // Read actual existing grants without changing them. A pending conversation is not
+   // represented as an available agent when this Site explicitly disabled its access.
+   if(result.ok&&(url.pathname==="/api/state"||url.pathname==="/api/actions")){
+    const view=await result.json();if(!view.workshopSessions?.length)return new Response(JSON.stringify(view),{status:result.status,headers:result.headers});
+    const grants=await stmt(env.DB,"SELECT project_id,identity_key,enabled FROM workbench_site_agent_grants").all();
+    const enabled=new Map((grants.results||[]).filter(g=>g.enabled===1).map(g=>[g.project_id,g.identity_key]));
+    for(const w of view.workshopSessions){const p=view.projects.find(x=>x.id===w.projectId),allowed=enabled.get(w.projectId)===identityKey(p);
+      if(w.available&&!allowed&&(w.generation||["Awaiting Agent Response","Agent Responding"].includes(w.responseStatus)))w.responseStatus=canary?"Agent Access Disabled · Synthetic Fixture Only":"Agent Access Disabled";
+    }
+    return new Response(JSON.stringify(view),{status:result.status,headers:result.headers});
+   }
+   return result;
   }catch(e){return json({error:e instanceof APIError?e.message:"Internal error"},e instanceof APIError?e.status:500)}
  }};
 }

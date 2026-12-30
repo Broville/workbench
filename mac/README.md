@@ -53,3 +53,5 @@ See [structured foundation](../docs/foundation.md) for v0.5 server compatibility
 v0.6 adds stable project registration/editing, server-derived project lanes and scoped worker control requests. Native CI uses a disposable synthetic lifecycle fixture; no actual worker execution or production migration is implied. See [lifecycle contract](../docs/lifecycle.md).
 
 The Issue Library (v0.7) uses the same owner-authenticated service and revision CAS as web: durable Request Issue, exact draft review/feedback/revision, verified records and managed queue controls. The local fictional pipeline fixture exercises native HTTP without real credentials or provider mutations.
+
+For the native version control, trusted distribution prerequisites and signed updates, see [Native Client Updates](NATIVE-RELEASE.md).

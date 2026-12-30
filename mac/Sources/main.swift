@@ -36,12 +36,15 @@ import UniformTypeIdentifiers
     hosting.cacheDisplay(in:hosting.bounds,to:rep)
     guard let data=rep.representation(using:.png,properties:[:]),rep.pixelsWide>=Int(w),rep.pixelsHigh>=Int(h) else{fatalError("Native hosting proof raster invalid")}
     var sampled=Set<String>()
-    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/30)){
-        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/30)){
+    // Sparse, text-first sheets may have no foreground pixels on a coarse
+    // 30x30 lattice. Sample dense pixels of the actual hosted raster; retain
+    // the same color-diversity threshold rather than accept a blank image.
+    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/160)){
+        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/160)){
             if let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){sampled.insert("\(Int(c.redComponent*31)),\(Int(c.greenComponent*31)),\(Int(c.blueComponent*31))")}
         }
     }
-    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
+    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster: \(name) (\(sampled.count) color buckets)")
     writeProof(data,name)
     print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
     window.orderOut(nil);window.contentView=nil;window.close()
@@ -57,6 +60,7 @@ import UniformTypeIdentifiers
     print("Generic fixture views only; no live source, write or visible native window.")
 }
 @MainActor func coreTests(){
+    nativeUpdateCoreTests()
     verify(WorkbenchBrandMark.asset("workbench-icon-accent") != nil && WorkbenchBrandMark.asset("workbench-icon-neutral") != nil,"Approved D4 native raster masks bundled and decoded")
     let ep=try! APIEndpoint("http://127.0.0.1:8765")
     verify(ep.endpoint("state").absoluteString=="http://127.0.0.1:8765/api/state","loopback API route")
@@ -154,13 +158,15 @@ import UniformTypeIdentifiers
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
     m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
-    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_me"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
+    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_review"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
+    await renderHosted(NativeUpdatePanel(updater:NativeUpdater()),"Native-Update-Panel-Unconfigured-Trust",560,420)
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
     m.changeSection(.reviews);m.reviewLayerOpen=false;render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
+    if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -344,6 +350,25 @@ import UniformTypeIdentifiers
             verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
+            verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
+            verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
+            verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
+            m.selectReview(review.id);verify(m.section == .workshops,"native existing visual workshop routes to Workshops")
+            let sid=UUID().uuidString,mid=UUID().uuidString
+            let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
+            verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
+            m.selectWorkshop(sid);verify(m.section == .workshops && m.reviewLayerOpen,"native layered workshop conversation")
+            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","agreed":true,"artifactIds":[String]()])
+            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==true})==true,"native explicit agreed decision message")
+            nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
+            guard let ws=m.state.workshopSessions?.first(where:{$0.id==sid}) else{fatalError("Native Workshop missing")}
+            verify(ws.responseStatus=="Agent Replied" && m.state.workshopMessages?.filter({$0.sessionId==sid}).count==2,"native scoped actual reply and reload")
+            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString])
+            verify(gen,"native explicit Generate Issues")
+            nativeFixtureStep("workshop-generate",project:p.id,issue:sid);await m.refresh()
+            guard let finished=m.state.workshopSessions?.first(where:{$0.id==sid}),let link=finished.generated.first else{fatalError("Native generated workshop draft missing")}
+            verify(finished.newDecisions==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
+
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}
