@@ -100,7 +100,10 @@ struct Sidebar:View {
         VStack(alignment:.leading,spacing:13){
             LabelCaps(value:"Workspace")
             ForEach(Section.allCases){s in
-                Button{m.changeSection(s)}label:{HStack(spacing:10){Image(systemName:s.icon).font(.system(size:13,weight:.medium)).frame(width:19).foregroundStyle(m.section==s ? P.accentText:P.muted);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && m.pendingCount>0{Text("\(m.pendingCount)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.accentText)}}.padding(9).background(m.section==s ? P.accent.opacity(0.11):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? P.accent.opacity(0.45):Color.clear,lineWidth:1))}.buttonStyle(.plain)
+                Button{m.changeSection(s)}label:{
+                    HStack(spacing:10){NavigationRaster(name:s.navAsset);Text(s.rawValue).font(.system(size:13,weight:m.section==s ? .semibold:.regular));Spacer();if s == .reviews && m.pendingCount>0{Text("\(m.pendingCount)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(P.text)}}
+                        .padding(.horizontal,9).frame(minHeight:44).background(m.section==s ? Color.white.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(m.section==s ? Color.white.opacity(0.65):Color.clear,lineWidth:1))
+                }.buttonStyle(.plain).accessibilityLabel(s.rawValue).accessibilityAddTraits(m.section==s ? .isSelected:[]).help(s.rawValue)
             }
             Spacer()
             ButtonP(title:"Settings",icon:"gearshape"){m.settingsOpen=true}

@@ -62,6 +62,20 @@ import UniformTypeIdentifiers
 @MainActor func coreTests(){
     nativeUpdateCoreTests()
     verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
+    for section in Section.allCases{
+        guard let url=Bundle.main.url(forResource:section.navAsset,withExtension:"png"),let data=try? Data(contentsOf:url),let bitmap=NSBitmapImageRep(data:data),let mark=NavigationRaster.asset(section.navAsset) else{fatalError("Missing native navigation raster "+section.navAsset)}
+        verify(!mark.isTemplate,"Native navigation raster is not accent-tinted: "+section.navAsset)
+        var transparent=false,solidWhite=false,visibleWhite=true
+        for y in 0..<bitmap.pixelsHigh{for x in 0..<bitmap.pixelsWide{
+            if let color=bitmap.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){
+                if color.alphaComponent<0.01{transparent=true}else{
+                    if color.alphaComponent>0.95 && color.redComponent>0.95 && color.greenComponent>0.95 && color.blueComponent>0.95{solidWhite=true}
+                    if min(color.redComponent,min(color.greenComponent,color.blueComponent))<0.94{visibleWhite=false}
+                }
+            }
+        }}
+        verify(transparent && solidWhite && visibleWhite,"Native navigation raster has opaque white shapes and genuine alpha cutouts: "+section.navAsset)
+    }
     let legacyNote=Fixtures.state.captures[0]
     verify(legacyNote.effectiveRevision==0 && legacyNote.effectiveStatus=="active","Legacy native notes decode as active and revision zero")
     let captureFixture=WorkbenchStore(fixture:true);captureFixture.changeSection(.projects);let captureSelection=captureFixture.selected;captureFixture.changeSection(.capture)

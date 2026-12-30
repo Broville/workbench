@@ -35,6 +35,8 @@ try{
    // still appear intact in Project Details And Controls.
    await page.getByText("No Selected Work",{exact:true}).waitFor();
    const nav=page.locator('nav[aria-label="Main navigation"]:visible');assert.equal(await nav.locator("a.nav-item").count(),6);assert.equal(await nav.locator('a[href="#capture"]').count(),0);assert.equal(await nav.locator(".nav-label:visible").count(),name==="desktop"?6:0);
+   const glyphs=nav.locator("img.navigation-raster");assert.equal(await glyphs.count(),6);assert.ok(await glyphs.evaluateAll(async items=>{for(const image of items){await image.decode();if(image.naturalWidth!==128||image.naturalHeight!==128)return false;const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const data=ctx.getImageData(0,0,128,128).data;let zero=false,white=false;for(let n=0;n<data.length;n+=4){if(data[n+3]===0)zero=true;else if(data[n]!==255||data[n+1]!==255||data[n+2]!==255)return false;else if(data[n+3]===255)white=true;}if(!zero||!white)return false;}return true;}));
+   const currentNav=nav.locator('[aria-current="page"]');assert.equal(await currentNav.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(48, 48, 51)');
 
    assert.equal(await page.locator("[data-progress-id]").count(),0);
    assert.equal(await page.getByText("Running (reported)",{exact:true}).count(),0);

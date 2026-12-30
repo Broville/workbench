@@ -6,7 +6,7 @@ enum Section:String,CaseIterable,Identifiable {case today="Command Deck",project
     var id:String{rawValue}
     // Capture remains a legacy route alias, never a navigation destination.
     static var allCases:[Section]{[.today,.projects,.issues,.reviews,.workshops,.activity]}
-    var icon:String{switch self{case .today:return "sun.max";case .projects:return "folder";case .issues:return "list.bullet.rectangle";case .reviews:return "rectangle.on.rectangle";case .workshops:return "bubble.left.and.bubble.right";case .activity:return "waveform.path.ecg";case .capture:return "square.and.pencil"}}
+    var navAsset:String{switch self{case .today:return "nav-command-deck";case .projects:return "nav-projects";case .issues:return "nav-issues";case .reviews:return "nav-review";case .workshops:return "nav-workshops";case .activity:return "nav-activity";case .capture:return ""}}
 }
 enum LinkState {case disconnected,connecting,connected,failed}
 @MainActor final class WorkbenchStore:ObservableObject {

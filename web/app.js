@@ -94,10 +94,12 @@ function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiti
 function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):'');}
 function page(name,id=''){location.hash=routeHref(name,id);}
 function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');legacyCapture=r==='capture';current=routes.some(x=>x.id===r)?r:'today';try{selectedHistory=current==='activity'?decodeURIComponent(rest.join('/')):'';selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';issueRoute=current==='issues'?decodeURIComponent(rest.join('/')):'';selectedWorkshop=current==='workshops'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';selectedHistory='';selectedWorkshop='';issueRoute='';}}
+const navRaster={today:'command-deck',projects:'projects',issues:'issues',reviews:'review',workshops:'workshops',activity:'activity'};
+function navigationGlyph(id){return el('img',{class:'navigation-raster',src:'/assets/nav-'+navRaster[id]+'.png',width:28,height:28,alt:'','aria-hidden':'true'});}
 function nav(){
   const n=data?pendingReviewEntries(data).length:0;
   for(const [id,mobile] of [['desktop-nav',false],['mobile-nav',true]]){
-    const next=routes.map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-label':r.mobile,title:r.mobile,'aria-current':current===r.id?'page':undefined},icon(r.id),el('span',{class:'nav-label',text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null));syncChildren($(id),next);
+    const next=routes.map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-label':r.mobile,title:r.mobile,'aria-current':current===r.id?'page':undefined},navigationGlyph(r.id),el('span',{class:'nav-label',text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null));syncChildren($(id),next);
   }
 
 }
