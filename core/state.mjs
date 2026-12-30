@@ -1,3 +1,4 @@
+import {isChatAction,chatAction} from "./workshop-chat.mjs";
 import {eligibleOrphan} from "./workstreams.mjs";
 import {isGuideAction,guideAction} from "./field-guide.mjs";
 import {isAdapterAction,adapterAction} from "./reconciliation.mjs";
@@ -39,6 +40,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   if(isStructuredAction(action.type)){
     const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));reconcileQuestions(state,state.projects.find(x=>x.id===r.projectId),now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
+  if(isChatAction(action.type)){const r=chatAction(state,action.type,p,now);if(r.duplicate)return current;state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;}
   if(isWorkshopAction(action.type)){
     const r=applyWorkshop(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }

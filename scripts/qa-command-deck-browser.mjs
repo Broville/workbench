@@ -27,8 +27,8 @@ try{for(const [name,width,height] of sizes){
  const pending=page.locator('[data-progress-id="'+fixture.ownerDecision.issueId+'"]');assert.equal(await pending.getByText("Needs Review",{exact:true}).count(),1);assert.equal(await pending.getByRole("link",{name:"Open Review",exact:true}).count(),1);await pending.scrollIntoViewIfNeeded();await proof("Selected-Pending");
  await pending.getByRole("link",{name:"Open Review",exact:true}).click();await page.locator("#detail-layer").getByRole("heading",{name:"Choose Fictional CI Fallback",exact:true}).waitFor();await proof("Exact-Owner-Question");
  await page.goto(base+"/#today");await page.getByRole("heading",{name:"Command Deck",exact:true}).waitFor();await proof("Command-Deck");
- await page.goto(base+"/#reviews");await page.getByRole("heading",{name:"Review Studio",exact:true}).waitFor();assert.equal(await page.locator(".attention-card").count(),attention.length);
- assert.equal(await page.getByRole("button",{name:"New Review",exact:true}).count(),0);assert.equal(await page.getByRole("button",{name:"New Workshop",exact:true}).count(),1);
+ await page.goto(base+"/#reviews");await page.getByRole("heading",{name:"Review Studio",exact:true}).waitFor();assert.equal(await page.locator(".attention-card").count(),attention.filter(a=>a.kind!=="workshop").length);
+ assert.equal(await page.getByRole("button",{name:"New Review",exact:true}).count(),0);assert.equal(await page.getByRole("button",{name:"New Workshop",exact:true}).count(),0);
  for(const kind of ["Issue Draft Approval","PM Testing Approval","Response Required","Visual Preferences"])await page.getByRole("heading",{name:kind,exact:true}).waitFor();
  await proof("Review-Desk");
  const pm=page.locator(".attention-card").filter({hasText:"Review Fictional Candidate"}).getByRole("button",{name:"Open Showcase"});await pm.focus();await pm.press("Enter");await page.locator("#detail-layer").getByRole("heading",{name:"Review Fictional Candidate",exact:true}).waitFor();

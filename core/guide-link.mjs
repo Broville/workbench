@@ -14,7 +14,7 @@ export function guideLinkProjection(p,now=new Date().toISOString()){
  if(localGuide(p))return {state:"native",url:"/field-guide/index.html?project="+encodeURIComponent(p.id),reason:"Retained Guide inventory; current and historical release coverage are separately identified."};
  if(request?.status==="pending"&&bound(p,request))return {state:"pending",reason:"Guide creation requested; awaiting verified agent completion.",requestId:request.id};
  if(current&&r.status==="absent")return {state:"absent",reason:r.reason,observedAt:r.observedAt,evidenceUrl:r.evidenceUrl};
- return {state:"unavailable",reason:current?r.reason:"Existing Guide identity and access require reconciliation before creation."};
+ return {state:bound(p,p.guideLink?.known)?"stale":"unavailable",reason:current?r.reason:"Existing Guide identity and access require reconciliation before creation."};
 }
 export function requestGuide(p,now){
  const previous=p.guideLink?.request;

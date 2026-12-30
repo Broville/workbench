@@ -161,6 +161,7 @@ import UniformTypeIdentifiers
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
     m.changeSection(.reviews);m.reviewLayerOpen=false;render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
+    if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -344,6 +345,25 @@ import UniformTypeIdentifiers
             verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
+            verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
+            verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
+            verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
+            m.selectReview(review.id);verify(m.section == .workshops,"native existing visual workshop routes to Workshops")
+            let sid=UUID().uuidString,mid=UUID().uuidString
+            let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
+            verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
+            m.selectWorkshop(sid);verify(m.section == .workshops && m.reviewLayerOpen,"native layered workshop conversation")
+            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","agreed":true,"artifactIds":[String]()])
+            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==true})==true,"native explicit agreed decision message")
+            nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
+            guard let ws=m.state.workshopSessions?.first(where:{$0.id==sid}) else{fatalError("Native Workshop missing")}
+            verify(ws.responseStatus=="Agent Replied" && m.state.workshopMessages?.filter({$0.sessionId==sid}).count==2,"native scoped actual reply and reload")
+            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString])
+            verify(gen,"native explicit Generate Issues")
+            nativeFixtureStep("workshop-generate",project:p.id,issue:sid);await m.refresh()
+            guard let finished=m.state.workshopSessions?.first(where:{$0.id==sid}),let link=finished.generated.first else{fatalError("Native generated workshop draft missing")}
+            verify(finished.newDecisions==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
+
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}

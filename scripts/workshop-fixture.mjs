@@ -1,3 +1,4 @@
+import {fixtureWorkshopChat} from "./workshop-chat-fixture.mjs";
 // Isolated fictional artwork and records. No external provider calls.
 import {seedPipelineFixture} from "./pipeline-fixture.mjs";
 import {localStore} from "../server/local-store.mjs";
@@ -24,6 +25,6 @@ export async function seedWorkshopFixture(file){
  await act("review.workshop_publish",{id:"workshop:"+draftId,draftRevision:1});
  const requestFiles=await upload("fictional-request-files",{projectId,kind:"request",sourceId:"workbench:fictional-request"},[{name:"Fictional Screenshot.jpg",mime:"image/jpeg",bytes:sampleImage(1)}]);
  await act("intake.request",{projectId,channel:"workbench",sourceId:"fictional-request",text:"Review fictional screenshot",artifactIds:requestFiles.map(f=>f.id)});
- store.db.close();return {...prior,projectId,reviewId:"workshop:"+draftId};
+ store.db.close();await fixtureWorkshopChat(file,projectId,"workshop:"+draftId);return {...prior,projectId,reviewId:"workshop:"+draftId};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){if(!process.argv[2])throw Error("Specify new fictional fixture path");await seedWorkshopFixture(path.resolve(process.argv[2]));console.log("Fictional workshop fixture written; zero external executions.")}

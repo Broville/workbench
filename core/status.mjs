@@ -1,3 +1,4 @@
+import {chatProjection} from "./workshop-chat.mjs";
 import {guideLinkProjection} from "./guide-link.mjs";
 import {eligibleOrphan,visibleWorkstream} from "./workstreams.mjs";
 import {effectiveCIPolicy} from "./ci-policy.mjs";
@@ -42,7 +43,7 @@ export function presentState(state, now = new Date().toISOString()) {
  const counts=Object.fromEntries(Object.keys(STATUS_CATALOG).map(k=>[k,0]));
  for(const i of issues)if(!i.batchRootId&&!i.plannedBatchId)counts[i.presentationStatus.key]++;
  for(const p of projects)for(const plan of p.batchAvailability.plannedBatches||[])counts[plan.blockedReason?"blocked":"queued"]++;
- return {...state,statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts},observedAt:now,projects,issues,
+ return {...state,...(state.workshopSessions?{workshopSessions:state.workshopSessions.map(w=>chatProjection(state,w,now))}:{}),statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts},observedAt:now,projects,issues,
  workstreams:state.workstreams.filter(visibleWorkstream).map(w=>({...presentRecord("workstreams",w,now,false,state),orphanRemovalEligible:eligibleOrphan(state,w)})),
  ...Object.fromEntries(["reviews","pmReviews","questions","events"].filter(k=>Array.isArray(state[k])).map(k=>[k,state[k].map(v=>presentRecord(k,v,now,false,state))]))};
 }

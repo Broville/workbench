@@ -1,0 +1,124 @@
+// Project-scoped collaboration; never starts or grants implementation/provider work.
+import {APIError} from "./state.mjs";
+import {boundArtifacts} from "./workshop.mjs";
+import {pipelineAction} from "./pipeline.mjs";
+const fail=(m,s=400)=>{throw new APIError(m,s)};
+const validId=x=>typeof x==="string"&&/^[a-z0-9][a-z0-9._-]{0,72}$/i.test(x);
+const txt=(x,n,max=4000)=>{if(typeof x!=="string"||!x.trim()||new TextEncoder().encode(x).length>max)fail("Invalid "+n);return x.trim()};
+const only=(o,fields)=>{if(!o||typeof o!=="object"||Array.isArray(o)||Object.keys(o).some(k=>!fields.includes(k)))fail("Unsupported workshop conversation field")};
+const proj=(s,p)=>s.projects.find(x=>x.id===p.projectId)||fail("Project unavailable",404);
+const target=p=>({identity:p.identity,sourceUrl:p.sourceUrl});
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const id=x=>{if(!validId(x))fail("Invalid workshop identity");return x};
+const row=(s,p)=>{const w=(s.workshopSessions||[]).find(x=>x.id===p.sessionId&&x.projectId===p.projectId);if(!w)fail("Workshop session not found",404);if(!same(w.target,target(proj(s,p))))fail("Workshop project source changed; transcript retained but no new activity",409);return w};
+const messages=(s,w)=>(s.workshopMessages||[]).filter(m=>m.sessionId===w.id&&m.projectId===w.projectId).sort((a,b)=>a.sequence-b.sequence);
+const current=(w,p)=>{if(w.revision!==p.expectedRevision)fail("Workshop revision changed",409)};
+const touch=(w,now)=>{w.revision++;w.updatedAt=now};
+const stamp=(w,now)=>({projectId:w.projectId,summary:"Workshop conversation recorded; no implementation or provider action",context:{entityId:w.id,title:w.title,status:"recorded",nextStep:""}});
+const receipt=(w,extra={})=>({event:{summary:"Workshop conversation updated",context:stamp(w).context},receipt:{sessionId:w.id,workshopRevision:w.revision,executionPermit:false,createPermit:false,...extra}});
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const pendingOwners=(s,w)=>messages(s,w).filter(m=>m.role==="owner"&&m.sequence>(w.repliedThrough??0));
+const active=(claim,now)=>claim&&Date.parse(claim.expiresAt)>Date.parse(now);
+const reportKeys=["type","projectId","reportId","observedAt","sessionId","expectedRevision"];
+export const isChatAction=t=>["workshop.create","workshop.message","workshop.generate"].includes(t);
+export const isChatReport=t=>["workshop.observe","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated"].includes(t);
+function append(s,w,p,now,role,extras={}){
+ const messageId=id(p.messageId),existing=(s.workshopMessages||[]).find(m=>m.id===w.id+":"+messageId);
+ const body=txt(p.text,"message",4000),refs=boundArtifacts(s,p.artifactIds??[],{projectId:w.projectId,kind:"workshop_message",sourceId:w.id+":"+messageId});
+ const entry={id:w.id+":"+messageId,projectId:w.projectId,sessionId:w.id,messageId,role,text:body,artifactIds:refs,...extras};
+ if(existing){if(!equal(Object.fromEntries(Object.keys(entry).map(k=>[k,existing[k]])),entry))fail("Workshop message ID reused with changed content",409);return existing}
+ if(w.sequence>=500)fail("Workshop message limit reached; retain this transcript and start another session",409);
+ w.sequence++;const m={...entry,sequence:w.sequence,createdAt:now};(s.workshopMessages??=[]).push(m);touch(w,now);return m;
+}
+function decisions(s,w,sequence=w.sequence){return messages(s,w).filter(m=>m.sequence<=sequence&&m.role==="owner"&&m.agreed===true)}
+function ungenerated(s,w){const prior=new Set((w.generated||[]).flatMap(x=>x.decisionIds));return decisions(s,w).filter(m=>!prior.has(m.id));}
+export function chatProjection(s,w,now=new Date().toISOString()){
+ const p=s.projects.find(x=>x.id===w.projectId),live=p&&same(w.target,target(p)),pending=pendingOwners(s,w),worker=active(w.replyClaim,now);
+ return {...w,available:Boolean(live),responseStatus:!live?"Source Changed":!pending.length?(w.repliedThrough?"Agent Replied":"No Messages Yet"):worker?"Agent Responding":"Awaiting Agent Response",newDecisions:ungenerated(s,w).length};
+}
+export function chatAction(s,type,p,now){
+ const pr=proj(s,p);if(!pr.identity)fail("A registered project is required",409);
+ if(type==="workshop.create"){
+  only(p,["projectId","sessionId","title"]);const sid=id(p.sessionId),title=txt(p.title,"session title",160),previous=(s.workshopSessions||[]).find(w=>w.id===sid);
+  if(previous){if(previous.projectId!==pr.id||!same(previous.target,target(pr))||previous.title!==title)fail("Workshop ID reused",409);return {duplicate:true}}
+  const w={id:sid,projectId:pr.id,target:structuredClone(target(pr)),title,revision:1,sequence:0,repliedThrough:0,createdAt:now,updatedAt:now,generated:[],generationHistory:[]};(s.workshopSessions??=[]).push(w);return stamp(w,now)
+ }
+ const w=row(s,p);
+ if(type==="workshop.message"){
+  only(p,["projectId","sessionId","expectedRevision","messageId","text","artifactIds","agreed","revisesIssueId"]);
+  if(typeof p.agreed!=="boolean")fail("Identify whether the owner message records an agreed decision");
+  if(p.revisesIssueId!==undefined&&(!p.agreed||!w.generated.some(x=>x.issueId===p.revisesIssueId)))fail("Revision must reference a prior generated issue and explicit agreed decision");
+  const extra={agreed:p.agreed,...p.revisesIssueId?{revisesIssueId:p.revisesIssueId}:{}},old=messages(s,w).find(m=>m.messageId===p.messageId);
+  if(!old)current(w,p);append(s,w,p,now,"owner",extra);
+  return old?{duplicate:true}:stamp(w,now)
+ }
+ only(p,["projectId","sessionId","expectedRevision","generationId"]);const gid=id(p.generationId);
+ if(w.generation?.id===gid||w.generationHistory.some(g=>g.id===gid))return {duplicate:true};
+ if(w.generation&&["pending","claimed"].includes(w.generation.status))return {duplicate:true};
+ current(w,p);const newDecisions=ungenerated(s,w);if(!newDecisions.length)fail("No new explicitly agreed workshop decisions to draft",409);
+ if(w.generationHistory.length>=120)fail("Workshop generation history limit reached; retain this transcript and start another session",409);
+ w.generation={id:gid,status:"pending",snapshotSequence:w.sequence,decisionIds:newDecisions.map(m=>m.id),requestedAt:now,authority:"authenticated-instance-owner"};touch(w,now);return stamp(w,now);
+}
+function claimFor(w,claim,p,grant,now){if(!claim||claim.id!==p.claimId||claim.reporterId!==grant.id||!active(claim,now))fail("Exact active workshop claim required",409)}
+function makeClaim(p,grant,now){return {id:id(p.claimId),reporterId:grant.id,claimedAt:now,expiresAt:new Date(Date.parse(now)+300000).toISOString()}}
+export function chatReport(s,p,grant,now,uuid){
+ const w=row(s,p),pr=proj(s,p);
+ if(p.type==="workshop.observe"){
+  only(p,[...reportKeys]);return {readOnly:true,receipt:{...receipt(w).receipt,session:chatProjection(s,w,now),messages:messages(s,w)}};
+ }
+ if(p.type==="workshop.claim"){
+  only(p,[...reportKeys,"claimId"]);current(w,p);if(!pendingOwners(s,w).length||active(w.replyClaim,now))fail("No unclaimed owner messages",409);
+  w.replyClaim={...makeClaim(p,grant,now),throughSequence:w.sequence};touch(w,now);return receipt(w,{claim:w.replyClaim})
+ }
+ if(p.type==="workshop.reply"){
+  only(p,[...reportKeys,"claimId","messageId","text","artifactIds","reviewId"]);
+  current(w,p);claimFor(w,w.replyClaim,p,grant,now);
+  if(p.reviewId!==undefined){const r=s.reviews.find(r=>r.id===p.reviewId&&r.projectId===pr.id&&r.mode==="workshop");if(!r)fail("Visual workshop reference outside exact project",403)}
+  const m=append(s,w,p,now,"agent",{reporterId:grant.id,reporterLabel:grant.label,...p.reviewId?{reviewId:p.reviewId}:{}});
+  w.repliedThrough=w.replyClaim.throughSequence;delete w.replyClaim;return receipt(w,{messageId:m.id})
+ }
+ if(p.type==="workshop.generation_claim"){
+  only(p,[...reportKeys,"generationId","claimId"]);current(w,p);const g=w.generation;if(!g||g.id!==p.generationId||!["pending","claimed"].includes(g.status)||active(g.claim,now))fail("No exact pending generation to claim",409);
+  g.claim=makeClaim(p,grant,now);g.status="claimed";touch(w,now);return receipt(w,{generation:g})
+ }
+ only(p,[...reportKeys,"generationId","claimId","snapshotSequence","proposals","clarification"]);
+ current(w,p);const g=w.generation;if(!g||g.id!==p.generationId||g.snapshotSequence!==p.snapshotSequence)fail("Exact immutable generation snapshot required",409);
+ claimFor(w,g.claim,p,grant,now);const proposals=p.proposals;
+ if(!Array.isArray(proposals)||proposals.length>8)fail("Provide up to eight distinct draft proposals");
+ const already=new Set(w.generated.flatMap(x=>x.decisionIds)),used=new Set(),newLinks=[];
+ for(let index=0;index<proposals.length;index++){
+  const d=proposals[index];only(d,["title","body","decisionIds","revisesIssueId","expectedDraftRevision","ownerSummary"]);
+  if(!Array.isArray(d.decisionIds)||!d.decisionIds.length||new Set(d.decisionIds).size!==d.decisionIds.length||d.decisionIds.some(k=>already.has(k)||used.has(k)||!g.decisionIds.includes(k)))fail("Draft must reference only new explicitly agreed decisions in the exact snapshot",409);
+  const selected=decisions(s,w,g.snapshotSequence).filter(m=>d.decisionIds.includes(m.id));if(selected.length!==d.decisionIds.length)fail("Agreed decision identity unavailable",409);
+  selected.forEach(m=>used.add(m.id));const title=txt(d.title,"draft title",160),body=txt(d.body,"draft body",9000);
+  if(!/^#{1,6}\s+acceptance criteria\s*$/im.test(body)||!/^\s*[-*]\s*\[ \]/m.test(body))fail("Draft needs testable acceptance criteria");
+  // Preserve exact transcript association and prior draft identity in the full review scope.
+  const previous=d.revisesIssueId;
+  if(selected.some(m=>(m.revisesIssueId??null)!==(previous??null)))fail("Draft revision must match the owner's linked agreed decision",409);
+  const trace="\n\n## Workshop Decision References\n"+selected.map(m=>"- "+m.id+(m.artifactIds.length?" · Private attachments: "+m.artifactIds.join(", "):"")).join("\n")+(previous?"\n- Prior Issue: "+previous:"");
+  let issue;
+  if(previous){
+   if(!w.generated.some(l=>l.issueId===previous))fail("Prior issue not generated by this workshop",409);
+   const prior=(s.issues||[]).find(i=>i.id===previous&&i.projectId===pr.id);
+   if(!prior||prior.draftRevision!==d.expectedDraftRevision)fail("Prior issue revision changed",409);
+   if(["draft","changes_requested"].includes(prior.status)&&!prior.approval&&!prior.external){
+    const old={title:prior.title,body:prior.body,draftRevision:prior.draftRevision};
+    const r=pipelineAction(s,"issue.revise",{projectId:pr.id,issueId:prior.id,draftRevision:prior.draftRevision,title,body:body+trace,...d.ownerSummary?{ownerSummary:d.ownerSummary}:{}},now,uuid);issue=prior;
+    (s.events??=[]).push({id:uuid(),projectId:pr.id,type:"workshop.draft_revision",summary:r.summary,createdAt:now,evidenceUrl:"",...r.context,prior:old});
+   }
+  }
+  if(!issue){
+   const sid="wg-"+uuid();const input={projectId:pr.id,channel:"workbench",sourceId:sid,text:"Owner requested generation from Workshop "+w.title,scopes:[{title,body:body+trace,...d.ownerSummary?{ownerSummary:d.ownerSummary}:{}}]};
+   pipelineAction(s,"intake.request",input,now,uuid);const req=(s.intakes||[]).find(x=>x.id==="workbench:"+sid);
+   issue=(s.issues||[]).find(i=>i.requestId===req?.id&&i.projectId===pr.id);if(!issue)fail("Draft generation failed",409);
+   req.workshop={sessionId:w.id,generationId:g.id,decisionIds:d.decisionIds,snapshotSequence:g.snapshotSequence};
+   // Intake came from explicit Generate Issues, not an agent's unilateral authorization.
+  }
+  const link={issueId:issue.id,draftRevision:issue.draftRevision,decisionIds:d.decisionIds,generationId:g.id,...previous?{priorIssueId:previous}:{}};
+  issue.workshop={sessionId:w.id,...link};newLinks.push(link)
+ }
+ if(used.size!==g.decisionIds.length&&!p.clarification)fail("Unresolved agreed decisions require explicit clarification, not assumed scope",409);
+ const clarification=p.clarification?txt(p.clarification,"clarification",2000):"";
+ w.generated.push(...newLinks);w.generationHistory.push({...g,status:clarification?"needs_clarification":"completed",completedAt:now,links:newLinks,clarification});delete w.generation;touch(w,now);
+ return receipt(w,{generated:newLinks,clarification,approval:false});
+}

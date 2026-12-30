@@ -13,6 +13,7 @@ export function actionKey(type,p,guards={}){
  if(['workstream.update','workstream.remove_orphan'].includes(type))return 'workstream:'+p.id;
  if(type==='review.workshop_save'){const k='review:workshop:'+p.draftId;return guards[k]!==undefined?k:'project-source:'+p.projectId}
  if(type.startsWith('review.')&&type!=='review.create')return 'review:'+p.id;
+ if(type.startsWith('workshop.')&&type!=='workshop.create')return 'workshop:'+p.sessionId;
  if(type.startsWith('guide.'))return 'guide:'+p.projectId;
  if(type.startsWith('adapter.'))return 'adapter:'+p.projectId;
  if(type==='capture.create'&&!p.projectId||type==='event.record'&&!p.projectId)return 'unassigned';

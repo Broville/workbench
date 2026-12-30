@@ -14,5 +14,6 @@ if [[ -f ../web/assets/workbench-icon.png ]]; then
   done
   iconutil -c icns build/Workbench.iconset -o build/Workbench.app/Contents/Resources/Workbench.icns
 fi
+cp ../web/assets/workshop-send.png build/Workbench.app/Contents/Resources/
 codesign --force --sign - --identifier org.workbench.native build/Workbench.app
 codesign --verify --strict --verbose=2 build/Workbench.app

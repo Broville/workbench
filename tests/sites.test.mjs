@@ -59,6 +59,20 @@ test("private hosted adapter owner identity pin, real scoped MCP lifecycle and a
   assert.equal((await mcp("report_project",{report:{...workshop,reportId:"different",title:"Changed"}})).isError,true);assert.equal((await mcp("capture_note",{projectId:"unassigned",sourceId:"bad",channel:"voice",text:"Bad"})).isError,true);
   const note=await good("capture_note",{projectId:p,sourceId:"voice-capture",channel:"voice",text:"Synthetic voice note"});assert.equal(note.note.channel,"voice");assert.equal((await good("list_notes",{projectId:p})).notes.length,1);
   await action("review.workshop_decide",{id:submitted.reviewId,draftRevision:1,ratingRevision:0,optionId:submitted.visualIds[0],ratings:[],notes:"Owner decision"});
+  // Genuine hosted scoped Workshop agent actions, retained ordered replies, no provider issue creation.
+  await action("workshop.create",{projectId:p,sessionId:"site-chat",title:"Fictional Hosted Conversation"});
+  await action("workshop.message",{projectId:p,sessionId:"site-chat",expectedRevision:1,messageId:"owner",text:"Agreed fictional hosted decision",agreed:true});
+  let observed=await good("report_project",{report:{type:"workshop.observe",projectId:p,sessionId:"site-chat",observedAt:now,reportId:"chat-observe"}});assert.equal(observed.messages.length,1);
+  await good("report_project",{report:{type:"workshop.claim",projectId:p,sessionId:"site-chat",observedAt:now,reportId:"chat-claim",expectedRevision:2,claimId:"claim-site"}});
+  const chatFiles=await good("prepare_attachments",{key:"chat-private-fixture",scope:{projectId:p,kind:"workshop_message",sourceId:"site-chat:agent"},files:[{name:"chat.jpg",mime:"image/jpeg",size:bytes.length,sha256:await sha256(bytes)}]});const chatFile=chatFiles.files[0];
+  await good("upload_chunk",{setId:chatFiles.id,fileId:chatFile.id,index:0,base64:bytes.toString("base64")});await good("finish_attachment",{setId:chatFiles.id,fileId:chatFile.id});await good("seal_attachments",{setId:chatFiles.id,digest:chatFiles.digest});
+  const wrong={type:"workshop.reply",projectId:p,sessionId:"site-chat",observedAt:now,reportId:"chat-wrong-attachment",expectedRevision:3,claimId:"claim-site",messageId:"agent",text:"Wrong scope attempted",artifactIds:[set.files[0].id]};assert.equal((await mcp("report_project",{report:wrong})).isError,true);
+  const message=await good("report_project",{report:{type:"workshop.reply",projectId:p,sessionId:"site-chat",observedAt:now,reportId:"chat-reply",expectedRevision:3,claimId:"claim-site",messageId:"agent",text:"Actual synthetic reply",artifactIds:[chatFile.id],reviewId:submitted.reviewId}});assert.equal(message.executionPermit,false);
+  assert.equal((await good("get_project",{projectId:p})).workshopMessages.length,2);assert.equal((await call("/api/attachments/files/"+chatFile.id,undefined,"anon")).status,403);assert.deepEqual(Buffer.from(await (await call("/api/attachments/files/"+chatFile.id+"?download=1")).arrayBuffer()),bytes);
+  const other=(await action("project.create",{name:"Other Workshop Fixture",description:"Synthetic",identity:{provider:"github",externalId:"654321"},sourceUrl:"https://github.com/example/other"})).projects.find(x=>x.name==="Other Workshop Fixture");
+  await action("workshop.create",{projectId:other.id,sessionId:"other-chat",title:"Other Project Conversation"});await action("workshop.message",{projectId:other.id,sessionId:"other-chat",expectedRevision:1,messageId:"private",text:"Private other project message",agreed:false});
+  assert.equal((await mcp("get_project",{projectId:other.id})).isError,true);assert.equal((await mcp("report_project",{report:{type:"workshop.observe",projectId:p,sessionId:"other-chat",observedAt:now,reportId:"foreign-chat"}})).isError,true);
+  assert.ok(!(await good("get_project",{projectId:p})).workshopMessages.some(m=>m.sessionId==="other-chat"));
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:false})).status,200);assert.equal((await mcp("get_project",{projectId:p})).isError,true);
   assert.equal((await mcp("attachment_status",{setId:set.id})).isError,true);
  }finally{db.close()}

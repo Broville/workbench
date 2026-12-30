@@ -19,7 +19,7 @@ struct RootView:View {
                 detail.frame(maxWidth:.infinity,maxHeight:.infinity)
             }.frame(maxHeight:.infinity)
             footer
-        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && m.section == .reviews)).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && m.section == .reviews))
+        }.disabled((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops))).accessibilityHidden((m.projectLayerOpen && m.section == .projects && m.state.projects.contains{ $0.id == m.selected }) || (m.reviewLayerOpen && (m.section == .reviews || m.section == .workshops)))
         if m.projectLayerOpen,m.section == .projects,let p=m.state.projects.first(where:{$0.id==m.selected}){
             GeometryReader{g in
                 ZStack{
@@ -32,13 +32,13 @@ struct RootView:View {
                 }
             }
         }
-        if m.reviewLayerOpen,m.section == .reviews{
+        if m.reviewLayerOpen,(m.section == .reviews || m.section == .workshops){
             GeometryReader{g in ZStack{
                 Color.black.opacity(0.66).ignoresSafeArea().accessibilityHidden(true)
                 VStack(spacing:0){
-                    HStack{Text("Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
+                    HStack{Text(m.section == .workshops ? "Workshop":"Review Details").font(.system(size:19,weight:.semibold));if let id=selectedDisplayID{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};Spacer();Button("Close"){m.reviewLayerOpen=false}.keyboardShortcut(.cancelAction).focused($layerCloseFocused)}.padding(18)
                     Divider().overlay(P.stroke);reviewContent.frame(maxWidth:.infinity,maxHeight:.infinity)
-                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel("Review Details").onAppear{layerCloseFocused=true}
+                }.frame(width:min(900,max(360,g.size.width-48)),height:min(780,max(360,g.size.height-48))).background(P.side,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).strokeBorder(P.stroke,lineWidth:1)).clipShape(RoundedRectangle(cornerRadius:13)).shadow(radius:24).accessibilityElement(children:.contain).accessibilityLabel(m.section == .workshops ? "Workshop":"Review Details").onAppear{layerCloseFocused=true}
             }}
         }
         }.onExitCommand{if m.projectLayerOpen{m.projectLayerOpen=false};if m.reviewLayerOpen{m.reviewLayerOpen=false}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
@@ -70,6 +70,7 @@ struct RootView:View {
         case .today:TodayDetail(m:m)
         case .projects:EmptyPanel(icon:"folder",title:"Choose A Project",detail:"Select a project to open its details and controls.")
         case .reviews:EmptyPanel(icon:"rectangle.on.rectangle",title:"Review Studio",detail:"Select a review to open its exact details and decisions.")
+        case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshops",detail:"Select a project conversation to open its transcript.")
         case .activity:if let g=m.activityMilestones.first(where:{$0.id==m.selected}){MilestoneDetail(m:m,group:g).id(g.id)}else{EmptyPanel(icon:"waveform.path.ecg",title:"No activity",detail:"Events reported by your Workbench service appear here.")}
         case .capture:CaptureDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
@@ -77,7 +78,8 @@ struct RootView:View {
     }
     var selectedDisplayID:String?{m.state.issues?.first(where:{$0.id==m.selected})?.displayId ?? m.state.pmReviews?.first(where:{$0.id==m.selected})?.displayId ?? m.state.questions?.first(where:{$0.id==m.selected})?.displayId ?? m.state.reviews.first(where:{$0.id==m.selected})?.displayId}
     @ViewBuilder var reviewContent:some View{
-        if let i=m.state.issues?.first(where:{$0.id==m.selected}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
+        if m.section == .workshops,let w=m.state.workshopSessions?.first(where:{$0.id==m.selected}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
+        else if let i=m.state.issues?.first(where:{$0.id==m.selected}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
         else if let r=m.state.pmReviews?.first(where:{$0.id==m.selected}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}else if let q=m.state.questions?.first(where:{$0.id==m.selected}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}else if let r=m.state.reviews.first(where:{$0.id==m.selected}){if r.mode=="workshop"{WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}else{ReviewDetail(m:m,r:r).id(r.id)}}else{EmptyPanel(icon:"rectangle.on.rectangle",title:"No reviews selected",detail:"Pending review options and their recorded decisions appear here.")}
     }
 
@@ -109,7 +111,8 @@ struct MiddlePane:View{
                 HStack{VStack(alignment:.leading,spacing:4){LabelCaps(value:"Browse");Text(m.section.rawValue).font(.system(size:19,weight:.semibold))};Spacer()
                     if m.section == .projects{ButtonP(title:"New",icon:"plus",disabled:!m.writable){showProject=true}}
                 }
-                if m.section == .reviews{HStack(spacing:8){ButtonP(title:"Workshop",icon:"plus",disabled:!m.writable || m.state.projects.isEmpty){showWorkshop=true}}.fixedSize(horizontal:true,vertical:false);TextField("Find Review By ID Or Title",text:$reviewSearch)}
+                if m.section == .reviews{TextField("Find Review By ID Or Title",text:$reviewSearch)}
+                if m.section == .workshops{ButtonP(title:"New Workshop",icon:"plus",disabled:!m.writable || !m.state.projects.contains(where:{$0.identity != nil})){showWorkshop=true}}
             }.padding(14)
             Rectangle().fill(P.stroke).frame(height:1)
             if m.section == .activity{ActivityControls(m:m).padding(.horizontal,12).padding(.vertical,10);Rectangle().fill(P.stroke).frame(height:1)}
@@ -117,20 +120,24 @@ struct MiddlePane:View{
                 VStack(alignment:.leading,spacing:8){
                     switch m.section{
                     case .today:
-                        metric("Needs Review · Review Cards",m.pendingCount,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
+                        metric("Needs Review · Action Cards",m.attention.count,"rectangle.on.rectangle",P.accentText){m.changeSection(.reviews)}
                         ForEach(["queued","working","verifying","deploying","blocked","on_hold"],id:\.self){k in metric(m.statusLabel(k),m.state.commandDeck?.statusCounts?[k] ?? 0,"list.bullet.rectangle",P.accentText){m.changeSection(.issues)}}
                     case .projects:
                         ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
                     case .issues:
                         ForEach(m.state.projects.filter{$0.identity != nil}){p in row(p.name,"\((m.state.issues ?? []).filter{$0.projectId==p.id}.count) issue records",(p.queueControl?.pendingDrafts ?? 0)>0 ? "Issue Draft Approval":nil,p.id)}
                     case .reviews:
-                        LabelCaps(value:"Needs Review · "+String(m.attention.count))
-                        ForEach(m.attention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
+                        LabelCaps(value:"Needs Review · "+String(m.reviewAttention.count))
+                        ForEach(m.reviewAttention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).accessibilityLabel(a.actionLabel+": "+a.title)}
                         LabelCaps(value:"History And Drafts")
                         if !reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{ForEach((m.state.issues ?? []).filter{$0.status != "draft" && matchesReview($0.title,$0.displayId)}){i in row(i.title,"Issue Draft · "+m.projectName(i.projectId),m.issueLabel(i),i.id)}}
                         ForEach((m.state.pmReviews ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,"PM Testing · "+m.projectName(r.projectId),structuredLabel(r.status),r.id)}
                         ForEach((m.state.questions ?? []).filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){q in row(q.title,"Response · "+m.projectName(q.projectId),structuredLabel(q.status),q.id)}
-                        ForEach(m.state.reviews.filter{$0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
+                        ForEach(m.state.reviews.filter{$0.mode != "workshop" && $0.status != "pending" && matchesReview($0.title,$0.displayId)}){r in row(r.title,m.projectName(r.projectId),r.status,r.id)}
+                    case .workshops:
+                        ForEach((m.state.workshopSessions ?? []).sorted{$0.updatedAt>$1.updatedAt}){w in row(w.title,m.projectName(w.projectId),w.responseStatus,w.id)}
+                        if m.state.reviews.contains(where:{$0.mode=="workshop"}){LabelCaps(value:"Visual Workshop History")}
+                        ForEach(m.state.reviews.filter{$0.mode=="workshop"}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
                     case .activity:
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
                     case .capture:
@@ -140,13 +147,13 @@ struct MiddlePane:View{
                 }.padding(11)
             }
             if m.link != .connected && !m.fixture{Text("No live connection. Data may be stale.").caption().padding(12)}
-        }.background(P.pane).onChange(of:m.projectLayerOpen){open in if !open && m.section == .projects{focusedProject=m.selected}}.onChange(of:m.reviewLayerOpen){open in if !open && m.section == .reviews{focusedProject=m.selected}}.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopCreateSheet(m:m)}
+        }.background(P.pane).onChange(of:m.projectLayerOpen){open in if !open && m.section == .projects{focusedProject=m.selected}}.onChange(of:m.reviewLayerOpen){open in if !open && m.section == .reviews{focusedProject=m.selected}}.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopSessionCreate(m:m)}
     }
     func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,action:@escaping()->Void)->some View{
         Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain)
     }
     func row(_ title:String,_ sub:String,_ status:String?,_ id:String)->some View{
-        Button{if m.section == .projects{m.selectProject(id)}else if m.section == .reviews{m.selectReview(id)}else{m.selected=id}}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).focused($focusedProject,equals:id).accessibilityLabel(title)
+        Button{if m.section == .projects{m.selectProject(id)}else if m.section == .reviews{m.selectReview(id)}else if m.section == .workshops{m.selectWorkshop(id)}else{m.selected=id}}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).focused($focusedProject,equals:id).accessibilityLabel(title)
     }
 }
 struct TodayDetail:View {
@@ -287,7 +294,7 @@ struct ProjectDetail:View{
                 Text((p.guideAccess?.coverage ?? []).map{$0.environment+" · "+$0.release+" ("+$0.status+")"}.joined(separator:" · ")).caption()
             }else if p.guideAccess?.state=="native" || (p.guideAccess==nil && p.guide != nil){ButtonP(title:"Development Field Guide"){showGuide=true}}
             else if p.guideAccess?.state=="absent"{ButtonP(title:"Create Field Guide",disabled:!m.writable){Task{_ = await m.write("guide.request",["projectId":p.id])}}}
-            else{ButtonP(title:p.guideAccess?.state=="pending" ? "Field Guide Requested":"Create Field Guide",disabled:true){};Text(p.guideAccess?.reason ?? "Existing Guide identity and access require reconciliation before creation.").caption()}
+            else{ButtonP(title:p.guideAccess?.state=="pending" ? "Field Guide Requested":p.guideAccess?.state=="stale" ? "Development Field Guide":"Create Field Guide",disabled:true){};Text(p.guideAccess?.reason ?? "Existing Guide identity and access require reconciliation before creation.").caption()}
             ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.effectiveStatus.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             Text("Workstreams").font(.system(size:19,weight:.semibold))
@@ -295,7 +302,7 @@ struct ProjectDetail:View{
             Text("Reviews").font(.system(size:18,weight:.semibold))
             ForEach((m.state.pmReviews ?? []).filter{$0.projectId==p.id}){r in Card{HStack{Text("PM Testing · "+r.title).small();Spacer();ButtonP(title:"Showcase"){m.selectReview(r.id)}}}}
             ForEach((m.state.questions ?? []).filter{$0.projectId==p.id}){q in Card{HStack{Text("Question · "+q.title).small();Spacer();ButtonP(title:"Response"){m.selectReview(q.id)}}}}
-            ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
+            ForEach(m.state.reviews.filter{$0.projectId==p.id && $0.mode != "workshop"}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
     }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id,capture:nil)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}

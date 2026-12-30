@@ -17,7 +17,7 @@ test("Guide links are exact scoped, canonical and honest about historical covera
  await assert.rejects(call(s,report(known,0,"old","2025-12-31T00:00:00Z")),/Fresh exact-source/);
  await assert.rejects(call(s,report(known),{...grant,projects:["p2"]}),/outside scope/);
  const r=await call(s,report(known));assert.equal(r.receipt.executionPermit,false);assert.equal(view(r.state).state,"external");assert.equal(view(r.state).coverage[0].status,"historical");
- assert.equal(presentState(r.state,"2026-01-05T00:00:00Z").projects[0].guideAccess.state,"unavailable");assert.throws(()=>req(r.state),/Verified absence/);
+ assert.equal(presentState(r.state,"2026-01-05T00:00:00Z").projects[0].guideAccess.state,"stale");assert.throws(()=>req(r.state),/Verified absence/);
  const unavailable=(await call(r.state,report({...absent,status:"unavailable"},1,"r2"))).state;
  await assert.rejects(call(unavailable,report(absent,2,"r3")),/Known existing Guide/);
  await assert.rejects(call(unavailable,report({...known,url:"https://example.test/duplicate"},2,"r4")),/cannot be replaced/);

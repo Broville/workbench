@@ -1,3 +1,4 @@
+import {isChatReport,chatReport} from "./workshop-chat.mjs";
 import {applyWorkshop} from "./workshop.mjs";
 import {isGuideReport,guideReport} from "./field-guide.mjs";
 import {isAdapterReport,adapterReport} from "./reconciliation.mjs";
@@ -92,16 +93,16 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
   return {state,receipt:{accepted:true,duplicate:false,reportId,reviewId:rid,revision:r.draftRevision,visualIds:r.options.map(o=>o.id),approval:false}};
  }
- if(isPipelineReport(payload?.type)||isStructuredReport(payload?.type)||isGuideReport(payload?.type)||isAdapterReport(payload?.type)){
+ if(isChatReport(payload?.type)||isPipelineReport(payload?.type)||isStructuredReport(payload?.type)||isGuideReport(payload?.type)||isAdapterReport(payload?.type)){
   const p=obj(payload),reportId=id(p.reportId,"reportId"),projectId=id(p.projectId,"projectId");
   if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);
   const digest=await hash(p),prior=(current.reportReceipts||[]).find(r=>r.reporterId===reporterId&&r.reportId===reportId);
   if(prior){if(prior.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,createPermit:false,...p.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(p.op)?{retirementPermit:false}:{}}}}
-  if(isGuideReport(p.type)||isAdapterReport(p.type))normalizeWhen(p.observedAt,now);
-  const state=structuredClone(current),a=isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
+  if(isChatReport(p.type)||isGuideReport(p.type)||isAdapterReport(p.type))normalizeWhen(p.observedAt,now);
+  const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
-  if(!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId));
-  reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
+  if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId));
+  if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   const eventId=uuid();state.events.push({id:eventId,projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+a.event.summary,createdAt:now,evidenceUrl:"",observedAt:p.observedAt,reporterId,reporterLabel,...a.event.context});
   state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
   return {state,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
