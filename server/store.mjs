@@ -216,6 +216,7 @@ export function reportSelectors(p,grant){
  if(isGuideReport(p?.type)||isAdapterReport(p?.type)){const rows=[["projects",project],["projectGuide",project],["projectPipeline",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];if(typeof p.record?.artifactId==="string")rows.push(["artifacts",p.record.artifactId],["artifactBindings",p.record.artifactId]);return rows;}
  if(isPipelineReport(p?.type)||isStructuredReport(p?.type)){
   const rows=[["projects",project],["projectPipeline",project],["projectStructured",project],["projectWorkstreams",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];
+  if(["delivery.guide","pm.showcase","issue.adapter","release.record"].includes(p.type))rows.push(["projectGuide",project]);
   if(Array.isArray(p?.artifactIds))for(const ref of p.artifactIds.slice(0,5))rows.push(["artifacts",ref],["artifactBindings",ref]);
   if(typeof p?.receipt?.externalId==="string"&&typeof p?.receipt?.provider==="string")rows.push(["externalIdentity",JSON.stringify([p.receipt.provider,p.receipt.externalId])]);
   return rows;

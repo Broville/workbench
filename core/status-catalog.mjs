@@ -21,6 +21,8 @@ export function selectedStatus(s,p,now){
  if(q.retiringIssueId===id)return view("verifying","Retirement awaiting actual stopped worker and exact provider closure");
  if(r){
   if(r.phase==="blocked")return view("blocked",r.reason);
+  if(i?.guideDelivery?.status==="blocked")return view("blocked",i.guideDelivery.production?.reason||i.guideDelivery.candidateObservation?.reason||"Required Guide evidence unavailable");
+  if(r.phase==="verified"&&i?.guideDelivery?.status==="candidate_verified"&&i?.release?.plan?.policy!=="source-only-after-pm")return view("verifying","Matching Production Development Field Guide coverage remains to be verified");
   if(r.phase==="restricted")return view("on_hold",r.reason);
   if(r.phase==="target_unverified")return view("blocked",r.reason);
   if(ci.some(o=>o.status==="failed"||o.priorFailure))return view("blocked","Required CI failure; remediation pending");
@@ -41,6 +43,8 @@ export function selectedStatus(s,p,now){
  if(w?.phase==="hold_ready")return view("queued",lane.reason);
  if(lane.activeWorker&&w)return view("working",lane.reason);
  if(lane.leaseExpired||w?.phase==="recovery_requested")return view("verifying",lane.reason);
+ if(i?.guideDelivery?.status==="blocked")return view("blocked",i.guideDelivery.production?.reason||i.guideDelivery.candidateObservation?.reason||"Required Guide evidence unavailable");
+ if(w?.phase==="succeeded"&&i?.guideDelivery?.status==="pending")return view("verifying","Matching current candidate Development Field Guide verification pending");
  if(w?.phase==="succeeded")return view("verifying",lane.reason);
  if(q.selectedPMStatus==="changes_requested"||q.selectedPMStatus==="superseded")return view("queued",lane.reason);
  if(ci.some(o=>o.status==="unavailable"||o.status==="interrupted"))return view("blocked","Required runner unavailable or interrupted");

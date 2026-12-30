@@ -6,11 +6,32 @@ const url=v=>{try{const u=new URL(v);return valid(v)&&u.protocol==="https:"&&!u.
 const sameIdentity=(a,b)=>a&&b&&a.provider===b.provider&&a.externalId===b.externalId;
 const fresh=(value,now,ttl=86400000)=>Number.isFinite(Date.parse(value))&&Date.parse(value)<=Date.parse(now)+60000&&Date.parse(now)-Date.parse(value)<=ttl;
 const localGuide=p=>Boolean(p.guide?.environments?.length);
+const envKey=v=>String(v||"").toLowerCase().replace(/\s*\(qa\)\s*$/,"").trim()==="qa"?"canary":String(v||"").toLowerCase().replace(/\s*\(qa\)\s*$/,"").trim();
+const coverageKey=c=>JSON.stringify([envKey(c.environment),c.release,c.source]);
+function coverageTime(observation,c){return observation?.coverageObservedAt?.[coverageKey(c)]??observation?.observedAt;}
+export const coverageEvidenceFresh=(observation,c,now)=>fresh(coverageTime(observation,c),now);
+function currentCoverage(observation,now){return (observation?.coverage||[]).map(c=>["current","candidate"].includes(c.status)&&!fresh(coverageTime(observation,c),now)?{...c,status:"historical"}:c);}
+function mergeCoverage(prior,incoming,at){
+ const records=[...incoming],seen=new Set(records.map(coverageKey)),times=Object.fromEntries(records.map(c=>[coverageKey(c),at])),updated=new Set(records.filter(c=>c.status!=="historical").map(c=>envKey(c.environment)));
+ // Never refresh one environment merely because another was checked. Its own
+ // retained observation time governs freshness and its exact source remains intact.
+ for(const old of prior?.coverage||[]){
+  const key=coverageKey(old);if(seen.has(key))continue;
+  const time=coverageTime(prior,old),active=["current","candidate"].includes(old.status);
+  const keep=active&&(updated.has(envKey(old.environment))||!fresh(time,at))?{...old,status:"historical"}:old;
+  seen.add(key);records.push(keep);times[key]=time;
+ }
+ // Preserve current and the recent retained ledger within the bounded native
+ // projection; the canonical Guide remains the source of full historic menus.
+ const bounded=records.slice(0,40),retained=Object.fromEntries(bounded.map(c=>[coverageKey(c),times[coverageKey(c)]]));
+ return {coverage:bounded,coverageObservedAt:retained,...records.length>40?{historicalCoverageOmitted:records.length-40}:{}};
+}
+
 const bound=(p,x)=>sameIdentity(x?.identity,p.identity)&&x?.sourceUrl===p.sourceUrl;
 export function guideLinkProjection(p,now=new Date().toISOString()){
  const r=p.guideLink?.observation,request=p.guideLink?.request;
  const current=bound(p,r)&&fresh(r.observedAt,now);
- if(current&&r.status==="exists")return {state:"external",url:r.url,coverage:r.coverage,access:r.access,reason:r.reason,observedAt:r.observedAt,evidenceUrl:r.evidenceUrl};
+ if(current&&r.status==="exists")return {state:"external",url:r.url,coverage:currentCoverage(r,now),...r.historicalCoverageOmitted?{historicalCoverageOmitted:r.historicalCoverageOmitted}:{},access:r.access,reason:r.reason,observedAt:r.observedAt,evidenceUrl:r.evidenceUrl};
  if(localGuide(p))return {state:"native",url:"/field-guide/index.html?project="+encodeURIComponent(p.id),reason:"Retained Guide inventory; current and historical release coverage are separately identified."};
  if(request?.status==="pending"&&bound(p,request))return {state:"pending",reason:"Guide creation requested; awaiting verified agent completion.",requestId:request.id};
  if(current&&r.status==="absent")return {state:"absent",reason:r.reason,observedAt:r.observedAt,evidenceUrl:r.evidenceUrl};
@@ -32,7 +53,7 @@ export function observeGuide(p,q,now){
     !exact(r.identity,["provider","externalId"])||!bound(p,r)||!fresh(q.observedAt,now,60000)||!valid(r.reason,1000)||!url(r.evidenceUrl)||!["exists","absent","unavailable"].includes(r.status))fail("Fresh exact-source Guide identity and evidence required");
  if(prior?.observation&&Date.parse(q.observedAt)<Date.parse(prior.observation.observedAt))fail("Guide observation older than current source",409);
  if(r.status==="exists"){
-  if(!url(r.url)||!["owner_verified","public_verified"].includes(r.access)||!Array.isArray(r.coverage)||!r.coverage.length||r.coverage.length>20||r.coverage.some(c=>!exact(c,["environment","release","source","status","evidenceUrl"])||!valid(c.environment,100)||!valid(c.release,150)||!valid(c.source,300)||!["current","historical","candidate","unverified"].includes(c.status)||!url(c.evidenceUrl)))fail("Verified canonical URL, access and explicit release coverage required");
+  if(!url(r.url)||!["owner_verified","public_verified"].includes(r.access)||!Array.isArray(r.coverage)||!r.coverage.length||r.coverage.length>20||r.coverage.some(c=>!exact(c,["environment","release","source","status","evidenceUrl","tree","deploymentId","guideRevision","guideDigest"])||!valid(c.environment,100)||!valid(c.release,150)||!valid(c.source,300)||!["current","historical","candidate","unverified"].includes(c.status)||!url(c.evidenceUrl)||(["tree","deploymentId","guideRevision","guideDigest"].some(k=>c[k]!==undefined)&&(!/^[a-f0-9]{40}$/.test(c.tree||"")||!valid(c.guideRevision,150)||!/^[a-f0-9]{64}$/.test(c.guideDigest||"")||c.deploymentId!==undefined&&!valid(c.deploymentId,200)))))fail("Verified canonical URL, access and explicit release coverage required");
   if(new Set(r.coverage.map(c=>JSON.stringify([c.environment,c.release,c.source]))).size!==r.coverage.length)fail("Duplicate Guide release coverage");
   if(bound(p,prior?.known)&&prior.known.url!==r.url)fail("Existing canonical Guide URL cannot be replaced without resolving its identity",409);
   const matching=prior?.request?.status==="pending"&&bound(p,prior.request);
@@ -44,6 +65,6 @@ export function observeGuide(p,q,now){
  let request=prior?.request;
  if(r.status==="exists"&&request?.status==="pending"&&bound(p,request))request={...request,status:"completed",completedAt:now,evidenceUrl:r.evidenceUrl,canonicalUrl:r.url};
  const known=r.status==="exists"?{identity:structuredClone(r.identity),sourceUrl:r.sourceUrl,url:r.url,observedAt:q.observedAt}:prior?.known;
- p.guideLink={revision:(prior?.revision??0)+1,...(known?{known}:{}),observation:{...structuredClone(r),observedAt:q.observedAt},...(request?{request}:{})};
+ p.guideLink={revision:(prior?.revision??0)+1,...(known?{known}:{}),observation:{...structuredClone(r),...r.status==="exists"?mergeCoverage(prior?.observation?.status==="exists"?prior.observation:null,r.coverage,q.observedAt):{},observedAt:q.observedAt},...(request?{request}:{})};
  return {event:{summary:"Scoped canonical Guide "+r.status+" observation",context:{status:"recorded"}},receipt:{guideLinkRevision:p.guideLink.revision,guideLink:guideLinkProjection(p,now),executionPermit:false}};
 }

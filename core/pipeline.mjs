@@ -1,3 +1,4 @@
+import {trackGuideCandidate} from "./delivery-guide.mjs";
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
@@ -477,6 +478,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
  invalidatePMForSource(s,i,external);
  const first=!i.external;i.external=external;i.updatedAt=now;if(i.attempt)i.attempt.outcome="verified";
  i.status=external.state;
+ if(external.state==="open"&&queue(p).activeIssueId===i.id)trackGuideCandidate(p,i,external);
  if(external.state==="closed"){
   const b=queue(p).activeBatch;
   if(b?.issueIds.includes(i.id)){
