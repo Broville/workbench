@@ -1,5 +1,6 @@
 import {APIError} from "./state.mjs";
 import {releasePlan,applyReleaseObservation} from "./release.mjs";
+import {ciSelected} from "./ci-monitor.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 const fail=(m,s=400)=>{throw new APIError(m,s)};
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -185,7 +186,7 @@ export function structuredReport(s,x,grant,now){
  }
  if(type==="question.observe"){keys(input,["projectId","id"]);const q=(s.questions||[]).find(x=>x.id===input.id&&x.projectId===p.id&&x.reporterId===grant.id);if(!q)fail("Question outside reporter scope",403);return {readOnly:true,receipt:{questionId:q.id,status:q.status,current:questionScopeCurrent(s,p,q),scope:q.scope??null,response:q.response??null,resolution:q.resolution??null,approval:false,executionPermit:false}}}
  const i=issue(s,p,input.issueId);
- if(type==="release.record"){const r=current(s,p,i,findPM(s,input.id));if(r.revision!==input.revision||r.candidate!==input.candidate||(r.reporterId!==grant.id&&!(r.reporterId===null&&p.worker?.taskId===i.id&&p.worker.reporterId===grant.id)))fail("Exact scoped release review required",403);return applyReleaseObservation(s,p,i,r,{...input,observedAt},now)}
+ if(type==="release.record"){const r=current(s,p,i,findPM(s,input.id));if(r.revision!==input.revision||r.candidate!==input.candidate||(r.reporterId!==grant.id&&!(r.reporterId===null&&p.worker?.taskId===i.id&&p.worker.reporterId===grant.id)))fail("Exact scoped release review required",403);if(["qualified","publishing","verified"].includes(input.phase)&&ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);return applyReleaseObservation(s,p,i,r,{...input,observedAt},now)}
  if(type==="pm.showcase"){const a=showcase(s,p,i,input,now,grant);return {event:a,receipt:{reviewId:a.context.entityId,approval:false}}}
  if(type==="pm.observe"){keys(input,["projectId","issueId","id","revision","candidate"]);const r=findPM(s,input.id);if(r.projectId!==p.id||r.issueId!==i.id||r.reporterId!==grant.id||input.revision!==r.revision||input.candidate!==r.candidate)fail("Review outside reporter scope",403);return {readOnly:true,receipt:{reviewId:r.id,revision:r.revision,candidate:r.candidate,status:r.status,current:i.pm?.id===r.id&&i.pm.status===r.status&&r.status!=="superseded"&&sameTarget(p,i)&&sourceMatches(s,p,i,r),normalDeliveryAuthorized:r.decision?.normalDeliveryAuthorized===true,feedback:r.decision?{outcome:r.decision.outcome,grade:r.decision.grade,notes:r.decision.notes,attachmentCount:r.decision.artifactIds.length,...evidenceType(r)?{closureAuthorized:r.decision.closureAuthorized===true}:{}}:null,executionPermit:false,productionAuthorized:r.decision?.productionAuthorized===true}}}
  if(type==="pm.evidence_scope"){
@@ -219,6 +220,7 @@ export function invalidatePMForSource(s,i,external){
 }
 export function requirePMClosure(s,p,i,external=i.external){
  if(!i.pmRequired)return;
+ if(ciSelected(p,p.queueControl?.activeIssueId).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current exact CI remediation or required qualification remains pending",409);
  const b=p.queueControl?.activeBatch;if(b?.issueIds.includes(i.id)){const root=s.issues.find(v=>v.id===b.rootIssueId),r=s.pmReviews?.find(v=>v.id===root?.pm?.id),member=r?.batchIssues?.find(v=>v.issueId===i.id);if(!r||root.pm.status!=="approved"||r.status!=="approved"||!r.decision?.mergeAuthorized||!member||member.externalId!==external?.externalId||r.source.prUrl!==external.prUrl||r.candidate!==external.prHead||!batchCurrent(s,p,r,true)||r.checks.some(c=>c.required&&c.status!=="passed"))fail("Exact combined PM approval and source closure required",409);if(r.normalDelivery&&r.source.provider==="github"&&!r.releasePlan)fail("Normal delivery policy and exact target/source-only qualification required before batch closure",409);if(r.releasePlan&&(root.release?.reviewId!==r.id||root.release.candidate!==r.candidate||root.release.phase!=="verified"||!equal(root.release.plan,r.decision.releasePlan)))fail("Exact reviewed release requires verified live delivery before batch closure",409);return;}
  const r=(s.pmReviews||[]).find(r=>r.id===i.pm?.id);
  if(evidenceType(r)){

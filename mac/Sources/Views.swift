@@ -169,8 +169,8 @@ struct TodayDetail:View {
             if (m.state.commandDeck?.progress ?? []).isEmpty{Text("No Selected Work").small()}
             ForEach(m.state.commandDeck?.progress ?? []){w in Card{VStack(alignment:.leading,spacing:7){
                 Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
-                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};let lane=m.state.projects.first{$0.id==w.projectId}.map{m.projectLane($0)};Badge(value:working ? "Working":(w.releaseLabel ?? (w.reviewId != nil ? "Needs Review":lane=="verification_pending" ? "Verification Pending":lane=="on_hold" ? "On Hold":"Pending")),tint:working ? P.green:P.amber)}
-                HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
+                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();let working=w.working && m.activelyWorkingProjects.contains{$0.id==w.projectId};let lane=m.state.projects.first{$0.id==w.projectId}.map{m.projectLane($0)};Badge(value:w.ciLabel ?? (working ? "Working":(w.releaseLabel ?? (w.reviewId != nil ? "Needs Review":lane=="verification_pending" ? "Verification Pending":lane=="on_hold" ? "On Hold":"Pending"))),tint:working ? P.green:P.amber)}
+                HStack{ButtonP(title:"Open Issue"){m.selectIssues(w.projectId)};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let u=w.ciEvidenceUrl{ButtonP(title:"CI Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
             }}}
             heading("Recent Activity","Latest meaningful milestones")
             ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
@@ -271,6 +271,7 @@ struct ProjectDetail:View{
         VStack(alignment:.leading,spacing:17){
             HStack{VStack(alignment:.leading,spacing:6){Text(p.name).font(.system(size:29,weight:.semibold));Text(p.description).small()};Spacer();Badge(value:m.projectLabel(p),tint:laneTint(m.projectLane(p)))}
             Text(m.projectReason(p)).small()
+            if let ci=p.ciMonitoring,ci.health != "disabled"{Text("CI Monitoring · "+ci.health.replacingOccurrences(of:"_",with:" ").capitalized).small();ForEach(Array(ci.alerts.enumerated()),id:\.offset){_,a in HStack{Text(a.jobKey+" · "+a.status.replacingOccurrences(of:"_",with:" ").capitalized).small();ButtonP(title:"CI Evidence"){m.openReviewURL(a.evidenceUrl)}}}}
             if p.lifecycle?.needsOwner==true && m.projectActive(p){Badge(value:"Worker Lease Active",tint:P.green)}
             if p.shelfRequested==true{Text("Shelf Requested · awaiting worker acknowledgement").caption()}
             if let next=m.nextAction(p.id){

@@ -42,9 +42,11 @@ struct CICompatibility:Codable,Equatable {
     var payload:[String:Any]{["linux":linux.payload,"macos":macos.payload,"windows":windows.payload]}
 }
 struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=CIRunnerRoute();var compatibility=CICompatibility()}
+struct CIAlert:Codable,Equatable{let jobKey:String;let status:String;let evidenceUrl:String}
+struct CIMonitoring:Codable,Equatable{let health:String;let reason:String;let alerts:[CIAlert]}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }
@@ -77,7 +79,7 @@ struct CommandAttention:Codable,Equatable,Identifiable{let id:String;let targetI
     var gate:String{switch kind{case "issue_draft":return "Issue Draft Approval";case "pm_testing":return "PM Testing Approval";case "question":return "Response Required";default:return "Visual Preference"}}
 }
 struct CommandProjectAction:Codable,Equatable{let projectId:String;let attentionCount:Int;let nextAction:CommandAttention?;let activeIssueId:String?;let activeIssueTitle:String?;let queuedCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?}
-struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil}
+struct CommandProgress:Codable,Equatable,Identifiable{let id:String;let projectId:String;let projectName:String;let title:String;let working:Bool;let reason:String;let summary:String;let batchCount:Int;let sourceIssue:String?;let sourcePR:String?;let sourceChecks:String?;let reviewId:String?;var releaseLabel:String?=nil;var releaseEvidenceUrl:String?=nil;var ciLabel:String?=nil;var ciEvidenceUrl:String?=nil}
 struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction];var progress:[CommandProgress]?=nil}
 struct WorkbenchState:Codable,Equatable {
     let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil

@@ -1,6 +1,7 @@
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
+import {ciReport} from "./ci-monitor.mjs";
 import {ownsRun,controlWorker} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const need=(v,n,max=2000)=>{if(typeof v!=="string"||!v.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||new TextEncoder().encode(v).length>max)fail("Invalid "+n);return v};
@@ -105,6 +106,16 @@ function proposalList(raw,scopes){
 }
 function makeIssue(s,p,request,d,now,uuid){
  const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};s.issues.push(i);return i;
+}
+// An attributed CI finding is an unapproved intake, never an owner request or a provider creation permit.
+export function createCIRemediationDraft(s,p,f,now,uuid){
+ const sourceId="ci:"+p.id+":"+f.key,id=sourceId;
+ s.intakes??=[];s.issues??=[];
+ const prior=s.intakes.find(x=>x.id===id);if(prior)return s.issues.find(x=>x.requestId===id);
+ const title=("Remediate CI Failure: "+f.jobKey+" ("+f.ref+")").slice(0,150);
+ const body="## Goal\nResolve the genuine failed check without retries or unrelated scope.\n\n## Verified Observation\nRepository: "+p.sourceUrl+"\nRef: "+f.ref+"\nHead: "+f.head+"\nTree: "+f.tree+"\nWorkflow/run/attempt/job: "+f.workflowId+"/"+f.runId+"/"+f.attempt+"/"+f.jobId+"\nEvidence: "+f.evidenceUrl+"\nObserved problem: "+f.summary+"\n\n## Required Behavior\nDiagnose the exact failure, repair the cause, verify only affected checks with independently qualified evidence, and preserve unrelated projects and approval gates.\n\n## Acceptance Criteria\n- [ ] Root cause and candidate are independently verified.\n- [ ] Correct required checks pass for the exact current revision.\n- [ ] Preserve the historical failure and show verified remediation or exact supersession.\n- [ ] No provider write before owner draft approval.";
+ const d=draft(title,body),req={id,projectId:p.id,source:{channel:"ci",sourceId,authority:"scoped-ci-monitor",receivedAt:now},input:{text:body,artifactIds:[]},createdAt:now};
+ s.intakes.push(req);return makeIssue(s,p,req,d,now,uuid);
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
@@ -323,10 +334,11 @@ function retirementReport(s,p,i,x,grant,now,uuid){
  return finalizeRetirement(s,p,i,r,ext,now);
 }
 
-export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch"].includes(type)}
+export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","ci.due","ci.health","ci.observe"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
+ if(payload.type.startsWith("ci."))return ciReport(s,p,payload,grant,now,uuid);
  if(payload.type==="issue.batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const event=selectBatch(s,p,payload,now,"agent");return {event,receipt:{batch:structuredClone(queue(p).activeBatch),executionPermit:false}};}
  if(payload.type==="issue.order"){
   allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason","recommendOnly"]);fresh(payload.observedAt,now);

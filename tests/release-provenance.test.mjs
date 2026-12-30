@@ -75,6 +75,15 @@ test("explicit exception holds Production without pretending completion, and his
  await a.observe("merged","merge",merge);await a.observe("qualified","qualification",qualification);await a.observe("prepared","preparation",preparation);
  await assert.rejects(a.observe("publishing","publication",publication),/explicitly restricted/);await assert.rejects(a.close(),/verified live delivery/);
 });
+test("actual postmerge selected CI failure prevents required qualification and closure until exact corrected check receipt",async()=>{
+ const f=fixture();await f.start();await f.publish();f.decision();await f.observe("merged","merge",merge);
+ const obs=(over={})=>{const x={repositoryId:"101",ref:"refs/heads/main",head:main,tree,currentHead:main,currentTree:tree,workflowId:"verify",runId:"52660164865",runNumber:68,attempt:1,jobId:"162966439096",jobKey:"portable",runnerKind:"github",lane:"standardLinux",state:"completed",conclusion:"failure",executed:true,noRunnerConfirmed:false,providerRequired:true,providerCheckVerified:true,sourceEvidenceUrl:repo+"/commit/"+main,prUrl:null,summary:"Fictional postmerge required check failed",...over};return {...x,evidenceUrl:repo+"/actions/runs/"+x.runId+"/job/"+x.jobId}};
+ const g={...f.g,types:[...f.g.types,"ci.observe"]};
+ await f.report({type:"ci.observe",issueId:undefined,record:obs()},g);assert.equal(presentState(f.state()).commandDeck.progress[0].ciLabel,"CI Remediation Pending");
+ await assert.rejects(f.observe("qualified","qualification",qualification),/CI remediation/);await assert.rejects(f.close(),/CI remediation/);
+ await f.report({type:"ci.observe",issueId:undefined,record:obs({attempt:2,jobId:"162966439097",conclusion:"success"})},g);
+ await f.observe("qualified","qualification",qualification);assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Release Preparation");
+});
 test("typed source preflight verifies actual Git tree bytes and prior Site checkout without credentials or publication",()=>{
  const tmp=mkdtempSync(path.join(os.tmpdir(),"release-fixture-"));try{
  const src=path.join(tmp,"canonical"),dst=path.join(tmp,"site");mkdirSync(src);mkdirSync(dst);
