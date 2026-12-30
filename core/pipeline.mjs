@@ -25,7 +25,7 @@ function select(s,p,i,now,reason){
  if(!compatible(p,i))fail("Issue not eligible for selection",409);
  i.queued=false;i.selectedAt=now;const workstreamId="issue:"+i.id;i.selection={reason,observedAt:now,taskId:i.id,workstreamId};
  s.workstreams??=[];const stream=s.workstreams.find(w=>w.id===workstreamId);const row={id:workstreamId,projectId:p.id,title:i.title,status:"queued",nextStep:"Selected issue; awaiting actual worker start",updatedAt:now,evidenceUrl:i.external?.url??""};if(stream)Object.assign(stream,row);else s.workstreams.push(row);
- queue(p).activeIssueId=i.id;queue(p).activeWorkstreamId=workstreamId;bump(p);fillPending(s,p);
+ queue(p).activeIssueId=i.id;queue(p).activeWorkstreamId=workstreamId;delete queue(p).selectedRelease;bump(p);fillPending(s,p);
 }
 export function autoSelect(s,p,now){
  const q=queue(p);
@@ -146,7 +146,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
   if(i.retirement||!["local","site"].includes(p.identity.provider)||i.status!=="open"||!scopeCurrent(p,i)||queue(p).activeIssueId!==i.id||ownsRun(p.worker)||p.worker?.taskId!==i.id||p.worker?.phase!=="succeeded")fail("Local closure requires exact selected root and terminal success receipt",409);
   requirePMClosure(s,p,i);i.status="closed";i.closedAt=now;i.external.state="closed";i.external.receipt={observedAt:now,source:"local-terminal-receipt",marker:i.id,evidenceUrl:p.worker.terminal.evidenceUrl};i.updatedAt=now;
-  queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);autoSelect(s,p,now);return record(p,i,"Verified local root closed");
+  queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;delete queue(p).selectedRelease;bump(p);autoSelect(s,p,now);return record(p,i,"Verified local root closed");
  }
  if(type==="intake.split"){
   allowed(x,["projectId","issueId","draftRevision","scopes"]);draftExact(i,x);
@@ -379,7 +379,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
    if(ownsRun(p.worker)||p.worker?.taskId!==b.rootIssueId||p.worker?.phase!=="succeeded")fail("Batch closure requires actual terminal success for its one worker",409);
    requirePMClosure(s,p,i,external);i.closedAt=external.receipt.observedAt;i.queued=false;
    if(b.issueIds.every(id=>s.issues.find(v=>v.id===id)?.status==="closed")){
-    queue(p).lastBatch={...b,closedAt:now};delete queue(p).activeBatch;queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);fillPending(s,p);autoSelect(s,p,now);
+    queue(p).lastBatch={...b,closedAt:now};delete queue(p).activeBatch;queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;delete queue(p).selectedRelease;bump(p);fillPending(s,p);autoSelect(s,p,now);
    }
    return {event:record(p,i,"Verified batch member closed; exact combined approval retained",{batchIssueIds:b.issueIds}),receipt:{issueId:i.id,status:i.status,externalId:external.externalId,batchComplete:!queue(p).activeBatch}};
   }
@@ -387,7 +387,7 @@ export function pipelineReport(s,payload,grant,now,uuid){
    const workerComplete=!ownsRun(p.worker)&&p.worker?.taskId===i.id&&p.worker?.phase==="succeeded";
    const adoptedComplete=!ownsRun(p.worker)&&p.worker?.taskId!==i.id&&i.adoption?.ownerConfirmedStopped===true&&i.adoption?.priorWork?.status==="completed"&&i.adoption.priorWork.candidate===external.prHead&&i.adoption.external?.prHead===external.prHead;
    if(!workerComplete&&!adoptedComplete)fail("Selected root requires actual terminal worker success or exact previously qualified adopted candidate",409);
-   requirePMClosure(s,p,i,external);if(adoptedComplete)p.adoptedTerminal={issueId:i.id,candidate:external.prHead,evidenceUrl:i.adoption.priorWork.evidenceUrl,observedAt:now,source:"owner-approved-prior-qualification"};queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;bump(p);
+   requirePMClosure(s,p,i,external);if(adoptedComplete)p.adoptedTerminal={issueId:i.id,candidate:external.prHead,evidenceUrl:i.adoption.priorWork.evidenceUrl,observedAt:now,source:"owner-approved-prior-qualification"};queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;delete queue(p).selectedRelease;bump(p);
   }
   if(i.queued){i.queued=false;bump(p)}delete i.queuePending;fillPending(s,p);
   i.closedAt=external.receipt.observedAt;autoSelect(s,p,now);
@@ -395,4 +395,4 @@ export function pipelineReport(s,payload,grant,now,uuid){
  return {event:record(p,i,"Verified provider issue "+external.state+"; canonical identity retained"),receipt:{issueId:i.id,status:i.status,externalId:external.externalId}};
 }
 
-export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;}
+export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if(r?.releasePlan&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:selected.release?.phase??"awaiting_merge",reason:selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;}
