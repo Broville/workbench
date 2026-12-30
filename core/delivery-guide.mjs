@@ -1,6 +1,6 @@
 // Attributed exact Guide evidence; never creates a review, deployment, or external authority.
 import {APIError} from './state.mjs';
-import {coverageEvidenceFresh} from './guide-link.mjs';
+import {coverageEvidenceFresh,sameCanonicalGuideUrl} from './guide-link.mjs';
 const fail=(m,status=409)=>{throw new APIError(m,status)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
@@ -31,15 +31,15 @@ export function trackGuideCandidate(p,root,external){
  const guideUrl=applicable(p,root,external);if(!guideUrl||p.queueControl?.activeIssueId!==root.id)return null;
  const base={candidate:external.prHead,prUrl:external.prUrl,guideUrl,worker:workerOf(p.worker)};
  const prior=root.guideDelivery;
- if(prior&&Object.entries(base).every(([k,v])=>same(prior[k],v)))return prior;
+ if(prior&&Object.entries(base).every(([k,v])=>(k==='guideUrl'?sameCanonicalGuideUrl(prior[k],v):same(prior[k],v))))return prior;
  root.guideDelivery={...base,trackedGuideLinkRevision:guideRevision(p),status:'pending'};
  return root.guideDelivery;
 }
 function exactContext(s,p,root,input,grant,now){
  if(!applicable(p,root)||!selected(p,root)||!grant.projects?.includes(p.id)||!grant.types?.includes('delivery.guide')||p.worker.reporterId!==grant.id||input.projectId!==p.id||input.issueId!==root.id||input.runId!==p.worker.runId||input.generation!==p.worker.generation||!['running','paused','hold_ready','resume_requested','succeeded'].includes(p.worker.phase))fail('Guide delivery report outside exact selected worker scope',403);
- if(!fresh(input.observedAt,now)||input.candidate!==root.external.prHead||input.prUrl!==root.external.prUrl||!sha(input.candidateTree)||input.guideUrl!==knownGuide(p)||input.guideLinkRevision!==guideRevision(p)||!https(input.evidenceUrl))fail('Fresh exact Guide candidate, canonical link revision, tree and evidence required');
+ if(!fresh(input.observedAt,now)||input.candidate!==root.external.prHead||input.prUrl!==root.external.prUrl||!sha(input.candidateTree)||!sameCanonicalGuideUrl(input.guideUrl,knownGuide(p))||input.guideLinkRevision!==guideRevision(p)||!https(input.evidenceUrl))fail('Fresh exact Guide candidate, canonical link revision, tree and evidence required');
  const members=membership(s,p,root);if(!same(input.batchIssueIds,members.map(x=>x.issueId)))fail('Exact Guide delivery batch membership required');
- const tracked=root.guideDelivery;if(!tracked||tracked.candidate!==input.candidate||tracked.prUrl!==input.prUrl||tracked.guideUrl!==input.guideUrl||!same(tracked.worker,workerOf(p.worker)))fail('Guide candidate must first be tracked from actual PR receipt');
+ const tracked=root.guideDelivery;if(!tracked||tracked.candidate!==input.candidate||tracked.prUrl!==input.prUrl||!sameCanonicalGuideUrl(tracked.guideUrl,input.guideUrl)||!same(tracked.worker,workerOf(p.worker)))fail('Guide candidate must first be tracked from actual PR receipt');
  return {tracked,members};
 }
 function releaseIdentity(root,r){
@@ -56,7 +56,7 @@ function exactCoverage(s,p,c,{source,tree,phase,sourceOnly,deploymentId},now){
  const o=externalGuide(p)?p.guideLink.observation:null;
  const native=nativeGuide(p)&&!externalGuide(p),inventory=p.guide?.inventory;
  const archives=(s.guideRecords||[]).filter(x=>x.projectId===p.id&&x.kind==='release'&&x.complete===true);
- if(!native&&(!bound(p,o)||o.status!=='exists'||o.url!==knownGuide(p)||!['owner_verified','public_verified'].includes(o.access)||!fresh(o.observedAt,now,86400000)))fail('Fresh verified canonical Guide access and coverage required');
+ if(!native&&(!bound(p,o)||o.status!=='exists'||!sameCanonicalGuideUrl(o.url,knownGuide(p))||!['owner_verified','public_verified'].includes(o.access)||!fresh(o.observedAt,now,86400000)))fail('Fresh verified canonical Guide access and coverage required');
  const nativeArchive=native?archives.find(x=>{const a=p.guide.availability?.[c.environment],i=inventory?.environments?.[c.environment];return x.environment===c.environment&&x.key===a?.archiveId&&a.status==='verified'&&a.manifestDigest===x.manifestDigest&&x.manifestDigest===c.guideDigest&&x.version===c.release&&x.guideVersion===c.guideRevision&&x.sourceCommit===source&&i?.status==='observed'&&i.buildId===x.buildId}):null;
  if(native&&!nativeArchive)fail('Native canonical Guide must have an actual matching complete current archive and observed environment');
  const environment=c.environment.toLowerCase();
@@ -95,14 +95,14 @@ export function guideDeliveryReport(s,p,root,input,now,grant){
 export function requireCandidateGuide(s,p,root,candidate,candidateTree,guideUrl,now){
  if(!required(p,root))return null;
  const d=root.guideDelivery,c=d?.candidateProof;
- if(!d||d.status!=='candidate_verified'||!c||c.status!=='verified'||c.candidate!==candidate||c.candidateTree!==candidateTree||c.guideUrl!==guideUrl||guideUrl!==knownGuide(p)||c.prUrl!==root.external.prUrl||c.guideLinkRevision!==guideRevision(p)||!same(c.worker,workerOf(p.worker))||!same(c.members,membership(s,p,root)))fail('Matching complete candidate Guide coverage required before PM Testing');
+ if(!d||d.status!=='candidate_verified'||!c||c.status!=='verified'||c.candidate!==candidate||c.candidateTree!==candidateTree||!sameCanonicalGuideUrl(c.guideUrl,guideUrl)||!sameCanonicalGuideUrl(guideUrl,knownGuide(p))||c.prUrl!==root.external.prUrl||c.guideLinkRevision!==guideRevision(p)||!same(c.worker,workerOf(p.worker))||!same(c.members,membership(s,p,root)))fail('Matching complete candidate Guide coverage required before PM Testing');
  if(now){const {coverageEvidenceUrl,access,nativeArchiveId,...coverage}=c.coverage;exactCoverage(s,p,coverage,{source:candidate,tree:candidateTree,phase:'candidate',sourceOnly:false,deploymentId:null},now);}
  return structuredClone(c);
 }
 export function requireReleaseGuide(s,p,root,r,now){
  if(!required(p,root))return null;
  const d=root.guideDelivery,c=d?.production;
- if(!r?.guideDelivery||r.guideDelivery.candidate!==r.candidate||!same(r.guideDelivery,d?.candidateProof)||d?.status!=='production_verified'||c?.status!=='verified'||c.candidate!==r.candidate||c.candidateTree!==r.releasePlan?.candidateTree||c.guideUrl!==knownGuide(p)||c.guideLinkRevision!==guideRevision(p)||!same(c.members,membership(s,p,root,{closure:true})))fail('Matching verified Production or source-only Guide coverage required before issue closure');
+ if(!r?.guideDelivery||r.guideDelivery.candidate!==r.candidate||!same(r.guideDelivery,d?.candidateProof)||d?.status!=='production_verified'||c?.status!=='verified'||c.candidate!==r.candidate||c.candidateTree!==r.releasePlan?.candidateTree||!sameCanonicalGuideUrl(c.guideUrl,knownGuide(p))||c.guideLinkRevision!==guideRevision(p)||!same(c.members,membership(s,p,root,{closure:true})))fail('Matching verified Production or source-only Guide coverage required before issue closure');
  const a=releaseIdentity(root,r);if(c.coverage.source!==a.source||c.coverage.tree!==a.tree||(!a.sourceOnly&&c.coverage.deploymentId!==a.deploymentId))fail('Guide release must match exact verified deployment');
  if(now){const {coverageEvidenceUrl,access,nativeArchiveId,...coverage}=c.coverage;exactCoverage(s,p,coverage,{...a,phase:'production'},now);}
  return structuredClone(c);

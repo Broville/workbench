@@ -23,3 +23,9 @@ test('expired independent Production evidence is retained only as historical rat
  assert.ok(records.some(x=>x.environment==='Production'&&x.status==='historical'));
  assert.ok(!records.some(x=>x.environment==='Production'&&x.status==='current'));
 });
+test('equivalent canonical HTTPS root slash keeps existing Guide identity; changed path or query still conflicts',()=>{
+ const make=(url,expectedRevision=1)=>({type:'guide.link',reportId:'canonical-url-'+expectedRevision,projectId:'p',expectedRevision,observedAt:now,record:{...base,status:'exists',url,access:'owner_verified',reason:'Verified exact equivalent URL spelling',evidenceUrl:guide,coverage:[coverage('Canary','new-canary')]}});
+ const p=project();observeGuide(p,make(guide+'/'),now);assert.equal(p.guideLink.revision,2);
+ assert.ok(guideLinkProjection(p,now).coverage.some(x=>x.source==='old-prod'&&x.status==='current'));
+ for(const wrong of [guide+'/other',guide+'/?release=changed','https://other.example.test','https://owner@guide.example.test/'])assert.throws(()=>observeGuide(p,make(wrong,2),now),/canonical Guide URL|Verified canonical URL/);
+});
