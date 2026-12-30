@@ -494,34 +494,34 @@ struct CaptureDetail:View{
     }
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            HStack{Text("New Note").font(.headline);Spacer();ButtonP(title:"Request Issue",disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
+            HStack{Text("New Note").font(.headline);Spacer();NoteIconAction(title:"Request Issue",name:"request-issue",prominent:true,disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
             Card{
                 VStack(alignment:.leading,spacing:12){
                     if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:100,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
                     else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:105).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
-                    NativeAttachmentPicker(m:m,draft:attachments)
+                    NativeAttachmentPicker(m:m,draft:attachments,noteRaster:true)
                     HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer()
-                        ButtonP(title:"Save Note",icon:"checkmark",prominent:true,disabled:!m.writable || text.count>4000 || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){
+                        NoteIconAction(title:"Save Note",name:"save",prominent:true,disabled:!m.writable || text.count>4000 || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){
                             Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();archiveOpen=false}}
                         }
                     }
                 }
             }
-            HStack{Text("Notes").font(.system(size:20,weight:.semibold));Spacer();Picker("Notes View",selection:$archiveOpen){Text("Active").tag(false);Text("Archive").tag(true)}.pickerStyle(.segmented).labelsHidden().frame(width:175).accessibilityLabel("Notes View")}
+            HStack{Text(archiveOpen ? "Archived Notes":"Notes").font(.system(size:20,weight:.semibold));Spacer();NoteIconAction(title:archiveOpen ? "Notes":"Archive",name:archiveOpen ? "notes":"archive"){archiveOpen.toggle()}}
             if entries.isEmpty{Text(archiveOpen ? "No Archived Notes":"No Notes Yet").small()}
             ForEach(entries){note in Card{VStack(alignment:.leading,spacing:10){
                 if !note.text.isEmpty{Text(note.text).font(.system(size:15)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)}
                 Text(m.projectName(note.projectId)+" · "+(note.channel ?? "workbench")+" · "+Stamp.display(note.updatedAt ?? note.createdAt)).small()
-                ForEach((m.state.artifactBindings ?? []).filter{(note.artifactIds ?? []).contains($0.id)}){binding in AttachmentThumbnail(m:m,meta:binding)}
+                ForEach((m.state.artifactBindings ?? []).filter{(note.artifactIds ?? []).contains($0.id)}){binding in AttachmentThumbnail(m:m,meta:binding,noteRaster:true)}
                 if referenced(note){Text("This note retains attachments or issue evidence. Archive it instead of deleting.").caption()}
                 HStack(spacing:7){
-                    if archiveOpen{ButtonP(title:"Restore",disabled:!m.writable){change(note,mode:"restore")}}
+                    if archiveOpen{NoteIconAction(title:"Restore",name:"restore",disabled:!m.writable){change(note,mode:"restore")}}
                     else{
-                        ButtonP(title:"Edit",disabled:!m.writable){begin(note,mode:"edit")}
-                        ButtonP(title:"Archive",disabled:!m.writable){change(note,mode:"archive")}
-                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){ButtonP(title:"Request Issue",disabled:!m.writable){sourceCapture=note;requestIssue=true}}
+                        NoteIconAction(title:"Edit",name:"edit",disabled:!m.writable){begin(note,mode:"edit")}
+                        NoteIconAction(title:"Archive",name:"archive",disabled:!m.writable){change(note,mode:"archive")}
+                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){NoteIconAction(title:"Request Issue",name:"request-issue",disabled:!m.writable){sourceCapture=note;requestIssue=true}}
                     }
-                    Spacer();ButtonP(title:"Delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")}
+                    NoteIconAction(title:"Delete",name:"delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")};Spacer()
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)}}
             Text(m.message).caption().accessibilityLabel("Note Action Status: "+m.message)

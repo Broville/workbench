@@ -18,6 +18,9 @@ cp ../web/assets/workshop-send.png build/Workbench.app/Contents/Resources/
 for n in command-deck projects issues review workshops activity; do
   cp "../web/assets/nav-${n}.png" build/Workbench.app/Contents/Resources/
 done
+for n in save edit archive restore request-issue delete notes download paperclip; do
+  cp "../web/assets/action-${n}.png" build/Workbench.app/Contents/Resources/
+done
 # Qualification builds remain ad-hoc and intentionally cannot enable native
 # distribution. Only an explicitly authorized distribution invocation may
 # supply an existing Apple Developer ID and pinned public manifest key.

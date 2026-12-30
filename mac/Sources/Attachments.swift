@@ -133,12 +133,13 @@ struct NativeAttachmentPicker:View{
     @ObservedObject var draft:NativeAttachmentDraft
     var imagesOnly=false
     var title="Attachments (Optional)"
+    var noteRaster=false
     @State private var showing=false
     @State private var targeted=false
     var types:[UTType]{imagesOnly ? [.png,.jpeg]:[.png,.jpeg,.pdf,.plainText,.commaSeparatedText,UTType(filenameExtension:"md") ?? .plainText]}
     var body:some View{VStack(alignment:.leading,spacing:7){
         Text(title).font(.system(size:13,weight:.semibold))
-        HStack{ButtonP(title:"Choose Files",icon:"paperclip",disabled:draft.started || draft.busy || !m.writable){showing=true}
+        HStack{if noteRaster{NoteIconAction(title:"Choose Files",name:"paperclip",disabled:draft.started || draft.busy || !m.writable){showing=true}}else{ButtonP(title:"Choose Files",icon:"paperclip",disabled:draft.started || draft.busy || !m.writable){showing=true}}
             ButtonP(title:"Paste",disabled:draft.started || draft.busy || !m.writable){do{draft.add(try nativePasteFiles(.general,imagesOnly:imagesOnly))}catch{draft.message=error.localizedDescription}}
             Text("Drop files here").caption();Spacer()}.padding(7).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(targeted ? P.accent:P.stroke,style:StrokeStyle(lineWidth:1,dash:[4,3])))
             .onDrop(of:[UTType.fileURL,UTType.png,UTType.jpeg],isTargeted:$targeted){providers in guard !draft.started,!draft.busy,m.writable else{return false};Task{for provider in providers.prefix(5){do{draft.add([try await nativeDropFile(provider,imagesOnly:imagesOnly)])}catch{draft.message=error.localizedDescription}}};return true}
@@ -158,6 +159,7 @@ struct AttachmentThumbnail:View{
     @ObservedObject var m:WorkbenchStore
     let meta:PrivateArtifactBinding
     var large=false
+    var noteRaster=false
     @State var image:NSImage?
     @State var detail=false
     @State var message=""
@@ -165,14 +167,14 @@ struct AttachmentThumbnail:View{
     @ViewBuilder var thumbnail:some View{
         Button{detail=true}label:{
             if let image{Image(nsImage:image).resizable().scaledToFit().frame(minHeight:large ? 130:44,maxHeight:large ? 220:54).frame(maxWidth:large ? .infinity:82)}
-            else{Image(systemName:"photo").frame(width:82,height:54)}
+            else if noteRaster{NavigationRaster(name:"action-paperclip").frame(width:82,height:54)}else{Image(systemName:"photo").frame(width:82,height:54)}
         }.buttonStyle(.plain).disabled(!available).accessibilityLabel("Preview "+meta.name).help("Preview "+meta.name)
     }
     var body:some View{VStack(alignment:.leading){
         if large && nativeRaster(meta.mime){thumbnail}
         HStack{if !large && nativeRaster(meta.mime){thumbnail}
             VStack(alignment:.leading){Text(meta.name).small().lineLimit(2);Text("\(max(1,meta.size/1024)) KiB").caption()};Spacer()
-            Button{Task{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}}label:{Image(systemName:"arrow.down.to.line").frame(width:44,height:44)}.buttonStyle(.plain).disabled(!available).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
+            Button{Task{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}}label:{Group{if noteRaster{NavigationRaster(name:"action-download")}else{Image(systemName:"arrow.down.to.line")}}.frame(width:44,height:44)}.buttonStyle(.plain).disabled(!available).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
         }
         if !message.isEmpty{Text(message).caption()}
     }.task(id:meta.id){if nativeRaster(meta.mime),!m.fixture,let c=try? m.client(),let bytes=try? await c.privateArtifact(meta){image=NSImage(data:bytes)}}.sheet(isPresented:$detail){AttachmentPreviewSheet(m:m,meta:meta)}}
