@@ -3,6 +3,14 @@ const fail=(m,s=400)=>{throw new APIError(m,s)};
 const valid=(v,max=2048)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
 const exact=(o,fields)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).every(k=>fields.includes(k));
 const url=v=>{try{const u=new URL(v);return valid(v)&&u.protocol==="https:"&&!u.username&&!u.password}catch{return false}};
+// The PM link parser serializes HTTPS with URL.href (including an origin-root slash).
+// Compare that same canonical identity, not only its original spelling. Exact
+// relative native Guide routes stay exact; distinct paths, queries and origins do not.
+export function sameCanonicalGuideUrl(a,b){
+ if(!valid(a)||!valid(b))return false;
+ if(a===b&&/^\/field-guide\/index\.html\?project=[^&?#]+$/.test(a))return true;
+ return url(a)&&url(b)&&new URL(a).href===new URL(b).href;
+}
 const sameIdentity=(a,b)=>a&&b&&a.provider===b.provider&&a.externalId===b.externalId;
 const fresh=(value,now,ttl=86400000)=>Number.isFinite(Date.parse(value))&&Date.parse(value)<=Date.parse(now)+60000&&Date.parse(now)-Date.parse(value)<=ttl;
 const localGuide=p=>Boolean(p.guide?.environments?.length);
@@ -55,7 +63,7 @@ export function observeGuide(p,q,now){
  if(r.status==="exists"){
   if(!url(r.url)||!["owner_verified","public_verified"].includes(r.access)||!Array.isArray(r.coverage)||!r.coverage.length||r.coverage.length>20||r.coverage.some(c=>!exact(c,["environment","release","source","status","evidenceUrl","tree","deploymentId","guideRevision","guideDigest"])||!valid(c.environment,100)||!valid(c.release,150)||!valid(c.source,300)||!["current","historical","candidate","unverified"].includes(c.status)||!url(c.evidenceUrl)||(["tree","deploymentId","guideRevision","guideDigest"].some(k=>c[k]!==undefined)&&(!/^[a-f0-9]{40}$/.test(c.tree||"")||!valid(c.guideRevision,150)||!/^[a-f0-9]{64}$/.test(c.guideDigest||"")||c.deploymentId!==undefined&&!valid(c.deploymentId,200)))))fail("Verified canonical URL, access and explicit release coverage required");
   if(new Set(r.coverage.map(c=>JSON.stringify([c.environment,c.release,c.source]))).size!==r.coverage.length)fail("Duplicate Guide release coverage");
-  if(bound(p,prior?.known)&&prior.known.url!==r.url)fail("Existing canonical Guide URL cannot be replaced without resolving its identity",409);
+  if(bound(p,prior?.known)&&!sameCanonicalGuideUrl(prior.known.url,r.url))fail("Existing canonical Guide URL cannot be replaced without resolving its identity",409);
   const matching=prior?.request?.status==="pending"&&bound(p,prior.request);
   if(matching&&r.requestId!==prior.request.id)fail("Exact pending creation request must be reconciled",409);
  }else{
