@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {STATUS_CATALOG,projectStatus,issueStatus} from "../core/status-catalog.mjs";
 import {presentState} from "../core/status.mjs";
-const now="2026-01-01T00:00:00Z", p={id:"p",status:"active",queueControl:{activeIssueId:"i",selectedPMStatus:null}}, i={id:"i",projectId:"p",status:"open",queued:false}, d={id:"d",projectId:"p",status:"draft"}; 
+const now="2026-01-01T00:00:00Z", p={id:"p",status:"active",queueControl:{activeIssueId:"i",selectedPMStatus:null}}, i={id:"i",projectId:"p",status:"open",queued:false}, d={id:"d",projectId:"p",status:"draft"};
 function state(project=p,issues=[i,d]){return {projects:[project],issues,workstreams:[],reviews:[],pmReviews:[],questions:[],events:[]}}
 const status=({project=p,issues=[i,d]}={})=>projectStatus(state(project,issues),project,now,true).label;
 const worker={taskId:"i",runId:"r",generation:1,phase:"running",lastHeartbeatAt:now,leaseExpiresAt:"2026-01-01T00:05:00Z"};
