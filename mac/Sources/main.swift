@@ -71,6 +71,13 @@ import UniformTypeIdentifiers
     verify(jwtClient.request(URL(string:"https://example.com/image.png")!).value(forHTTPHeaderField:"Cf-Access-Token")==nil,"Access token never crosses origin")
     verify(ep.media("/assets/map.png")?.absoluteString=="http://127.0.0.1:8765/assets/map.png","same-origin media")
     verify(ep.media("file:///private/file")==nil && ep.media("javascript:alert(1)")==nil,"unsafe media blocked")
+    let managed=try! APIEndpoint("https://fictional-workbench.example.chatgpt.site")
+    verify(managed.isManagedChatGPTSite && managed.managedSiteBrowserOrigin?.absoluteString=="https://fictional-workbench.example.chatgpt.site","known managed Sites offer only exact HTTPS browser origin")
+    verify((try? APIEndpoint("https://fictional-workbench.example.chatgpt.site:9443").managedSiteBrowserOrigin)==nil,"nonstandard managed port never opened")
+    verify((try! APIEndpoint("https://chatgpt.site.example.test")).isManagedChatGPTSite==false,"managed domain boundary is not a substring match")
+    let managedClient=APIClient(base:managed,token:"dummy.header.signature"),managedRequest=managedClient.request(managed.endpoint("state"))
+    verify(managedRequest.value(forHTTPHeaderField:"Cf-Access-Token")==nil && managedRequest.value(forHTTPHeaderField:"Authorization")==nil && managedRequest.value(forHTTPHeaderField:"OAI-Sites-Authorization")==nil,"no credential sent to managed Site")
+    verify((try? AccessJWT.origin(managed.url.absoluteString))==nil,"managed Sites never invoke Cloudflare sign-in")
     let encoded=try! JSONEncoder().encode(Fixtures.state)
     verify(try! JSONDecoder().decode(WorkbenchState.self,from:encoded)==Fixtures.state,"contract roundtrip")
     let m=WorkbenchStore(fixture:true)
@@ -151,6 +158,7 @@ import UniformTypeIdentifiers
     if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
     if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
+    let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -194,6 +202,12 @@ import UniformTypeIdentifiers
     let m=WorkbenchStore()
     await m.configure(base,"")
     verify(m.writable && !m.state.projects.isEmpty,"actual service state GET")
+    let safe=WorkbenchStore();await safe.configure("https://fictional-workbench.example.chatgpt.site","fictional-secret-never-sent")
+    verify(!safe.writable && safe.link == .failed && safe.token.isEmpty && safe.state.projects.isEmpty && safe.message.contains("browser sign-in"),"native managed Site connection fails closed without stale data or credentials")
+    let managedClient=APIClient(base:try! APIEndpoint("https://fictional-workbench.example.chatgpt.site"),token:"fictional-secret-never-sent")
+    do{_ = try await managedClient.fetch();verify(false,"managed Site transport must reject before network")}catch{verify(error.localizedDescription.contains("browser sign-in"),"managed Site transport reports supported boundary")}
+    await safe.configure(base,"");verify(safe.writable && safe.state.projects.map(\.id)==m.state.projects.map(\.id),"native reconnect to supported local shared API remains functional")
+
     let ciProject=m.state.projects.first(where:{$0.identity != nil})!
     let originalCI=ciProject.ciPolicy ?? CIProjectPolicy()
     var ci=originalCI;ci.standardLinux.priority="local";ci.compatibility.macos.required=true;ci.compatibility.macos.local=false;ci.compatibility.windows.required=true;ci.compatibility.windows.github=false;ci.compatibility.windows.local=false

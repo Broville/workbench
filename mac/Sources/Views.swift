@@ -538,10 +538,17 @@ struct ConnectionSheet:View{
     @State var connecting=false
     @State var initialized=false
     @State var boundBase=""
+    var managedSite:APIEndpoint?{guard let ep=try? APIEndpoint(base),ep.isManagedChatGPTSite else{return nil};return ep}
     var canUseCloudflare:Bool{(try? AccessJWT.origin(base)) != nil}
     var installed:Bool{AccessLogin.installed() != nil}
-    var body:some View{SheetShell(title:"Connect to Workbench",help:"Choose your service. Cloudflare sign-in opens the official browser flow only when you click the button."){
+    var body:some View{SheetShell(title:"Connect to Workbench",help:"Choose your service. Native access requires a supported authenticated Workbench API."){
         TextField("Base URL",text:$base).textFieldStyle(.roundedBorder).disabled(signingIn || connecting)
+        if let site=managedSite{
+            Text("ChatGPT Site — Browser Access Only").font(.system(size:16,weight:.semibold))
+            Text(APIError.siteBrowserOnly.localizedDescription).small()
+            Text("Opening the existing Site does not connect this native client or copy any records. Cloudflare and manual tokens cannot establish its owner identity.").caption()
+            HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Open Existing Site",icon:"arrow.up.right.square",prominent:true,disabled:site.managedSiteBrowserOrigin==nil){if let url=site.managedSiteBrowserOrigin{m.openURL(url.absoluteString)}}}
+        }else{
         HStack(spacing:10){
             ButtonP(title:signingIn ? "Waiting for browser…":"Sign in with Cloudflare",icon:"lock.shield",prominent:true,disabled:!canUseCloudflare || !installed || signingIn || connecting || m.busy){signIn()}
             if signingIn {ButtonP(title:"Cancel sign-in"){cancelLogin()}}
@@ -558,9 +565,11 @@ struct ConnectionSheet:View{
             Spacer()
             ButtonP(title:"Connect manually",prominent:true,disabled:m.busy || signingIn || connecting){connect()}
         }
-    }.onAppear{base=m.baseURL;boundBase=m.baseURL;token=m.token;initialized=true}
+        }
+    }.onAppear{base=m.baseURL;boundBase=m.baseURL;token=managedSite==nil ? m.token:"";initialized=true}
       .onChange(of:base){old,new in
           guard initialized else{return}
+          if managedSite != nil{token="";boundBase=new;return}
           if let a=try? APIEndpoint(boundBase),let b=try? APIEndpoint(new),a.sameOrigin(b.url){boundBase=new;return}
           token="";boundBase=new
       }
@@ -589,7 +598,7 @@ struct ConnectionSheet:View{
         login?.cancel();loginTask?.cancel();login=nil;loginTask=nil;signingIn=false
     }
     func connect(){
-        do{_ = try APIEndpoint(base);connecting=true;validation=""
+        do{let ep=try APIEndpoint(base);try ep.requireNativeSupport();connecting=true;validation=""
             Task{@MainActor in await m.configure(base,token);connecting=false
                 if m.link == .connected{dismiss()}else{validation="Could not connect. Check the service address and token."}
             }

@@ -90,7 +90,7 @@ enum Stamp {
     static func display(_ s:String)->String {guard let d=parse(s) else{return s};return d.formatted(date:.abbreviated,time:.shortened)}
 }
 enum APIError:LocalizedError {
-    case invalidURL,invalidResponse,conflict(Int?,String?),http(Int,String),unsupported,tooLarge
+    case invalidURL,invalidResponse,conflict(Int?,String?),http(Int,String),unsupported,tooLarge,siteBrowserOnly
     var errorDescription:String? {switch self {
         case .invalidURL:return "Use an HTTPS base URL or an HTTP loopback address. No credentials, query, or fragment in the URL."
         case .invalidResponse:return "The Workbench service returned an invalid response."
@@ -98,6 +98,7 @@ enum APIError:LocalizedError {
         case .http(let code,let message):return "HTTP \(code): \(message)"
         case .unsupported:return "This server schema is not supported by this app."
         case .tooLarge:return "Response exceeds the local safety limit."
+        case .siteBrowserOnly:return "ChatGPT Sites currently require browser sign-in. Native owner authentication to this Site is not available. Open the existing Workbench in your browser; no native connection has been made."
     }}
 }
 struct APIEndpoint:Equatable {
@@ -108,6 +109,13 @@ struct APIEndpoint:Equatable {
         parts.path=parts.path.trimmingCharacters(in:CharacterSet(charactersIn:"/")).isEmpty ? "" : "/"+parts.path.trimmingCharacters(in:CharacterSet(charactersIn:"/"))
         guard let url=parts.url else{throw APIError.invalidURL};self.url=url
     }
+    var isManagedChatGPTSite:Bool{url.host?.lowercased().hasSuffix(".chatgpt.site")==true || url.host?.lowercased()=="chatgpt.site"}
+    var managedSiteBrowserOrigin:URL?{
+        guard isManagedChatGPTSite,url.scheme?.lowercased()=="https",url.port == nil || url.port==443,
+              var c=URLComponents(url:url,resolvingAgainstBaseURL:false) else{return nil}
+        c.path="";c.query=nil;c.fragment=nil;return c.url
+    }
+    func requireNativeSupport()throws{if isManagedChatGPTSite{throw APIError.siteBrowserOnly}}
     func endpoint(_ name:String)->URL{url.appendingPathComponent("api").appendingPathComponent(name)}
     func sameOrigin(_ other:URL)->Bool {
         func port(_ u:URL)->Int {u.port ?? (u.scheme=="https" ? 443:80)}
@@ -132,7 +140,7 @@ struct APIClient {
     func request(_ url:URL,method:String="GET",body:Data?=nil,authenticated:Bool=true)->URLRequest{
         var r=URLRequest(url:url);r.httpMethod=method;r.setValue("application/json",forHTTPHeaderField:"Accept")
         if body != nil{r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=body}
-        if authenticated && base.sameOrigin(url) && !token.isEmpty{
+        if authenticated && !base.isManagedChatGPTSite && base.sameOrigin(url) && !token.isEmpty{
             if AccessJWT.looksValid(token){r.setValue(token,forHTTPHeaderField:"Cf-Access-Token")}
             else{r.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")}
         }
@@ -145,6 +153,7 @@ struct APIClient {
         return try await decode(request(base.endpoint("actions"),method:"POST",body:data))
     }
     func decode(_ r:URLRequest)async throws->WorkbenchState{
+        try base.requireNativeSupport()
         let (data,res)=try await session.data(for:r)
         guard let h=res as? HTTPURLResponse else{throw APIError.invalidResponse}
         guard data.count<=8*1024*1024 else{throw APIError.tooLarge}
@@ -158,6 +167,7 @@ struct APIClient {
         return state
     }
     func image(_ raw:String) async throws->Data {
+        try base.requireNativeSupport()
         guard let url=base.media(raw) else{throw APIError.invalidURL}
         var r=request(url,authenticated:base.sameOrigin(url));r.setValue("image/*",forHTTPHeaderField:"Accept")
         let (data,res)=try await session.data(for:r)

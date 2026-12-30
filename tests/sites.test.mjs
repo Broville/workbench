@@ -18,6 +18,12 @@ test("private hosted adapter owner identity pin, real scoped MCP lifecycle and a
  try{
   assert.equal((await call("/api/state",undefined,"anon")).status,403);
   assert.equal((await call("/api/state",undefined,"wrong")).status,403);
+  // This simulates the Worker receiving an ordinary API credential but no
+  // platform-authenticated visitor. It must never treat a service token as owner.
+  const serviceOnly=await worker.fetch(new Request(base+"/api/state",{headers:{Authorization:"Bearer fictional-service-only"}}),{DB:db});
+  assert.equal(serviceOnly.status,403);
+  const serviceWrite=await worker.fetch(new Request(base+"/api/actions",{method:"POST",headers:{Authorization:"Bearer fictional-service-only","content-type":"application/json",origin:base},body:JSON.stringify({revision:0,type:"capture.create",payload:{text:"Must not write"}})}),{DB:db});
+  assert.equal(serviceWrite.status,403);
   assert.equal((await call("/api/site/provenance")).status,200);
   assert.equal((await get()).projects.length,0);
   assert.equal((await call("/api/state",undefined,"other")).status,403);

@@ -27,6 +27,7 @@ struct GuideProjection:Codable {
 struct NativeAdapterObservation:Codable,Equatable {let kind:String;let status:String;let effectiveStatus:String;let reason:String}
 extension APIClient {
     func guide(_ project:String,archive:String?=nil)async throws->GuideProjection{
+        try base.requireNativeSupport()
         var comps=URLComponents(url:base.endpoint("guides").appendingPathComponent(project),resolvingAgainstBaseURL:false)!
         if let archive=archive{comps.queryItems=[URLQueryItem(name:"archive",value:archive)]}
         guard let url=comps.url else{throw APIError.invalidURL}

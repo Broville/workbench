@@ -10,6 +10,7 @@ enum AccessJWT {
     }
     static func origin(_ base:String)throws->URL{
         let endpoint=try APIEndpoint(base)
+        try endpoint.requireNativeSupport()
         guard var c=URLComponents(url:endpoint.url,resolvingAgainstBaseURL:false),c.scheme?.lowercased()=="https",let host=c.host,!host.isEmpty else{throw AccessLoginError.httpsRequired}
         c.path="";c.query=nil;c.fragment=nil
         guard let origin=c.url else{throw AccessLoginError.httpsRequired};return origin
