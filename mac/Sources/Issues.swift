@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+func replacementIssueLabel(_ i:ManagedIssue)->(short:String,full:String){let ref=i.external?.provider=="github" && i.external?.number != nil ? "#"+String(i.external!.number!):(i.displayId ?? i.id);let title=i.title;return (ref+" — "+(title.count>38 ? String(title.prefix(38)).trimmingCharacters(in:.whitespaces)+"…":title),ref+" — "+title)}
 struct IssueOperation:Identifiable {let id:String;let issue:ManagedIssue;let mode:String}
 func issueStatus(_ s:String)->String{switch s{case "adoption_pending":return "Awaiting Existing Issue Verification";case "draft":return "Issue Draft Approval";case "changes_requested":return "Changes Requested";case "approved":return "Approved · Awaiting Adapter";case "verification_pending":return "Verification Pending";case "open":return "Open";case "closed":return "Closed";case "retired":return "Retired · Not Planned";default:return "Superseded"}}
 struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.leading,spacing:8){NativeMarkdown(raw:bodyText);CopyMarkdown(value:bodyText)}}}
@@ -118,7 +119,7 @@ struct RetireIssueSheet:View{
         Text(i.title).font(.headline);Text("Draft Revision "+String(i.draftRevision)).caption()
         Text(workerDescription).small()
         TextField("Reason",text:$reason)
-        Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in Text(v.title).tag(v.id)}}
+        Picker("Replacement Issue (Optional)",selection:$replacement){Text("No Replacement").tag("");ForEach(candidates){v in let label=replacementIssueLabel(v);Text(label.short).accessibilityLabel(label.full).help(label.full).tag(v.id)}}
         Toggle("Confirm this exact issue should be retired",isOn:$confirm)
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Approve Retirement",prominent:true,disabled:!canApprove){Task{await submitRetirement()}}}
     }}

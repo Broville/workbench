@@ -288,13 +288,14 @@ function issueDraftDialog(i,mode){
  else if(mode==='split')dialog('Split Draft',[field('Separate Scopes',area('scopes','',true,'One distinct scope per line (2–8)',10000))],'intake.split',f=>({...base,scopes:f.get('scopes').split(/\r?\n/).filter(v=>v.trim()).map(v=>({title:v.trim().slice(0,160),body:v.trim()}))}),'Prepare Drafts');
  else {const picker=attachmentPicker({scope:()=>({projectId:i.projectId,kind:'issue_draft',sourceId:i.id+':'+i.draftRevision})});dialog('Revise Draft',[field('Title',input('title',i.title,true,'','text',160)),field('Body',area('body',i.body,true,'',12000)),picker.root],'issue.revise',async f=>({...base,title:f.get('title'),body:f.get('body'),artifactIds:(await sealPickers([picker]))[0].map(x=>x.id)}),'Save Revision',[picker]);}
 }
+function replacementIssueLabel(i){const ref=i.external?.provider==='github'&&i.external.number?`#${i.external.number}`:(i.displayId||i.id);const chars=Array.from(i.title);return {full:ref+' — '+i.title,short:ref+' — '+(chars.length>38?chars.slice(0,38).join('').trimEnd()+'…':i.title)};}
 function retireIssueDialog(p,i){
  const q=p.queueControl,w=p.worker?.taskId===i.id?p.worker:null,binding=w?{taskId:w.taskId,runId:w.runId,generation:w.generation,phase:w.phase,checkpointId:w.checkpoint?.id??null}:null;
  const candidates=(data.issues||[]).filter(v=>v.projectId===p.id&&v.id!==i.id&&v.status==='open'&&v.queued&&v.approval);
  dialog('Retire Selected Root',[el('h3',{text:i.title}),el('p',{class:'row-meta',text:p.name+' · Draft Revision '+i.draftRevision+' · '+(i.external?.number?'GitHub Issue #'+i.external.number:i.external?.provider||'Local Issue')}),
  el('p',{text:w?'Worker: '+w.phase+' · Generation '+w.generation+' · Checkpoint '+(w.checkpoint?.id||'None'):'No worker has started this root.'}),
  el('p',{class:'fineprint',text:'Retirement is Not Planned, not PM success. The current root stays selected until any retained worker stops and the actual provider closure is verified. No merge, release, or delete authority.'}),
- field('Reason',area('reason','',true,'Why is this work being retired?',1200)),field('Replacement Issue (Optional)',el('select',{name:'replacementIssueId'},el('option',{value:'',text:'No Replacement'}),candidates.map(v=>el('option',{value:v.id,text:v.title})))),
+ field('Reason',area('reason','',true,'Why is this work being retired?',1200)),field('Replacement Issue (Optional)',el('select',{name:'replacementIssueId'},el('option',{value:'',text:'No Replacement'}),candidates.map(v=>{const l=replacementIssueLabel(v);return el('option',{value:v.id,text:l.short,title:l.full,'aria-label':l.full})}))),
  el('label',{},el('input',{type:'checkbox',name:'confirmRetirement',required:true}),'I confirm this exact selected issue should be retired.')],'issue.retire',f=>({projectId:p.id,issueId:i.id,draftRevision:i.draftRevision,queueRevision:q.revision,externalId:i.external.externalId,worker:binding,reason:f.get('reason'),replacementIssueId:f.get('replacementIssueId')||null,confirmRetirement:f.has('confirmRetirement')}),'Approve Retirement');
 }
 function issueQueueAction(p,i,action){
