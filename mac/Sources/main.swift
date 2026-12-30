@@ -36,12 +36,15 @@ import UniformTypeIdentifiers
     hosting.cacheDisplay(in:hosting.bounds,to:rep)
     guard let data=rep.representation(using:.png,properties:[:]),rep.pixelsWide>=Int(w),rep.pixelsHigh>=Int(h) else{fatalError("Native hosting proof raster invalid")}
     var sampled=Set<String>()
-    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/30)){
-        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/30)){
+    // Sparse, text-first sheets may have no foreground pixels on a coarse
+    // 30x30 lattice. Sample dense pixels of the actual hosted raster; retain
+    // the same color-diversity threshold rather than accept a blank image.
+    for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/160)){
+        for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/160)){
             if let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){sampled.insert("\(Int(c.redComponent*31)),\(Int(c.greenComponent*31)),\(Int(c.blueComponent*31))")}
         }
     }
-    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster")
+    verify(sampled.count>12,"Native HostingView capture is not a blank or uniform raster: \(name) (\(sampled.count) color buckets)")
     writeProof(data,name)
     print("Rendered actual NSHostingView \(name) • \(rep.pixelsWide)×\(rep.pixelsHigh)")
     window.orderOut(nil);window.contentView=nil;window.close()
