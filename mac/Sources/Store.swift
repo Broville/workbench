@@ -89,6 +89,10 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func selectWorkshop(_ id:String){if historicalReference(id) != nil && !(state.workshopSessions ?? []).contains(where:{$0.id==id}){selectHistory(id);return};projectLayerOpen=false;reviewLayerOpen=true;section = .workshops;selected=id}
     func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
     func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
+    func reopenCurrentDraft(_ id:String,previousRevision:Int){
+        guard state.issues?.contains(where:{$0.id==id && $0.status=="draft" && $0.draftRevision==previousRevision+1})==true else{return}
+        selectReview(id)
+    }
     func client()throws->APIClient{let ep=try APIEndpoint(baseURL);try ep.requireNativeSupport();return APIClient(base:ep,token:token,session:session)}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}

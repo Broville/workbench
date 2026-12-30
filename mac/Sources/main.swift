@@ -358,8 +358,18 @@ import UniformTypeIdentifiers
         guard let i=(m.state.issues ?? []).first(where:{$0.requestId=="workbench:"+source}) else{fatalError("missing prepared draft")}
         let feedback=await m.write("issue.feedback",["projectId":pi,"issueId":i.id,"draftRevision":1,"feedback":"Fictional revision"])
         verify(feedback && (m.state.issues ?? []).first{$0.id==i.id}?.status=="changes_requested","native actionable draft feedback")
-        let revised=await m.write("issue.revise",["projectId":pi,"issueId":i.id,"draftRevision":1,"title":"Native Revised Scope","body":"Native fictional exact revised body"])
+        m.selectReview(i.id)
+        guard let history=m.historicalReference(i.id) else{fatalError("Native changes-requested history missing")}
+        verify(m.section == .activity && m.selected==history.id && history.revision==1,"native feedback snapshot remains read-only Activity")
+        m.selectIssues(pi)
+        guard let guardToken=m.guardFor("issue.revise",["projectId":pi,"issueId":i.id]) else{fatalError("Native Issue Library exact revise guard missing")}
+        let revised=await m.write("issue.revise",["projectId":pi,"issueId":i.id,"draftRevision":1,"title":"Native Revised Scope","body":"Native fictional exact revised body"],precondition:guardToken)
         verify(revised && (m.state.issues ?? []).first{$0.id==i.id}?.draftRevision==2,"native revision fence")
+        m.reopenCurrentDraft(i.id,previousRevision:1)
+        verify(m.section == .reviews && m.selected==i.id && m.reviewLayerOpen && m.reviewAttention.contains(where:{$0.targetId==i.id}),"native Issue Library revision reopens only fresh pending approval")
+        m.selectHistory(history.id)
+        verify(m.section == .activity && m.selected==history.id && m.historicalReference(history.id)?.revision==1,"native old draft history remains immutable after revision")
+        m.reopenCurrentDraft(i.id,previousRevision:1)
         let approved=await m.write("issue.approve",["projectId":pi,"issueId":i.id,"draftRevision":2,"title":"Native Revised Scope","body":"Native fictional exact revised body"])
         verify(approved && (m.state.issues ?? []).first{$0.id==i.id}?.queued==true && (m.state.issues ?? []).first{$0.id==i.id}?.external?.number==nil,"native exact PM draft approval and local materialization")
         let qrev=m.state.projects.first{$0.id==pi}!.queueControl!.revision
