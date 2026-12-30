@@ -15,5 +15,33 @@ if [[ -f ../web/assets/workbench-icon.png ]]; then
   iconutil -c icns build/Workbench.iconset -o build/Workbench.app/Contents/Resources/Workbench.icns
 fi
 cp ../web/assets/workshop-send.png build/Workbench.app/Contents/Resources/
-codesign --force --sign - --identifier org.workbench.native build/Workbench.app
+# Qualification builds remain ad-hoc and intentionally cannot enable native
+# distribution. Only an explicitly authorized distribution invocation may
+# supply an existing Apple Developer ID and pinned public manifest key.
+if [[ "${WORKBENCH_NATIVE_DISTRIBUTION:-0}" == 1 ]]; then
+  : "${WORKBENCH_NATIVE_SIGN_IDENTITY:?Existing authorized Developer ID identity required}"
+  : "${WORKBENCH_NATIVE_TEAM_ID:?Approved Apple Team ID required}"
+  : "${WORKBENCH_NATIVE_PUBLIC_KEY:?Approved base64 Ed25519 public key required}"
+  : "${WORKBENCH_NATIVE_VERSION:?Independent native semantic version required}"
+  : "${WORKBENCH_NATIVE_BUILD:?Independent monotonically increasing native build required}"
+  : "${WORKBENCH_NATIVE_SOURCE:?Exact approved merged main SHA required}"
+  team_re='^[A-Z0-9]{10}$'; key_re='^[A-Za-z0-9+/]{43}=$'; version_re='^[0-9]+[.][0-9]+[.][0-9]+$'; build_re='^[1-9][0-9]*$'; source_re='^[0-9a-f]{40}$'
+  [[ "$WORKBENCH_NATIVE_TEAM_ID" =~ $team_re ]]
+  [[ "$WORKBENCH_NATIVE_PUBLIC_KEY" =~ $key_re ]]
+  [[ "$WORKBENCH_NATIVE_VERSION" =~ $version_re ]]
+  [[ "$WORKBENCH_NATIVE_BUILD" =~ $build_re ]]
+  [[ "$WORKBENCH_NATIVE_SOURCE" =~ $source_re ]]
+  [[ "$(git -C .. rev-parse HEAD)" == "$WORKBENCH_NATIVE_SOURCE" ]]
+  [[ "$(git -C .. rev-parse refs/remotes/origin/main)" == "$WORKBENCH_NATIVE_SOURCE" ]]
+  plist=build/Workbench.app/Contents/Info.plist
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $WORKBENCH_NATIVE_VERSION" "$plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $WORKBENCH_NATIVE_BUILD" "$plist"
+  /usr/libexec/PlistBuddy -c "Add :WorkbenchNativeReleaseTeamID string $WORKBENCH_NATIVE_TEAM_ID" "$plist"
+  /usr/libexec/PlistBuddy -c "Add :WorkbenchNativeReleasePublicKey string $WORKBENCH_NATIVE_PUBLIC_KEY" "$plist"
+  /usr/libexec/PlistBuddy -c "Add :WorkbenchNativeSourceCommit string $WORKBENCH_NATIVE_SOURCE" "$plist"
+  codesign --force --options runtime --timestamp --sign "$WORKBENCH_NATIVE_SIGN_IDENTITY" --identifier org.workbench.native build/Workbench.app
+  codesign --verify --deep --strict -R "anchor apple generic and identifier \"org.workbench.native\" and certificate leaf[subject.OU] = \"$WORKBENCH_NATIVE_TEAM_ID\"" build/Workbench.app
+else
+  codesign --force --sign - --identifier org.workbench.native build/Workbench.app
+fi
 codesign --verify --strict --verbose=2 build/Workbench.app

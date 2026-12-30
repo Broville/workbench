@@ -62,7 +62,7 @@ struct RootView:View {
     var footer:some View{
         HStack(spacing:9){Circle().fill(m.link == .connected ? P.green:P.amber).frame(width:6,height:6);Text(m.message).font(.system(size:11,weight:.medium)).lineLimit(2)
             Spacer();if let synced=m.lastSynced{Text("Last sync \(synced.formatted(date:.omitted,time:.shortened))").caption()}
-            Text(m.fixture ? "Illustrative state":m.link == .connected ? "Revision \(m.state.revision)":"No verified connection").caption()
+            NativeUpdateControl(enabled:!m.fixture)
         }.padding(.horizontal,16).padding(.vertical,11).background(P.side).overlay(Rectangle().fill(P.stroke).frame(height:1),alignment:.top)
     }
     @ViewBuilder var detail:some View{
