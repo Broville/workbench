@@ -282,7 +282,12 @@ struct ProjectDetail:View{
                 if p.identity != nil {ButtonP(title:"Issue Library"){m.selectIssues(p.id)};ButtonP(title:"Request Issue",disabled:!m.writable){requestIssue=true}}
                 ButtonP(title:p.shelfRequested==true ? "Withdraw Shelf Request":p.status=="shelved" ? "Unshelve Project":"Shelve Project",disabled:!m.writable){let undo=p.status=="shelved"||p.shelfRequested==true;operation=ProjectOperation(id:undo ? "unshelf":"shelf",title:undo ? "Unshelve Project":"Shelve Project")}
             }
-            if p.guide != nil{ButtonP(title:"Development Field Guide"){showGuide=true}}
+            if p.guideAccess?.state=="external",let url=p.guideAccess?.url{
+                ButtonP(title:"Development Field Guide"){m.openReviewURL(url)}
+                Text((p.guideAccess?.coverage ?? []).map{$0.environment+" · "+$0.release+" ("+$0.status+")"}.joined(separator:" · ")).caption()
+            }else if p.guideAccess?.state=="native" || (p.guideAccess==nil && p.guide != nil){ButtonP(title:"Development Field Guide"){showGuide=true}}
+            else if p.guideAccess?.state=="absent"{ButtonP(title:"Create Field Guide",disabled:!m.writable){Task{_ = await m.write("guide.request",["projectId":p.id])}}}
+            else{ButtonP(title:p.guideAccess?.state=="pending" ? "Field Guide Requested":"Create Field Guide",disabled:true){};Text(p.guideAccess?.reason ?? "Existing Guide identity and access require reconciliation before creation.").caption()}
             ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.effectiveStatus.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             Text("Workstreams").font(.system(size:19,weight:.semibold))

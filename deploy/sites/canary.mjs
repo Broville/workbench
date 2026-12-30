@@ -36,7 +36,7 @@ async function fixture(db,sourceCommit){
  const root=ids["Needs Review"];
  await act("intake.request",{projectId:root,channel:"workbench",sourceId:"fixture-rich",text:"# Review Fictional Layout\n\n## Goal\nA synthetic draft with clear structure.\n\n## Acceptance Criteria\n- [ ] Confirm spacing.\n- [ ] Confirm buttons."});
  await act("capture.create",{sourceId:"fixture-note",projectId:null,text:"Fictional note for independent capture testing",channel:"workbench"});
- const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","release.record","ci.observe"],workstreams:[]};
+ const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.adopt","adapter.observe","guide.inventory","guide.link","release.record","ci.observe"],workstreams:[]};
  async function report(payload,when=now){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,grant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const name of ["Working","On Hold","Verification Pending","Completed","PM Testing"])await group(async()=>{
   await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"});const i=state.issues.find(x=>x.projectId===ids[name]);
@@ -73,6 +73,9 @@ async function fixture(db,sourceCommit){
  }
  await group(async()=>{
   const guideProject=state.projects.find(x=>x.id===ids["On Hold"]);await report({type:"guide.inventory",reportId:"seed-guide-"+guideProject.id,projectId:guideProject.id,expectedRevision:0,record:{key:"fictional-inventory-"+guideProject.id,identity:guideProject.identity,environments:[{name:"Production",status:"observed",buildId:"fictional-production-2",reason:"Synthetic current environment",evidenceUrl:"https://example.test/fictional-production"},{name:"Canary",status:"unavailable",reason:"Fictional Canary temporarily unavailable",evidenceUrl:"https://example.test/fictional-canary"}]}});
+  const existing=state.projects.find(x=>x.id===ids["Waiting"]),absent=state.projects.find(x=>x.id===ids["Needs Review"]);
+  await report({type:"guide.link",reportId:"fictional-existing-guide",projectId:existing.id,expectedRevision:0,record:{identity:existing.identity,sourceUrl:existing.sourceUrl,status:"exists",url:"https://example.test/fictional-guide",access:"owner_verified",reason:"Fictional existing canonical Guide; historical only",evidenceUrl:"https://example.test/fictional-guide-proof",coverage:[{environment:"Production",release:"0.1.0",source:"fictional-source",status:"historical",evidenceUrl:"https://example.test/fictional-guide-proof"}]}});
+  await report({type:"guide.link",reportId:"fictional-absent-guide",projectId:absent.id,expectedRevision:0,record:{identity:absent.identity,sourceUrl:absent.sourceUrl,status:"absent",reason:"Synthetic existing inventory independently confirmed absent",evidenceUrl:"https://example.test/fictional-absent-proof"}});
   await existingScope("Related Batch","Fictional batch root");await existingScope("Related Batch","Fictional compatible follow-up A");await existingScope("Related Batch","Fictional compatible follow-up B");});
 
  const audit=await existingScope("Evidence Only","Fictional audit",[{title:"Audit Fictional Workspace",body:"Work Mode: Evidence Only (No Repository Changes)\n\n## Goal\nInspect the fictional workspace and review findings."}]);

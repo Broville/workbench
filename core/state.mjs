@@ -34,7 +34,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   const state=structuredClone(current);const p=fields(action.payload);
   let projectId=null,summary="",evidenceUrl="",context={};
   if(isGuideAction(action.type)||isAdapterAction(action.type)){
-    const r=isGuideAction(action.type)?guideAction(state,action.type,p,now):adapterAction(state,action.type,p,now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
+    const r=isGuideAction(action.type)?guideAction(state,action.type,p,now):adapterAction(state,action.type,p,now);if(r.duplicate)return current;state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isStructuredAction(action.type)){
     const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));reconcileQuestions(state,state.projects.find(x=>x.id===r.projectId),now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;

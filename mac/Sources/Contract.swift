@@ -49,9 +49,11 @@ struct CICompatibility:Codable,Equatable {
 struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=CIRunnerRoute();var compatibility=CICompatibility()}
 struct CIAlert:Codable,Equatable{let jobKey:String;let status:String;let evidenceUrl:String}
 struct CIMonitoring:Codable,Equatable{let health:String;let reason:String;let alerts:[CIAlert]}
+struct ExternalGuideCoverage:Codable,Equatable {let environment:String;let release:String;let source:String;let status:String;let evidenceUrl:String}
+struct ProjectGuideAccess:Codable,Equatable {let state:String;let url:String?;let reason:String;let coverage:[ExternalGuideCoverage]?}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
-    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil;var presentationStatus:PresentationStatus?=nil
+    var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var guideAccess:ProjectGuideAccess?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil;var presentationStatus:PresentationStatus?=nil
     func activeWorker(at now:Date=Date(),connected:Bool=true)->Bool {
         guard connected,lifecycle?.activeWorker==true,let expiry=(worker?.leaseExpiresAt).flatMap(Stamp.parse) else{return false};return now<expiry
     }

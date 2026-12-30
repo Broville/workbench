@@ -15,7 +15,7 @@ function records(s){
   out['project-life:'+id]={source:src(p),worker:worker(p.worker),activeIssueId:p.queueControl?.activeIssueId};
   out['queue:'+id]={source:src(p),worker:worker(p.worker),revision:p.queueControl?.revision??0,activeBatch:p.queueControl?.activeBatch,plannedBatches:p.queueControl?.plannedBatches,batchAvailability:batchAvailability(s,p),batchTargets:(s.issues||[]).filter(i=>i.projectId===id&&(i.queued||i.id===p.queueControl?.activeIssueId)).map(issueTarget)};
   out['ci:'+id]={source:src(p),policy:effectiveCIPolicy(p)};
-  out['guide:'+id]={source:src(p),guide:p.guide};
+  out['guide:'+id]={source:src(p),guide:p.guide,guideLink:p.guideLink};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};
  }
  for(const i of s.issues||[]){out['issue:'+i.id]={target:issueTarget(i),source:src(s.projects.find(p=>p.id===i.projectId))};const p=s.projects.find(p=>p.id===i.projectId);out['retirement:'+i.id]={target:issueTarget(i),source:src(p),queue:p?.queueControl,worker:worker(p?.worker)}}
