@@ -103,16 +103,14 @@ test("hosted v2 owner pages/mutations and existing reporter/decision routes have
  assert.equal((await w.fetch(req("/api/report","reporter",{...report,observedAt:new Date().toISOString()}),{DB:d})).status,409); // Different payload on retained receipt.
  d.close();
 });
-test("one canonical server expiry, human update preserves agent-owned stream but changes provenance",async()=>{
+test("one canonical server expiry; owner cannot overwrite agent-owned stream provenance",async()=>{
  const s=await fixture(),w=s.workstreams.at(-1),o=observation(w,now);
  assert.equal(o.effectiveStatus,"running");assert.equal(o.source,"agent-report");assert.equal(o.independentVerification,false);
  assert.equal(observation(w,"2026-12-29T16:59:59.999Z").effectiveStatus,"running");
  assert.equal(observation(w,"2026-12-29T17:00:00.000Z").effectiveStatus,"stale");
  assert.equal(observation({...w,updatedAt:"malformed"},now).effectiveStatus,"stale");
- const updated=act(s,"workstream.update",{id:w.id,status:"waiting",nextStep:"Owner waiting"});
- assert.equal(observation(updated.workstreams.at(-1),now).source,"owner-report");
- assert.equal(updated.workstreams.at(-1).reporterId,grant.id);
- const resumed=await applyReport(updated,{...report,reportId:"report-2",observedAt:"2026-12-28T17:00:00.001Z"},grant,{now});
+ assert.throws(()=>act(s,"workstream.update",{id:w.id,status:"waiting",nextStep:"Owner waiting"}),/pipeline-managed/);
+ const resumed=await applyReport(s,{...report,reportId:"report-2",observedAt:"2026-12-28T17:00:00.001Z"},grant,{now});
  assert.equal(resumed.state.workstreams.at(-1).status,"running");
 });
 test("private artifact metadata is immutable and verified bytes cannot expose public URLs",async()=>{

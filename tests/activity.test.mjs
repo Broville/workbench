@@ -21,7 +21,8 @@ test("ambiguous legacy titles stay untouched; historical evidence not fabricated
 test("new event context captures immutable workstream snapshot without changing schema",()=>{
  let s=emptyState();const opts={now:"2026-12-28T17:00:00Z",uuid:(()=>{let n=0;return ()=>"id"+(++n)})()};
  s=applyAction(s,{revision:0,type:"project.create",payload:{name:"Atlas",description:"",objective:"",sourceUrl:""}},opts);
- s=applyAction(s,{revision:1,type:"workstream.create",payload:{projectId:s.projects[0].id,title:"Map",nextStep:"Test"}},opts);
- s=applyAction(s,{revision:2,type:"workstream.update",payload:{id:s.workstreams[0].id,status:"verified",nextStep:"Review",evidenceUrl:"https://example.com/evidence"}},opts);
+ // Explicit historical legacy rows; the current owner reducer cannot create them.
+ s.workstreams.push({id:"historic",projectId:s.projects[0].id,title:"Map",status:"verified",nextStep:"Review",updatedAt:opts.now,evidenceUrl:"https://example.com/evidence"});
+ s.events.push({id:"old1",projectId:s.projects[0].id,type:"workstream.create",summary:"Queued: Map",createdAt:opts.now,evidenceUrl:"",entityId:"historic",title:"Map",status:"queued",nextStep:"Test"},{id:"old2",projectId:s.projects[0].id,type:"workstream.update",summary:"Map: verified",createdAt:opts.now,evidenceUrl:"https://example.com/evidence",entityId:"historic",title:"Map",status:"verified",nextStep:"Review"});
  assert.equal(s.events[1].nextStep,"Test");assert.equal(s.events[2].nextStep,"Review");assert.equal(s.events[2].entityId,s.workstreams[0].id);assert.equal(s.schemaVersion,1);assert.equal(activityGroups(s)[0].events.length,2);
 });

@@ -30,3 +30,7 @@ node scripts/pipeline-fixture.mjs .tmp/phase3-fictional.json
 node server/local.mjs --port 8770 --data .tmp/phase3-fictional.json
 ```
 Open `http://127.0.0.1:8770/#issues`, select Trellis or Orbit. Trellis has two queued local issues and an unapproved draft. Orbit shows a deliberately unknown creation outcome with no remote call. Try new request with multiple bullet lines, feedback/revision and exact approval, queue order/requeue, independent flags and Start; selected root is not an actual worker start. Existing lifecycle fixtures remain available. No real private data, installed application replacement or provider actions.
+
+### Workstream Role Boundary
+
+Owners use **Request Issue** and the ordinary draft/PM decisions. Workbench and authorized agents maintain workstream lifecycle; the old direct manual create/update actions are rejected. Historical owner-created rows are never treated as approved implementation roots. For an exact explicitly owner-authorized orphan, project details expose Remove Orphan only when positive owner-create history and no worker, issuer, agent evidence, or retained reference exist. Confirmation binds project, ID, title and observed update timestamp; the server rechecks scope and retains an immutable historical tombstone and audit event while excluding it from current listings and agent reports. No issue, worker, or provider action is changed.

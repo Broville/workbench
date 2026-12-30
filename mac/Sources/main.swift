@@ -232,10 +232,11 @@ import UniformTypeIdentifiers
     verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
     guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
     let work=await m.write("workstream.create",["projectId":p.id,"title":"Native fixture workstream","nextStep":"Verify"])
-    verify(work && m.state.workstreams.contains{$0.title=="Native fixture workstream"},"workstream create POST")
-    guard let w=m.state.workstreams.first(where:{$0.title=="Native fixture workstream"}) else{fatalError("expected workstream")}
-    let update=await m.write("workstream.update",["id":w.id,"status":"verified","nextStep":"Done","evidenceUrl":"https://example.com/evidence"])
-    verify(update && m.state.workstreams.first{$0.id==w.id}?.status=="verified","workstream update POST")
+    verify(!work && !m.state.workstreams.contains{$0.title=="Native fixture workstream"},"manual workstream create rejected")
+    if let w=m.state.workstreams.first(where:{$0.orphanRemovalEligible==true}){
+        let removed=await m.write("workstream.remove_orphan",["id":w.id,"projectId":w.projectId,"title":w.title,"updatedAt":w.updatedAt,"confirmRemoval":true])
+        verify(removed && !m.state.workstreams.contains{$0.id==w.id},"exact manual orphan removed from native listing")
+    }else{fatalError("eligible synthetic orphan required")}
     let createReview=await m.write("review.create",["projectId":p.id,"title":"Native review fixture","description":"Test","options":[["id":"a","label":"A","description":"First","mediaUrl":""],["id":"b","label":"B","description":"Second","mediaUrl":""]]])
     verify(createReview && m.state.reviews.contains{$0.title=="Native review fixture" && $0.options.count==2},"review create POST")
     if let held=m.state.projects.first(where:{$0.id=="held-fixture"}){

@@ -10,7 +10,7 @@ export function actionKey(type,p,guards={}){
  if(type==='intake.split')return 'issue:'+p.issueId;
  if(type==='pm.decide')return 'pm:'+p.id;
  if(type==='question.respond')return 'question:'+p.id;
- if(type==='workstream.update')return 'workstream:'+p.id;
+ if(['workstream.update','workstream.remove_orphan'].includes(type))return 'workstream:'+p.id;
  if(type==='review.workshop_save'){const k='review:workshop:'+p.draftId;return guards[k]!==undefined?k:'project-source:'+p.projectId}
  if(type.startsWith('review.')&&type!=='review.create')return 'review:'+p.id;
  if(type.startsWith('guide.'))return 'guide:'+p.projectId;

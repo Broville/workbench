@@ -47,6 +47,9 @@ for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,7
  await oneLayer(layer());await layer().getByRole('heading',{name:'Project Details And Controls',exact:true}).waitFor();await layer().getByRole('button',{name:'Edit Project',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>document.activeElement.id),'detail-close');
  assert.ok(await layer().evaluate(x=>x.querySelector('#detail-content').scrollHeight>=x.querySelector('#detail-content').clientHeight));
+ assert.equal(await layer().getByRole('button',{name:/^(Add|New) Workstream$/i}).count(),0);await layer().getByRole('button',{name:'Request Issue',exact:true}).waitFor();
+ await layer().getByRole('heading',{name:'Fictional Manual Duplicate',exact:true}).waitFor();await layer().getByRole('button',{name:'Remove Orphan',exact:true}).waitFor();
+ assert.equal(await layer().getByRole('button',{name:'Update',exact:true}).count(),0);
  await proof('Project-Details');
  await page.keyboard.press('Tab');assert.ok(await page.evaluate(()=>document.getElementById('detail-layer').contains(document.activeElement)));
  await layer().getByRole('button',{name:'Edit Project',exact:true}).click();await oneLayer(action());await action().getByLabel('Name',{exact:true}).waitFor();await action().getByRole('button',{name:'Back',exact:true}).click();await oneLayer(layer());
@@ -58,4 +61,23 @@ for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,7
  await page.goto(base+'/#reviews/'+fixture.pm.reviewId);await oneLayer(layer());await page.getByRole('button',{name:'Request Changes',exact:true}).click();await oneLayer(action());await action().getByRole('button',{name:'Cancel',exact:true}).click();
  await route('capture','Capture');await page.getByRole('button',{name:'Request Issue',exact:true}).first().click();await oneLayer(action());await action().getByRole('button',{name:'Cancel',exact:true}).click();
  const after=await page.request.get(base+'/api/state').then(r=>r.json());assert.equal(after.revision,before.revision);assert.deepEqual(after.projects.find(p=>p.id===fixture.pm.pid).adapter,before.projects.find(p=>p.id===fixture.pm.pid).adapter);assert.deepEqual(errors,[]);console.log(name,width+'x'+height,'PASS: layered project/details, no stacked action, escape/focus/scroll, Today/Activity, issue source, review and Capture forms, zero mutations');await page.close();
-}}finally{await browser.close();child.kill();await new Promise(r=>child.once('exit',r));await rm(dir,{recursive:true,force:true})}
+}
+ // Only one synthetic mutation after all viewport comparisons. This tests the
+ // actual dialog and proves the separate selected issue survives.
+ const page=await browser.newPage();
+ const before=await page.request.get(base+'/api/state').then(r=>r.json()),project=before.projects.find(p=>p.id===fixture.pm.pid),orphan=before.workstreams.find(w=>w.id==="fictional-native-orphan");
+ await page.goto(base+'/#projects');await page.getByRole('button',{name:project.name,exact:true}).click();
+ await page.getByRole('button',{name:'Remove Orphan',exact:true}).click();
+ const [response]=await Promise.all([page.waitForResponse(r=>r.url()===base+'/api/actions'&&r.request().method()==='POST'),page.locator('#dialog').getByRole('button',{name:'Remove Orphan',exact:true}).click()]);
+ assert.equal(response.status(),200,await response.text());const acknowledged=await response.json();
+ assert(!acknowledged.workstreams.some(w=>w.id===orphan.id),'actual action response removes exact orphan');
+ await page.locator('#dialog').waitFor({state:'hidden'});await page.locator('#detail-layer').waitFor({state:'visible'});
+ assert.equal(await page.locator('#detail-layer').getByRole('heading',{name:orphan.title,exact:true}).count(),0,'current workstream row is gone; closed confirmation/history may retain title');
+ assert.equal(await page.locator('#detail-layer').getByRole('button',{name:'Remove Orphan',exact:true}).count(),0);
+ const after=await page.request.get(base+'/api/state').then(r=>r.json());
+ const stableProjects=ps=>ps.map(({lifecycle,...p})=>({...p,lifecycle:lifecycle?{...lifecycle,observedAt:null}:lifecycle}));
+ assert(!after.workstreams.some(w=>w.id===orphan.id));assert.deepEqual(after.issues,before.issues);assert.deepEqual(stableProjects(after.projects),stableProjects(before.projects));assert(after.events.some(e=>e.type==="workstream.remove_orphan"&&e.entityId===orphan.id));
+ assert.deepEqual(after.events.filter(e=>e.type!=="workstream.remove_orphan"),before.events);
+ console.log('PASS: actual owner orphan mutation, scoped visible row removal, exact managed issues/projects and historical evidence preserved');
+ await page.screenshot({path:path.join(output,'Orphan-Removed-Managed-Issue-Preserved.png')});await page.close();
+}finally{await browser.close();child.kill();await new Promise(r=>child.once('exit',r));await rm(dir,{recursive:true,force:true})}

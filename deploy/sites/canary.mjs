@@ -43,7 +43,12 @@ async function fixture(db,sourceCommit){
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);
   const observed=name==="Verification Pending"?new Date(Date.parse(now)-600000).toISOString():now,common={type:"worker.lifecycle",projectId:ids[name],workstreamId:w.id,taskId:i.id,runId:"canary-run-"+i.id,generation:1,summary:"Synthetic fixture only"};
   await report({...common,reportId:"seed-start-"+i.id,op:"start",seq:0},observed);
-  if(name==="On Hold"){
+   if(name==="Working"){
+   // Only a disposable historical fixture; the new owner action cannot create workstreams.
+   const previous=structuredClone(state),orphan={id:"fictional-canary-orphan",projectId:p.id,title:"Fictional Manual Duplicate",status:"running",nextStep:"Old owner note",updatedAt:now,evidenceUrl:"",reportSource:"owner-report"};
+   previous.workstreams.push(orphan);previous.events.push({id:uuid(),projectId:p.id,type:"workstream.create",entityId:orphan.id,title:orphan.title,status:"queued",summary:"Queued: "+orphan.title,createdAt:now,evidenceUrl:""});previous.revision++;state=previous;
+  }
+ if(name==="On Hold"){
    const question=(id,checkpoint,title)=>({type:"question.request",reportId:id,projectId:ids[name],id,title,prompt:"Fictional qualification fallback. No actual hardware or provider action.",responseType:"choice",options:[{id:"wait",label:"Wait For Hosted CI"},{id:"fallback",label:"Use Fictional Alternate"}],scope:{issueId:i.id,draftRevision:1,externalId:state.issues.find(x=>x.id===i.id).external.externalId,candidate:null,batchIssueIds:[i.id],runId:common.runId,generation:1,checkpointId:checkpoint,reason:"Synthetic native qualification choice"}});
    await report({...common,reportId:"seed-hold-"+i.id,op:"hold",seq:1,checkpointId:"canary-checkpoint",evidenceUrl:"https://example.test/fixture",holdReason:"Awaiting synthetic hosted CI",resumeCondition:"Synthetic CI success or explicit alternate",ownerInputRequired:true});
    await report(question("canary-obsolete-ci","canary-checkpoint","Fictional CI Choice — No Longer Required"));
