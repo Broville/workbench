@@ -33,10 +33,10 @@ export async function fixtureWorkshopReply(file,projectId,sessionId,reviewId=nul
   const g=w.generation;if(!g)throw Error("Expected explicit synthetic generation request");
   await send("workshop.generation_claim",{expectedRevision:w.revision,generationId:g.id,claimId});
   const body="## Goal\nApply exactly the fictional agreed decisions.\n\n## Acceptance Criteria\n- [ ] Verify exact fictional change.";
-  await send("workshop.generated",{expectedRevision:w.revision+1,generationId:g.id,claimId,snapshotSequence:g.snapshotSequence,proposals:[{title:"Fictional Generated Draft",body,decisionIds:g.decisionIds}]});
+  const proposal={title:"Fictional Generated Draft",body,decisionIds:g.scope==="conversation"?[g.decisionIds.at(-1)]:g.decisionIds,...g.scope==="conversation"?{sourceMessageIds:g.sourceMessageIds,decisionEvidence:"Fictional owner direction and synthetic agent confirmation; ordinary owner approval remains required."}:{}};await send("workshop.generated",{expectedRevision:w.revision+1,generationId:g.id,claimId,snapshotSequence:g.snapshotSequence,proposals:[proposal]});
  }else{
   await send("workshop.claim",{expectedRevision:w.revision,claimId});
-  await send("workshop.reply",{expectedRevision:w.revision+1,claimId,messageId:crypto.randomUUID(),text:"Actual synthetic fixture agent reply.",artifactIds:[],...reviewId?{reviewId}:{}});
+  await send("workshop.reply",{expectedRevision:w.revision+1,claimId,messageId:crypto.randomUUID(),text:(s.workshopMessages||[]).some(m=>m.sessionId===sessionId&&m.role==="owner"&&m.agreed===undefined)?"Actual synthetic fixture agent reply. Agreed: apply only the fictional owner direction.":"Actual synthetic fixture agent reply.",artifactIds:[],...reviewId?{reviewId}:{}});
  }
  }finally{store.db.close()}
 }
