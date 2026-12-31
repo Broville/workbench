@@ -109,9 +109,9 @@ async function mcp(request,db,email){
   const out=await invoke(db,q.params.name,q.params.arguments??{});return rpc(id,{content:[{type:"text",text:JSON.stringify(out)}]});
  }catch(e){return rpc(id,{isError:true,content:[{type:"text",text:e instanceof APIError?e.message:"Operation failed"}]})}
 }
-export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null}){
+export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,workshopFetch=globalThis.fetch}){
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!(/^[a-f0-9]{40}$/.test(sourceCommit)))throw Error("Private Site owner and source config required");
- const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null});
+ const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null,workshopFetch,workshopDisabled:Boolean(canary)});
  return {async fetch(request,env){
   try{
    const url=new URL(request.url);

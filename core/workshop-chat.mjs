@@ -19,6 +19,8 @@ const receipt=(w,extra={})=>({event:{summary:"Workshop conversation updated",con
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pendingOwners=(s,w)=>messages(s,w).filter(m=>m.role==="owner"&&m.sequence>(w.repliedThrough??0));
 const active=(claim,now)=>claim&&Date.parse(claim.expiresAt)>Date.parse(now);
+const modeOf=w=>w.mode??"inbox";
+const publicLiveResponse=(r,now)=>r?{requestId:r.requestId,status:r.status==="streaming"&&!active(r,now)?"interrupted":r.status,ownerMessageId:r.ownerMessageId,startedAt:r.startedAt,...r.finishedAt?{finishedAt:r.finishedAt}:{},...r.messageId?{messageId:r.messageId}:{},...r.reason?{reason:r.reason}:r.status==="streaming"&&!active(r,now)?{reason:"Live response interrupted; retry explicitly."}:{}}:null;
 const reportKeys=["type","projectId","reportId","observedAt","sessionId","expectedRevision"];
 export const isChatAction=t=>["workshop.create","workshop.message","workshop.generate"].includes(t);
 export const isChatReport=t=>["workshop.observe","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated"].includes(t);
@@ -32,16 +34,19 @@ function append(s,w,p,now,role,extras={}){
 }
 function decisions(s,w,sequence=w.sequence){return messages(s,w).filter(m=>m.sequence<=sequence&&m.role==="owner"&&m.agreed===true)}
 function ungenerated(s,w){const prior=new Set((w.generated||[]).flatMap(x=>x.decisionIds));return decisions(s,w).filter(m=>!prior.has(m.id));}
+export function workshopSessionPublicRecord(w,now=new Date().toISOString()){const {liveResponse,liveHistory,...record}=w,reply=publicLiveResponse(liveResponse,now);return {...record,mode:modeOf(w),...reply?{liveResponse:reply}:{}};}
 export function chatProjection(s,w,now=new Date().toISOString()){
  const p=s.projects.find(x=>x.id===w.projectId),live=p&&same(w.target,target(p)),pending=pendingOwners(s,w),worker=active(w.replyClaim,now);
- return {...w,available:Boolean(live),responseStatus:!live?"Source Changed":!pending.length?(w.repliedThrough?"Agent Replied":"No Messages Yet"):worker?"Agent Responding":"Awaiting Agent Response",newDecisions:ungenerated(s,w).length};
+ const {liveResponse,liveHistory,...record}=w,mode=modeOf(w),reply=publicLiveResponse(liveResponse,now);
+ const responseStatus=!live?"Source Changed":mode==="live"?(reply?.status==="streaming"?"Live Responding":reply?.status==="failed"?"Live Response Failed":reply?.status==="interrupted"?"Live Response Interrupted":pending.length?"Awaiting Live Response":w.repliedThrough?"Live Replied":"No Messages Yet"):!pending.length?(w.repliedThrough?"Agent Replied":"No Messages Yet"):worker?"Agent Responding":"Awaiting Agent Response";
+ return {...workshopSessionPublicRecord(w,now),available:Boolean(live),responseStatus,newDecisions:ungenerated(s,w).length};
 }
 export function chatAction(s,type,p,now){
  const pr=proj(s,p);if(!pr.identity)fail("A registered project is required",409);
  if(type==="workshop.create"){
-  only(p,["projectId","sessionId","title"]);const sid=id(p.sessionId),title=txt(p.title,"session title",160),previous=(s.workshopSessions||[]).find(w=>w.id===sid);
-  if(previous){if(previous.projectId!==pr.id||!same(previous.target,target(pr))||previous.title!==title)fail("Workshop ID reused",409);return {duplicate:true}}
-  const w={id:sid,projectId:pr.id,target:structuredClone(target(pr)),title,revision:1,sequence:0,repliedThrough:0,createdAt:now,updatedAt:now,generated:[],generationHistory:[]};(s.workshopSessions??=[]).push(w);return stamp(w,now)
+  only(p,["projectId","sessionId","title","mode"]);const mode=p.mode??"inbox";if(!["live","inbox"].includes(mode))fail("Invalid Workshop conversation mode");const sid=id(p.sessionId),title=txt(p.title,"session title",160),previous=(s.workshopSessions||[]).find(w=>w.id===sid);
+  if(previous){if(previous.projectId!==pr.id||!same(previous.target,target(pr))||previous.title!==title||modeOf(previous)!==mode)fail("Workshop ID reused",409);return {duplicate:true}}
+  const w={id:sid,projectId:pr.id,target:structuredClone(target(pr)),title,mode,revision:1,sequence:0,repliedThrough:0,createdAt:now,updatedAt:now,generated:[],generationHistory:[]};(s.workshopSessions??=[]).push(w);return stamp(w,now)
  }
  const w=row(s,p);
  if(type==="workshop.message"){
@@ -49,7 +54,7 @@ export function chatAction(s,type,p,now){
   if(typeof p.agreed!=="boolean")fail("Identify whether the owner message records an agreed decision");
   if(p.revisesIssueId!==undefined&&(!p.agreed||!w.generated.some(x=>x.issueId===p.revisesIssueId)))fail("Revision must reference a prior generated issue and explicit agreed decision");
   const extra={agreed:p.agreed,...p.revisesIssueId?{revisesIssueId:p.revisesIssueId}:{}},old=messages(s,w).find(m=>m.messageId===p.messageId);
-  if(!old)current(w,p);append(s,w,p,now,"owner",extra);
+  if(!old){current(w,p);if(modeOf(w)==="live"&&w.liveResponse?.status==="streaming"&&active(w.liveResponse,now))fail("A Live response is streaming; interrupt it before another owner message",409);}append(s,w,p,now,"owner",extra);
   return old?{duplicate:true}:stamp(w,now)
  }
  only(p,["projectId","sessionId","expectedRevision","generationId"]);const gid=id(p.generationId);
@@ -67,10 +72,12 @@ export function chatReport(s,p,grant,now,uuid){
   only(p,[...reportKeys]);return {readOnly:true,receipt:{...receipt(w).receipt,session:chatProjection(s,w,now),messages:messages(s,w)}};
  }
  if(p.type==="workshop.claim"){
+  if(modeOf(w)!=="inbox")fail("Live Workshop cannot be claimed by an Inbox agent",409);
   only(p,[...reportKeys,"claimId"]);current(w,p);if(!pendingOwners(s,w).length||active(w.replyClaim,now))fail("No unclaimed owner messages",409);
   w.replyClaim={...makeClaim(p,grant,now),throughSequence:w.sequence};touch(w,now);return receipt(w,{claim:w.replyClaim})
  }
  if(p.type==="workshop.reply"){
+  if(modeOf(w)!=="inbox")fail("Live Workshop cannot receive an Inbox agent reply",409);
   only(p,[...reportKeys,"claimId","messageId","text","artifactIds","reviewId"]);
   current(w,p);claimFor(w,w.replyClaim,p,grant,now);
   if(p.reviewId!==undefined){const r=s.reviews.find(r=>r.id===p.reviewId&&r.projectId===pr.id&&r.mode==="workshop");if(!r)fail("Visual workshop reference outside exact project",403)}
@@ -121,4 +128,41 @@ export function chatReport(s,p,grant,now,uuid){
  const clarification=p.clarification?txt(p.clarification,"clarification",2000):"";
  w.generated.push(...newLinks);w.generationHistory.push({...g,status:clarification?"needs_clarification":"completed",completedAt:now,links:newLinks,clarification});delete w.generation;touch(w,now);
  return receipt(w,{generated:newLinks,clarification,approval:false});
+}
+
+// Internal server-only mutations. These are intentionally absent from isChatAction
+// and isChatReport: no external action/report may manufacture a provider reply.
+const liveReceipt=(s,w,now)=>({sessionId:w.id,sessionRevision:w.revision,response:publicLiveResponse(w.liveResponse,now)});
+function liveEvent(s,w,now,type){(s.events??=[]).push({id:crypto.randomUUID(),projectId:w.projectId,type:"workshop.live_"+type,summary:"Live Workshop "+type+" observation; no project execution authority",createdAt:now,evidenceUrl:"",entityId:w.id,title:w.title,status:"recorded"});s.revision++;}
+function liveRow(s,p){const w=row(s,p);if(modeOf(w)!=="live")fail("Live provider is only available for a Live Workshop; use Inbox for agent replies",409);return w;}
+function historyLive(w,now){const old=w.liveResponse;if(!old)return;w.liveHistory??=[];if(w.liveHistory.length>=120)fail("Live response history limit reached; retain history and start a new Workshop",409);const {claimToken,...receipt}=old;if(new TextEncoder().encode(JSON.stringify([...w.liveHistory,receipt])).length>24*1024)fail("Live response history exceeds the bounded record; retain history and start a new Workshop",409);w.liveHistory.push(receipt);}
+function oldResponse(w,requestId){return w.liveResponse?.requestId===requestId?w.liveResponse:(w.liveHistory||[]).find(r=>r.requestId===requestId)}
+function contextFor(s,w,owner){const all=messages(s,w).filter(m=>m.sequence<=owner.sequence).slice(-32);let bytes=0;const list=[];for(const m of all.reverse()){const n=new TextEncoder().encode(m.text).length;if(bytes+n>24*1024)break;bytes+=n;list.unshift({role:m.role==="owner"?"user":"assistant",content:m.text});}return list;}
+export function beginLiveWorkshop(current,p,now,model){
+ only(p,["projectId","sessionId","expectedRevision","requestId","messageId"]);const state=structuredClone(current),w=liveRow(state,p),requestId=id(p.requestId),messageId=id(p.messageId),previous=oldResponse(w,requestId);
+ if(previous){if(previous.ownerMessageId!==messageId)fail("Live request ID reused for different message",409);const r=publicLiveResponse(previous,now);if(r.status==="streaming")fail("This exact Live response is already streaming",409);return {state:current,receipt:{sessionId:w.id,sessionRevision:w.revision,response:r},duplicate:true};}
+ currentRevision(w,p);const owner=messages(state,w).find(m=>m.messageId===messageId&&m.role==="owner");if(!owner||owner.sequence<=(w.repliedThrough??0)||!pendingOwners(state,w).some(m=>m.id===owner.id))fail("Exact unreplied owner message required",409);
+ if(messages(state,w).some(m=>m.sequence>owner.sequence&&m.role==="owner"))fail("Use the latest unreplied owner message for Live",409);
+ if(w.liveResponse?.status==="streaming"&&active(w.liveResponse,now))fail("A Live response is already streaming for this Workshop",409);
+ if(w.sequence>=500)fail("Workshop message limit reached; retain this transcript and start another session",409);
+ if(w.liveResponse?.status==="streaming"){w.liveResponse.status="interrupted";w.liveResponse.reason="Previous Live response expired; explicitly retry.";w.liveResponse.finishedAt=now;delete w.liveResponse.claimToken;}
+ historyLive(w,now);const claim={requestId,ownerMessageId:messageId,throughSequence:owner.sequence,claimToken:crypto.randomUUID(),replyId:"live-"+crypto.randomUUID(),provider:"ollama",model,status:"streaming",startedAt:now,expiresAt:new Date(Date.parse(now)+120000).toISOString()};w.liveResponse=claim;touch(w,now);liveEvent(state,w,now,"started");return {state,claim:structuredClone(claim),messages:contextFor(state,w,owner),receipt:liveReceipt(state,w,now),duplicate:false};
+}
+// Named separately to avoid shadowing the input state binding.
+function currentRevision(w,p){current(w,p)}
+export function finishLiveWorkshop(current,p,claim,now,{status,text,reason,actualModel}){
+ const state=structuredClone(current),w=liveRow(state,p),r=w.liveResponse;
+ if(!r||r.requestId!==claim.requestId||r.ownerMessageId!==claim.ownerMessageId||r.claimToken!==claim.claimToken||r.status!=="streaming")return {state:current,receipt:{sessionId:w.id,sessionRevision:w.revision,response:publicLiveResponse(oldResponse(w,claim.requestId),now)},duplicate:true};
+ if(!active(r,now)){status="interrupted";reason="Live response expired before exact completion.";}
+ if(status==="completed"){
+  const owner=messages(state,w).find(m=>m.messageId===r.ownerMessageId&&m.sequence===r.throughSequence&&m.role==="owner");if(!owner||owner.sequence<=(w.repliedThrough??0)||r.model!==claim.model||!(actualModel===r.model||!r.model.includes(':')&&actualModel===r.model+':latest'))fail("Live completion no longer matches exact owner prompt",409);
+  let m=append(state,w,{messageId:r.replyId,text,artifactIds:[]},now,"agent",{reporterId:"provider:ollama",reporterLabel:"Ollama · "+actualModel});m.text=text;r.responseModel=actualModel;w.repliedThrough=r.throughSequence;r.messageId=m.id;
+ }else if(["failed","interrupted"].includes(status)){r.reason=typeof reason==="string"?reason.slice(0,300):"Live response unavailable.";touch(w,now);}
+ else fail("Unsupported internal Live result",409);
+ r.status=status;r.finishedAt=now;delete r.claimToken;liveEvent(state,w,now,status);return {state,receipt:liveReceipt(state,w,now),duplicate:false};
+}
+export function cancelLiveWorkshop(current,p,now){
+ only(p,["projectId","sessionId","requestId"]);const state=structuredClone(current),w=liveRow(state,p),requestId=id(p.requestId),r=w.liveResponse;
+ if(!r||r.requestId!==requestId){const prior=oldResponse(w,requestId);if(prior)return {state:current,receipt:{sessionId:w.id,sessionRevision:w.revision,response:publicLiveResponse(prior,now)},duplicate:true};fail("Exact Live response not found",404);}
+ if(r.status!=="streaming")return {state:current,receipt:liveReceipt(state,w,now),duplicate:true};const claim=structuredClone(r);return {...finishLiveWorkshop(current,p,claim,now,{status:"interrupted",reason:"Owner interrupted Live response; no partial assistant message retained."}),claimToken:claim.claimToken};
 }
