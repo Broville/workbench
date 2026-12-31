@@ -52,7 +52,7 @@ export function controlWorker(project,p,now,uuid=()=>crypto.randomUUID()){
   w.phase="cancel_requested";w.control={id:uuid(),action:"cancel",requestedAt:now};
  }else reject("Unsupported control");
 }
-export function workerReceipt(w){return {taskId:w.taskId,runId:w.runId,generation:w.generation,lastSeq:w.lastSeq,phase:w.phase,leaseExpiresAt:w.leaseExpiresAt??null,checkpointId:w.checkpoint?.id??null,requestedAction:w.control?.action??null,controlId:w.control?.id??null,holdReason:w.hold?.reason??null,resumeCondition:w.hold?.resumeCondition??null,holdRequiresOwnerResume:w.hold?.requiresOwnerResume??null,ownerInputRequired:w.hold?.ownerInputRequired??false,...w.deliveryPolicyVersion?{deliveryPolicyVersion:w.deliveryPolicyVersion}:{}};}
+export function workerReceipt(w){return {taskId:w.taskId,runId:w.runId,generation:w.generation,lastSeq:w.lastSeq,phase:w.phase,leaseExpiresAt:w.leaseExpiresAt??null,checkpointId:w.checkpoint?.id??null,requestedAction:w.control?.action??null,controlId:w.control?.id??null,holdReason:w.hold?.reason??null,resumeCondition:w.hold?.resumeCondition??null,holdRequiresOwnerResume:w.hold?.requiresOwnerResume??null,ownerInputRequired:w.hold?.ownerInputRequired??false,...w.deliveryPolicyVersion?{deliveryPolicyVersion:w.deliveryPolicyVersion}:{},...w.deliveryWaveVersion?{deliveryWaveVersion:w.deliveryWaveVersion}:{}};}
 export function applyWorkerReport(project,stream,p,owner,now){
  let w=project.worker;const op=p.op;
  const bound=exact(w,p)&&w.reporterId===owner.id&&w.workstreamId===stream.id;
@@ -68,7 +68,7 @@ export function applyWorkerReport(project,stream,p,owner,now){
   if(stream.status==="paused")reject("Owner must resume a manually paused workstream before start");
   if(p.generation!==(w?.generation??0)+1||p.seq!==0)reject("Start requires next project generation and sequence zero");
   if(w?.runId===p.runId)reject("Reuse of prior run ID is not allowed");
-  w={taskId:p.taskId,runId:p.runId,generation:p.generation,workstreamId:stream.id,reporterId:owner.id,reporterLabel:owner.label,phase:"running",startedAt:now,checkpoint:null,control:null,...owner.deliveryPolicyVersion===1&&project.queueControl?.activeIssueId===p.taskId?{deliveryPolicyVersion:1}:{}};
+  w={taskId:p.taskId,runId:p.runId,generation:p.generation,workstreamId:stream.id,reporterId:owner.id,reporterLabel:owner.label,phase:"running",startedAt:now,checkpoint:null,control:null,...owner.deliveryPolicyVersion===1&&project.queueControl?.activeIssueId===p.taskId?{deliveryPolicyVersion:1,...owner.deliveryWaveVersion===1?{deliveryWaveVersion:1}:{}}:{}};
   project.worker=w;renew(w,now);
  }else{
   if(!bound)throw new APIError("Worker is outside scope",403);

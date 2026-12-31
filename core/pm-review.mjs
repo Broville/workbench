@@ -156,7 +156,7 @@ function showcase(s,p,i,input,now,reporter){
   if((guideDelivery||deliveryPractice||p.worker?.deliveryPolicyVersion===1)&&checked.some(c=>c.required&&c.status!=="passed"))fail("Required exact candidate qualification remains incomplete",409);
  }
  const deliveryEvidence=guideDelivery||deliveryPractice?{...guideDelivery?{guide:guideDelivery}:{},...deliveryPractice?{practice:deliveryPractice}:{}}:null;
- const deliveryEvidenceText=deliveryEvidence?JSON.stringify(deliveryEvidence,null,2):null;
+ const deliveryEvidenceText=deliveryEvidence?JSON.stringify(deliveryEvidence,null,deliveryPractice?.execution?0:2):null;
  if(deliveryEvidenceText&&new TextEncoder().encode(deliveryEvidenceText).length>24000)fail("Delivery evidence exceeds bounded technical record; provide concise exact linked proofs",409);
  const manifest=evidenceOnly?evidenceManifest(p,i,i.external,revision,artifactIds,s,evidenceUrl):null;
  const summary=ownerSummary(input.ownerSummary,{revision,candidate});

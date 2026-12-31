@@ -206,7 +206,11 @@ import UniformTypeIdentifiers
     }
 
 
-    if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
+    if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){
+        await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)
+        await renderHosted(IssueLibraryDetail(m:m,p:batch),"Native-Unified-Batch-And-Import",1000,800)
+        await renderHosted(AdoptIssueSheet(m:m,p:batch),"Native-Import-Issue",680,620)
+    }
     m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
     if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.changeSection(.workshops);m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
@@ -281,14 +285,24 @@ import UniformTypeIdentifiers
     }
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}),let available=batch.batchAvailability{
         let ids=available.eligibleIssueIds,items=(m.state.issues ?? []).filter{$0.projectId==batch.id}
-        verify(available.available && ids.count==3 && ids.first==batch.queueControl?.activeIssueId,"Native authoritative exact eligible batch choice")
+        verify(available.available && ids.count==3 && ids.first==batch.queueControl?.activeIssueId && available.groupEligibleIssueIds==ids && canGroupBatch(batch,all:items),"Native unified control exposes authoritative exact eligible batch choice")
+        verify(!canGroupBatch(batch,all:Array(items.prefix(1))),"Native batch control disables if fewer than two actual eligible local rows")
         if let long=items.first(where:{$0.external?.number==2}){let label=replacementIssueLabel(long);verify(label.short.hasPrefix("#2 — ") && label.short.hasSuffix("…") && label.full.hasSuffix("Dropdown"),"Native replacement number prefix, ellipsis and full accessible title")}
         if let short=items.first(where:{$0.external?.number==3}){verify(replacementIssueLabel(short).short=="#3 — "+short.title,"Native replacement short label unchanged")}
-        let selected=Array(ids.dropFirst()),didGroup=await m.write("queue.batch_select",["projectId":batch.id,"queueRevision":available.queueRevision,"issueIds":selected,"reason":"Synthetic exact explicitly selected related scope"])
+        let later=Array(ids.dropFirst())
+        let didPlan=await m.write("queue.batch_group",["projectId":batch.id,"queueRevision":available.queueRevision,"issueIds":later,"reason":"Synthetic future related scope"])
+        let planned=m.state.projects.first{$0.id==batch.id}
+        verify(didPlan && planned?.queueControl?.activeIssueId==ids[0] && planned?.queueControl?.activeBatch==nil && planned?.batchAvailability?.plannedBatches?.first?.issueIds==later,"Native unified batch queues exactly selected companions without changing current selection")
+        guard let plan=planned?.batchAvailability?.plannedBatches?.first,let pq=planned?.queueControl else{fatalError("Missing native planned batch fixture")}
+        let didPlanSplit=await m.write("queue.plan_split",["projectId":batch.id,"queueRevision":pq.revision,"planId":plan.id])
+        guard let refreshed=m.state.projects.first(where:{$0.id==batch.id}),let refreshedQueue=refreshed.queueControl else{fatalError("Missing native queue after plan split")}
+        verify(didPlanSplit && (refreshed.batchAvailability?.plannedBatches ?? []).isEmpty,"Native planned batch split remains independently available")
+        let selected=Array(ids.prefix(2))
+        let didGroup=await m.write("queue.batch_group",["projectId":batch.id,"queueRevision":refreshedQueue.revision,"issueIds":selected,"reason":"Synthetic exact current related scope"])
         let grouped=m.state.projects.first{$0.id==batch.id}
-        verify(didGroup && grouped?.queueControl?.activeBatch?.issueIds==selected && grouped?.queueControl?.activeIssueId==selected.first && m.state.issues?.first(where:{$0.id==ids[0]})?.queued==true,"Native explicit batch selection requeues untouched old selection; no hidden primary")
+        verify(didGroup && grouped?.queueControl?.activeBatch?.issueIds==selected && grouped?.queueControl?.activeIssueId==ids[0] && m.state.issues?.first(where:{$0.id==ids[2]})?.queued==true,"Native unified batch includes selected current root immediately and no unselected member")
         if let q=grouped?.queueControl{let didSplit=await m.write("queue.batch_split",["projectId":batch.id,"queueRevision":q.revision,"issueIds":[selected[1]]]);verify(didSplit && m.state.projects.first{$0.id==batch.id}?.queueControl?.activeBatch==nil,"Native valid split requeues only explicit companion")}
-        verify(m.state.projects.first(where:{$0.name=="Fictional Release Provenance"})?.batchAvailability?.available==false,"Native approved releasing issue exposes no batch availability")
+        if let releasing=m.state.projects.first(where:{$0.name=="Fictional Release Provenance"}){verify(releasing.batchAvailability?.available==false && !canGroupBatch(releasing,all:m.state.issues ?? []),"Native approved releasing issue without eligible companions disables unified batch control")}
     }else{fatalError("Missing native batch choice fixture")}
     let before=m.state.revision
     let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])

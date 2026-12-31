@@ -12,14 +12,23 @@ struct EvidenceManifest:Codable,Equatable{let approvedDraft:EvidenceApprovedDraf
 struct PMReleaseSite:Codable,Equatable{let projectId:String;let origin:String;let priorSiteSourceSha:String;let priorCanonicalSha:String;let priorVersionId:String;let aclRevision:Int}
 struct PMReleaseTarget:Codable,Equatable{let id:String;let origin:String;let priorRevision:String;let priorReleaseId:String;let policyEvidenceUrl:String}
 struct PMReleasePlan:Codable,Equatable{let policy:String;let policyEvidenceUrl:String;let candidateTree:String;let candidateEvidenceUrl:String;let site:PMReleaseSite?;var branch:String?=nil;var target:PMReleaseTarget?=nil}
+func readableDeliveryEvidence(_ raw:String)->String{guard let data=raw.data(using:.utf8),let obj=try? JSONSerialization.jsonObject(with:data),let pretty=try? JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]),let text=String(data:pretty,encoding:.utf8) else{return raw};return text}
+struct PMWaveDocument:Codable,Equatable {let path:String;let evidenceUrl:String}
+struct PMWaveConstitution:Codable,Equatable {let sourceUrl:String;let sourceCommit:String;let sourceTree:String;let documents:[PMWaveDocument]}
+struct PMWaveRequirement:Codable,Equatable {let memberId:String;let acceptanceId:String;let criterion:String}
+struct PMWaveSpecification:Codable,Equatable {let requirements:[PMWaveRequirement]}
+struct PMWaveIntegration:Codable,Equatable {let evidenceUrl:String}
+struct PMWaveTask:Codable,Equatable,Identifiable {let id:String;let memberId:String;let owner:String;let worktree:String;let status:String;let dependsOn:[String];let integration:PMWaveIntegration?}
+struct PMWaveExecution:Codable,Equatable {let constitution:PMWaveConstitution;let specification:PMWaveSpecification;let tasks:[PMWaveTask];let waves:[[String]];let integratedCommit:String;let integratedTree:String}
+struct PMDeliveryPractice:Codable,Equatable {let execution:PMWaveExecution?}
 struct PMReview:Codable,Identifiable,Equatable{
-    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil;var ownerSummary:OwnerSummary?=nil;var deliveryEvidenceText:String?=nil
+    let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil;var ownerSummary:OwnerSummary?=nil;var deliveryEvidenceText:String?=nil;var deliveryPractice:PMDeliveryPractice?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
     var recordedScope:String{guard let d=decision else{return ""};if status=="superseded"{return "Historical decision. No current merge or closure authority."};if d.outcome != "approved"{return "No current merge or production authority."};if evidenceOnly && d.closureAuthorized==true{return "Verified issue closure scope only. No merge or production authority."};if d.promotionRestricted==true{return "Exact merge approved; Production promotion explicitly held by owner."};if d.productionAuthorized{return "Exact merge and normal Production promotion approved. Independent qualification and platform permissions remain required."};if d.normalDeliveryAuthorized==true{return releasePlan?.policy=="source-only-after-pm" ? "Normal source/distribution delivery approved; no live Production destination.":"Normal source completion approved; no live Production destination asserted."};return d.mergeAuthorized ? "Historical recorded exact merge scope; no new promotion authority inferred.":"No current merge or production authority."}
 
     var markdown:String{
         let checked=checks.map{"- "+$0.label+" — "+$0.status+($0.required ? " (required)":"")}.joined(separator:"\n")
-        return ["# "+title,description,"## Changes",changes.map{"- "+$0}.joined(separator:"\n"),"## What To Test",whatToTest.map{"- "+$0}.joined(separator:"\n"),"## Verified Checks",checked,"## Limitations",limitations.map{"- "+$0}.joined(separator:"\n"),"Candidate: "+candidate,"Issue: "+source.issueUrl,evidenceOnly ? "Mode: Evidence Only (No Repository Changes)" : "PR: "+source.prUrl,evidenceOnly ? "Verified source: "+(evidenceManifest?.source.sourceUrl ?? "")+"\nTerminal evidence: "+evidenceUrl+"\nApproval permits verified issue closure only; no merge or production scope." : "Checks: "+source.checksUrl,"App: "+appUrl,"Guide: "+guideUrl,deliveryEvidenceText.map{"## Delivery Qualification Evidence\n"+$0} ?? ""].joined(separator:"\n")
+        return ["# "+title,description,"## Changes",changes.map{"- "+$0}.joined(separator:"\n"),"## What To Test",whatToTest.map{"- "+$0}.joined(separator:"\n"),"## Verified Checks",checked,"## Limitations",limitations.map{"- "+$0}.joined(separator:"\n"),"Candidate: "+candidate,"Issue: "+source.issueUrl,evidenceOnly ? "Mode: Evidence Only (No Repository Changes)" : "PR: "+source.prUrl,evidenceOnly ? "Verified source: "+(evidenceManifest?.source.sourceUrl ?? "")+"\nTerminal evidence: "+evidenceUrl+"\nApproval permits verified issue closure only; no merge or production scope." : "Checks: "+source.checksUrl,"App: "+appUrl,"Guide: "+guideUrl,deliveryEvidenceText.map{"## Delivery Qualification Evidence\n"+readableDeliveryEvidence($0)} ?? ""].joined(separator:"\n")
     }
 }
 struct QuestionOption:Codable,Identifiable,Equatable{let id:String;let label:String;let description:String}
@@ -122,7 +131,8 @@ struct PMReviewDetail:View{
             if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").caption()}
         }.frame(maxWidth:.infinity,alignment:.leading)}
         if let a=r.releasePlan{PMReleasePlanCard(m:m,plan:a)}
-        if let evidence=r.deliveryEvidenceText{Text("Exact Delivery Qualification Evidence").font(.system(size:17,weight:.semibold));Text("Agent-owned plan, before/after test trace and matching Guide proof.").caption();Text(evidence).font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}
+        if let waves=r.deliveryPractice?.execution{PMWaveDetails(m:m,e:waves)}
+        if let evidence=r.deliveryEvidenceText{Text("Exact Delivery Qualification Evidence").font(.system(size:17,weight:.semibold));Text("Agent-owned plan, scoped constitution/specification and task evidence when applicable, before/after test trace and matching Guide proof.").caption();Text(readableDeliveryEvidence(evidence)).font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}
         if let members=r.batchIssues,!members.isEmpty{Text("Combined Approved Scope").font(.system(size:17,weight:.semibold));ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("Issue #"+String(x.issueNumber)+" · "+x.title).small();NativeMarkdown(raw:x.acceptance);link("Issue",x.issueUrl);link("Evidence",x.evidenceUrl)}}}}
         Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
         Text("What To Test").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.whatToTest.map{"- "+$0}.joined(separator:"\n"))
@@ -173,4 +183,18 @@ struct QuestionDetail:View{
         }else if q.status=="obsolete"{Text("No Longer Required").font(.system(size:17,weight:.semibold));Text(q.resolution?.reason ?? "Exact scope changed.").small();if let v=q.resolution?.evidenceUrl,let u=URL(string:v){Link("Verified Evidence",destination:u)}}else if let r=q.response{Text("Recorded Response").font(.system(size:17,weight:.semibold));Text(q.options.first(where:{$0.id==r.optionId})?.label ?? "").small();NativeMarkdown(raw:r.text)}
         Text(m.message).caption()
     }.padding(24)}.onAppear{let d=m.savedDraft(draftKey);selected=d["selected"] ?? "";response=d["response"] ?? ""}.onChange(of:selected){_,_ in saveDraft()}.onChange(of:response){_,_ in saveDraft()}}
+}
+
+struct PMWaveDetails:View {
+    @ObservedObject var m:WorkbenchStore
+    let e:PMWaveExecution
+    var body:some View{VStack(alignment:.leading,spacing:9){
+        Text("Constitution, Specification And Execution Waves").font(.system(size:17,weight:.semibold))
+        Text("One integrated candidate · \(e.specification.requirements.count) approved requirements · \(e.tasks.count) tasks · \(e.waves.count) execution waves. Agent-owned plan; no extra owner approval.").caption()
+        Text("Constitution Source: "+e.constitution.sourceUrl).small()
+        Text(e.constitution.sourceCommit+" · Tree "+e.constitution.sourceTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+        ForEach(Array(e.constitution.documents.enumerated()),id:\.offset){_,d in ButtonP(title:d.path){m.openReviewURL(d.evidenceUrl)}}
+        ForEach(Array(e.waves.enumerated()),id:\.offset){n,w in VStack(alignment:.leading,spacing:6){Text("Wave "+String(n+1)).font(.headline);ForEach(w,id:\.self){id in if let t=e.tasks.first(where:{$0.id==id}){Text(t.id+" · "+(t.status=="integrated" ? "Integrated":t.status)).small();Text(t.memberId+" · "+t.owner+" · "+t.worktree).caption();if !t.dependsOn.isEmpty{Text("Depends On: "+t.dependsOn.joined(separator:", ")).caption()};if let ev=t.integration{ButtonP(title:"Task Evidence"){m.openReviewURL(ev.evidenceUrl)}}}}}}
+        Text("Integrated Candidate: "+e.integratedCommit+" · Tree "+e.integratedTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+    }}
 }

@@ -139,7 +139,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const project=state.projects.find(x=>x.id===p.projectId),streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
   const stream=state.workstreams.find(x=>x.id===streamId);
   if(!stream||stream.orphanRemoval||stream.projectId!==project.id||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
-  const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel,deliveryPolicyVersion:grant.types.includes("delivery.practice")&&grant.types.includes("delivery.guide")?1:null},now);worker=applied.worker;
+  const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel,deliveryPolicyVersion:grant.types.includes("delivery.practice")&&grant.types.includes("delivery.guide")?1:null,deliveryWaveVersion:grant.types.includes("delivery.practice")&&grant.types.includes("delivery.guide")?1:null},now);worker=applied.worker;
   if(applied.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId:p.reportId,worker}};
   context=applied.context;
   if(p.op==="hold_ready")for(const q of state.questions||[])if(q.projectId===project.id&&q.status==="pending"&&q.scope?.runId===project.worker.runId&&q.scope?.generation===project.worker.generation&&q.scope?.checkpointId===p.checkpointId&&q.reporterId===reporterId){
