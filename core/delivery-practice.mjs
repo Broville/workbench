@@ -226,6 +226,6 @@ export function requirePractice(s,p,root,candidate,candidateTree){
   })};
  });
  const snapshot={version:VERSION,worker:scope.worker,source:scope.target,planRecordedAt:run.recordedAt,...run.inheritedFrom?{inheritedFrom:run.inheritedFrom}:{},...run.preExistingAdoptedPR?{preExistingAdoptedPR:run.preExistingAdoptedPR}:{},baseline:run.baseline,candidate,candidateTree,members,...execution?{execution}:{},executionPermit:false};
- if(byteLength(snapshot)>(execution?24*1024:MAX_RUN_BYTES))fail("Exact delivery snapshot exceeds bounded PM evidence budget");
+ if(byteLength(snapshot)>(execution?MAX_WAVE_RUN_BYTES:MAX_RUN_BYTES))fail("Exact delivery snapshot exceeds bounded PM evidence budget");
  return frozen(structuredClone(snapshot));
 }

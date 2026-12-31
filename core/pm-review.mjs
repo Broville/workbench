@@ -7,6 +7,24 @@ import {ownerSummary} from "./owner-summary.mjs";
 import {boundArtifacts} from "./workshop.mjs";
 const fail=(m,s=400)=>{throw new APIError(m,s)};
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const PM_EVIDENCE_LIMIT=5*1024*1024, PM_ROW_LIMIT=65536;
+const encoded=x=>new TextEncoder().encode(x).byteLength;
+const recordBytes=x=>encoded(JSON.stringify(x));
+function artifactBytes(s,ids){
+ return ids.reduce((total,id)=>{const b=(s.artifactBindings||[]).find(a=>a.id===id),m=(s.artifacts||[]).find(a=>a.id===id);
+  if(!b?.verified||!Number.isSafeInteger(b.size)||b.size<1||m?.size!==b.size||m.sha256!==b.sha256)fail("Verified immutable PM attachment size required",409);
+  return total+b.size;},0);
+}
+function evidenceBudget(qualificationBytes,showcaseBytes,feedbackBytes=0){
+ const totalBytes=qualificationBytes+showcaseBytes+feedbackBytes;
+ if(totalBytes>PM_EVIDENCE_LIMIT)fail("PM evidence exceeds the 5 MiB aggregate allowance",409);
+ return {limit:PM_EVIDENCE_LIMIT,qualificationBytes,showcaseBytes,feedbackBytes,totalBytes};
+}
+export function deliveryEvidenceProjection(r){
+ if(r.deliveryEvidenceText!==undefined)return r.deliveryEvidenceText;
+ return r.guideDelivery||r.deliveryPractice?JSON.stringify({...r.guideDelivery?{guide:r.guideDelivery}:{},...r.deliveryPractice?{practice:r.deliveryPractice}:{}},null,r.deliveryPractice?.execution?0:2):undefined;
+}
+
 const keys=(x,allowed)=>{if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).some(k=>!allowed.includes(k)))fail("Unsupported review field")};
 const text=(x,n,max,required=false)=>{if(x==null)x="";if(typeof x!=="string"||x.length>max||required&&!x.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(x))fail("Invalid "+n);return x.trim()};
 const key=(x,n)=>{x=text(x,n,160,true);if(!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(x))fail("Invalid "+n);return x};
@@ -157,11 +175,14 @@ function showcase(s,p,i,input,now,reporter){
  }
  const deliveryEvidence=guideDelivery||deliveryPractice?{...guideDelivery?{guide:guideDelivery}:{},...deliveryPractice?{practice:deliveryPractice}:{}}:null;
  const deliveryEvidenceText=deliveryEvidence?JSON.stringify(deliveryEvidence,null,deliveryPractice?.execution?0:2):null;
- if(deliveryEvidenceText&&new TextEncoder().encode(deliveryEvidenceText).length>24000)fail("Delivery evidence exceeds bounded technical record; provide concise exact linked proofs",409);
+ const budget=evidenceBudget(deliveryEvidenceText?encoded(deliveryEvidenceText):0,artifactBytes(s,artifactIds));
  const manifest=evidenceOnly?evidenceManifest(p,i,i.external,revision,artifactIds,s,evidenceUrl):null;
  const summary=ownerSummary(input.ownerSummary,{revision,candidate});
- const r={id,projectId:p.id,issueId:i.id,revision,candidate,...guideDelivery?{guideDelivery}:{},...deliveryPractice?{deliveryPractice}:{},...deliveryEvidenceText?{deliveryEvidenceText}:{},...summary?{ownerSummary:summary}:{},...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
- if(new TextEncoder().encode(JSON.stringify(r)).length>60000)fail("PM evidence exceeds bounded record; provide concise linked proofs",409);
+ const r={id,projectId:p.id,issueId:i.id,revision,candidate,...guideDelivery?{guideDelivery}:{},...deliveryPractice?{deliveryPractice}:{},evidenceBudget:budget,...summary?{ownerSummary:summary}:{},...evidenceOnly?{candidateType:"evidence_only",evidenceManifest:manifest}:{},kind:"pm_testing",status:"pending",title:text(input.title,"Showcase title",160,true),description:text(input.description,"Showcase overview",3000),changes:list(input.changes,"changes"),whatToTest:list(input.whatToTest,"what to test"),checks:checked,limitations,appUrl,guideUrl,evidenceUrl,artifactIds,source:{provider,repositoryId:p.identity.externalId,externalId:i.external.externalId,issueNumber:i.external.number??null,issueUrl:i.external.url??"",prUrl:i.external.prUrl??"",checksUrl:i.external.checksUrl??"",target:structuredClone(i.target)},mergeAfterPM:input.mergeAfterPM,normalDelivery,...plan?{releasePlan:plan}:{},...batchIssues?{batchIssues}:{},previousId:previous?.id??null,createdAt:now,reporterId:reporter?.id??null,reporterLabel:reporter?.label??"Owner-attested"};
+ // The exact typed evidence is retained once; bulk file bytes live in verified
+ // existing attachment chunks. Keep room for the decision's immutable context.
+ const decisionHeadroom=8192+recordBytes({ownerSummary:r.ownerSummary,releasePlan:r.releasePlan});
+ if(recordBytes(r)+decisionHeadroom>PM_ROW_LIMIT)fail("PM structured record exceeds safe row headroom; use verified sealed files for additional evidence",409);
  s.pmReviews??=[];if(s.pmReviews.some(x=>x.id===id))fail("Duplicate PM revision",409);
  s.pmReviews.push(r);i.pmRequired=true;i.pm={id,revision,candidate,status:r.status,prUrl:r.source.prUrl,latestGrade:previous?.decision?.grade??i.pm?.latestGrade??""};i.updatedAt=now;
  return result(p,r,"PM Testing Showcase ready for exact owner decision");
@@ -217,7 +238,8 @@ export function structuredAction(s,type,x,now){
  if(x.outcome==="changes_requested"&&!notes&&!artifactIds.length)fail("Provide actionable feedback or an attachment");
  if(x.promotionRestricted!==undefined&&typeof x.promotionRestricted!=="boolean"||x.promotionRestricted===true&&(x.outcome!=="approved"||evidenceType(r)||!r.releasePlan||r.releasePlan.policy==="source-only-after-pm"||!notes))fail("An exceptional owner promotion restriction requires explicit approval and reason");
  const productionAuthorized=x.outcome==="approved"&&!evidenceType(r)&&!!(r.releasePlan?.site||r.releasePlan?.target)&&x.promotionRestricted!==true;
- r.status=x.outcome;r.decision={outcome:x.outcome,grade:g,notes,artifactIds,candidate:r.candidate,revision:r.revision,createdAt:now,authority:"authenticated-instance-owner",...r.ownerSummary?{ownerSummary:structuredClone(r.ownerSummary)}:{},mergeAuthorized:x.outcome==="approved"&&r.mergeAfterPM,...evidenceType(r)?{closureAuthorized:x.outcome==="approved"&&r.checks.every(c=>!c.required||c.status==="passed")}:{},...r.releasePlan&&x.outcome==="approved"?{releasePlan:structuredClone(r.releasePlan)}:{},productionAuthorized,...r.normalDelivery?{normalDeliveryAuthorized:x.outcome==="approved"&&x.promotionRestricted!==true,promotionRestricted:x.promotionRestricted===true}:{}};i.pm.status=r.status;i.pm.latestGrade=g;i.updatedAt=now;
+ if(r.evidenceBudget){const b=r.evidenceBudget;r.evidenceBudget=evidenceBudget(b.qualificationBytes,b.showcaseBytes,artifactBytes(s,artifactIds));}
+ r.status=x.outcome;r.decision={outcome:x.outcome,grade:g,notes,artifactIds,candidate:r.candidate,revision:r.revision,createdAt:now,authority:"authenticated-instance-owner",...r.ownerSummary?{ownerSummary:structuredClone(r.ownerSummary)}:{},mergeAuthorized:x.outcome==="approved"&&r.mergeAfterPM,...evidenceType(r)?{closureAuthorized:x.outcome==="approved"&&r.checks.every(c=>!c.required||c.status==="passed")}:{},...r.releasePlan&&x.outcome==="approved"?{releasePlan:structuredClone(r.releasePlan)}:{},productionAuthorized,...r.normalDelivery?{normalDeliveryAuthorized:x.outcome==="approved"&&x.promotionRestricted!==true,promotionRestricted:x.promotionRestricted===true}:{}};if(recordBytes(r)>PM_ROW_LIMIT)fail("PM decision exceeds safe record size; use a sealed feedback attachment",409);i.pm.status=r.status;i.pm.latestGrade=g;i.updatedAt=now;
  return result(p,r,r.status==="approved"?"Exact PM Testing approval recorded; normal delivery follows":"Changes requested on same issue; fresh PM revision required");
 }
 export function structuredReport(s,x,grant,now){
