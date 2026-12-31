@@ -1,4 +1,4 @@
-import {observeGuide,requestGuide} from "./guide-link.mjs";
+import {observeGuide,requestGuide,rebindGuide} from "./guide-link.mjs";
 import {APIError} from "./state.mjs";
 const bad=(s,code=400)=>{throw new APIError(s,code)};
 const ensure=(v,s)=>{if(!v)bad(s)};
@@ -17,10 +17,11 @@ const find=(s,p,kind,key)=>records(s,p,kind).find(x=>x.key===key)||bad("Guide re
 const add=(s,p,record)=>{const list=s.guideRecords??=[];const recordId=p.projectId+":"+record.kind+":"+record.key;if(list.some(x=>x.id===recordId))bad("Guide records are immutable",409);list.push({id:recordId,projectId:p.projectId,...record})};
 function invalidateGuideObservation(pr,now,reason){const ob=pr.adapter?.observations?.field_guide;if(ob?.status==="verified"||ob?.status==="verification_pending")pr.adapter.observations.field_guide={...ob,status:"verification_pending",invalidatedAt:now,reason:"Previously Verified Guide Source Is No Longer Current: "+reason};}
 const bump=(c,p)=>{if(c.revision!==p.expectedRevision)bad("Guide revision changed",409);c.revision++};
-export const isGuideAction=t=>["guide.configure","guide.rollback","guide.request"].includes(t);
+export const isGuideAction=t=>["guide.configure","guide.rollback","guide.request","guide.rebind"].includes(t);
 export const isGuideReport=t=>["guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link"].includes(t);
 export function guideAction(s,t,p,now){
  const pr=project(s,p);
+ if(t==="guide.rebind"){const archiveId=rebindGuide(s,pr,p,now);return {projectId:p.projectId,summary:"Owner recorded exact canonical Field Guide move; prior archive retained, no external action authorized",context:{status:"recorded",entityId:archiveId}};}
  if(t==="guide.request"){if(Object.keys(p).some(k=>k!=="projectId"))bad("Unsupported Guide creation field");const a=requestGuide(pr,now);return {duplicate:a.duplicate,projectId:p.projectId,summary:"Guide creation requested; no external action authorized",context:{status:"recorded",entityId:a.request.id}};}
  if(t==="guide.configure")bad("Field Guide environment inventory is agent-managed; manual configuration retired",409);
  const c=cfg(s,p);const r=find(s,p,"release",p.archiveId);ensure(r.complete&&c.environments.includes(r.environment)&&str(p.reason),"Rollback requires exact complete archived manifest and reason");bump(c,p);c.availability[r.environment]={status:"historical",archiveId:r.key,reason:p.reason,at:now};invalidateGuideObservation(pr,now,"Historical archive pointer restored");
@@ -53,8 +54,8 @@ async function inventoryReport(s,p,now){
  return {event:{summary:"Scoped Guide topology observed; complete Guide coverage remains separately verified",context:{status:"recorded"}},receipt:{guideRevision:pr.guide.revision,inventoryDigest,executionPermit:false}};
 }
 const normBounds=b=>Array.isArray(b)&&b.length===4&&b.every(x=>typeof x==="number"&&Number.isFinite(x))&&b[0]>=0&&b[1]>=0&&b[2]>0&&b[3]>0&&b[0]+b[2]<=100.001&&b[1]+b[3]<=100.001;
-export async function guideReport(s,p,now){
- if(p.type==="guide.link")return observeGuide(project(s,p),p,now);
+export async function guideReport(s,p,now,grant){
+ if(p.type==="guide.link")return observeGuide(project(s,p),p,now,s,grant);
  if(p.type==="guide.inventory")return inventoryReport(s,p,now);
  const c=cfg(s,p),q=p.record??{};
  const done=(summary,receipt={})=>({event:{summary,context:{status:"verified"}},receipt});

@@ -53,7 +53,7 @@ struct IssueLibraryDetail:View{
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
      .sheet(isPresented:$batch){BatchManageSheet(m:m,p:p,all:all)}
      .sheet(isPresented:$planOpen){PlannedBatchSheet(m:m,p:p,existing:editingPlan)}
-     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else if op.mode=="retire"{RetireIssueSheet(m:m,p:p,i:op.issue,all:all)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
+     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else if op.mode=="retire"{RetireIssueSheet(m:m,p:p,i:op.issue,all:all)}else if op.mode=="manual-recovery"{ManualRecoverySheet(m:m,p:p,i:op.issue)}else if op.mode=="delete-draft"{DeleteDraftSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
     func unit(_ i:ManagedIssue)->[String]{if let plan=i.plannedBatchId{return rows.filter{$0.plannedBatchId==plan}.map(\.id)};return [i.id]}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,from>=0,from<rows.count,to>=0,to<rows.count else{return};let source=unit(rows[from]),target=unit(rows[to]);guard !source.contains(rows[to].id) else{return};var ids=rows.map(\.id).filter{!source.contains($0)};guard let start=ids.firstIndex(of:target[0]) else{return};ids.insert(contentsOf:source,at:start+(to>from ? target.count:0));Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func planCard(_ plan:PlannedBatch)->some View{let first=rows.firstIndex{$0.plannedBatchId==plan.id} ?? -1;let end=first+plan.issueIds.count-1;return Card{VStack(alignment:.leading,spacing:8){
@@ -75,6 +75,7 @@ struct IssueLibraryDetail:View{
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
+        if i.draftDeleteEligible==true{ButtonP(title:"Delete Draft",disabled:!m.writable){op(i,"delete-draft")}}
         if i.status=="draft"{ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}}
         else if i.status=="changes_requested"{HStack{
             if i.adoption==nil{ButtonP(title:"Revise Draft",prominent:true,disabled:!m.writable){op(i,"revise")}}
@@ -95,6 +96,7 @@ struct IssueLibraryDetail:View{
             ButtonP(title:"Move Down",disabled:!m.writable || n==rows.count-1){move(n,n+1)}
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id && i.batchRootId==nil{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
         else if i.retirement==nil && i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
+        if i.status=="open" && p.queueControl?.activeIssueId==i.id && i.manualRecovery?.status=="awaiting_reconciliation"{ButtonP(title:"Reconcile Prior PM",prominent:true,disabled:!m.writable){op(i,"manual-recovery")}}
         if i.status=="open" && p.queueControl?.activeIssueId==i.id && p.queueControl?.activeBatch==nil && i.retirement==nil && i.external != nil && i.approval != nil{let retained=p.worker.map{!["succeeded","failed","cancelled"].contains($0.phase)} ?? false;ButtonP(title:"Retire Selected Root",disabled:!m.writable || (retained && (p.worker?.checkpoint==nil || p.worker?.phase=="cancel_requested"))){op(i,"retire")};if retained && p.worker?.checkpoint==nil{Text("Pause worker for a checkpoint before retirement.").caption()}}
         if !["draft","changes_requested"].contains(i.status){ButtonP(title:"Source And Exact Draft"){op(i,"source")}}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
@@ -109,8 +111,8 @@ struct IssueDraftReviewDetail:View{
         if i.adoption != nil{Text("Existing issue adoption; no duplicate or transferred PM approval.").small()};OwnerSummaryCard(summary:summary,fallback:i.body);ButtonP(title:"Technical Details"){technicalOpen=true}
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){PrivateAttachmentList(m:m,ids:r.input.artifactIds)}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []));if let feedback=i.feedback{Text(feedback).small()}
-        if ["draft","changes_requested"].contains(i.status){HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op("approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op("feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op("revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op("split")}}}}
-    }.padding(24)}.sheet(item:$operation){op in ManagedIssueSheet(m:m,p:p,op:op)}
+        if ["draft","changes_requested"].contains(i.status){HStack{if i.status=="draft"{ButtonP(title:i.adoption==nil ? "Approve Draft":"Approve Adoption",prominent:true,disabled:!m.writable){op("approve")}};ButtonP(title:"Request Changes",disabled:!m.writable){op("feedback")};if i.adoption==nil{ButtonP(title:"Revise Draft",disabled:!m.writable){op("revise")};ButtonP(title:"Split Draft",disabled:!m.writable){op("split")}};if i.draftDeleteEligible==true{ButtonP(title:"Delete Draft",disabled:!m.writable){op("delete-draft")}}}}
+    }.padding(24)}.sheet(item:$operation){op in if op.mode=="delete-draft"{DeleteDraftSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}
     .sheet(isPresented:$technicalOpen){SheetShell(title:"Technical Details",help:i.title+" · Draft Revision "+String(i.draftRevision)){
        DraftText(bodyText:i.body);if let a=i.adoption{AdoptionSummary(m:m,a:a)}
        if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text("Original Request").font(.headline);Text(r.input.text).small();Text(r.source.sourceId).caption().textSelection(.enabled)}
@@ -295,4 +297,35 @@ struct ManagedIssueSheet:View{
         if ["feedback","revise"].contains(op.mode){guard let files=await m.upload(attachments,scope:UploadScope(projectId:p.id,kind:op.mode=="feedback" ? "issue_feedback":"issue_draft",sourceId:i.id+":"+String(i.draftRevision))) else{return false};data["artifactIds"]=files.map(\.id)}
         return await m.write(type,data,precondition:initialGuard)
     }
+}
+
+struct ManualRecoverySheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
+    @Environment(\.dismiss) var dismiss
+    @State var confirmed=false
+    let initialGuard:String?
+    init(m:WorkbenchStore,p:Project,i:ManagedIssue){self.m=m;self.p=p;self.i=i;initialGuard=m.guardFor("issue.reconcile_completed",["projectId":p.id,"issueId":i.id])}
+    var body:some View{SheetShell(title:"Reconcile Prior PM",help:"Record the existing exact prior owner decision. No repeat merge or deployment."){
+      if let r=i.manualRecovery?.proof{
+        Text(i.title).font(.headline);Text(r.facts.priorApproval.quote).small();Text(r.facts.priorApproval.approvedAt+" · "+r.facts.priorApproval.sourceId).caption()
+        Text("Candidate "+r.binding.candidate+" · Merge "+r.facts.mergeSha+" · Deployment "+r.facts.deploymentId).caption()
+        ButtonP(title:"Qualification"){m.openURL(r.facts.qualificationUrl)};ButtonP(title:"Actual Release"){m.openURL(r.facts.releaseUrl)}
+        Toggle("I confirm this exact prior manual PM approval and completed delivery.",isOn:$confirmed)
+        ButtonP(title:"Record Reconciliation",prominent:true,disabled:!confirmed || !m.writable){Task{if await m.write("issue.reconcile_completed",["projectId":p.id,"issueId":i.id,"queueRevision":p.queueControl?.revision ?? 0,"draftRevision":i.draftRevision,"candidate":r.binding.candidate,"sourceId":r.facts.priorApproval.sourceId,"confirm":true],precondition:initialGuard){dismiss()}}}
+      }
+    }}
+}
+
+struct DeleteDraftSheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
+    @Environment(\.dismiss) var dismiss
+    @State var confirmed=false
+    let initialGuard:String?
+    init(m:WorkbenchStore,p:Project,i:ManagedIssue){self.m=m;self.p=p;self.i=i;initialGuard=m.guardFor("issue.delete_draft",["projectId":p.id,"issueId":i.id])}
+    var body:some View{SheetShell(title:"Delete Draft",help:"Permanently discard only this exact unapproved draft. Shared source, attachments and other issues remain. No GitHub action."){
+      Text(i.title).font(.headline);Text((i.displayId ?? i.id)+" · Draft Revision "+String(i.draftRevision)).caption()
+      Toggle("I confirm permanent deletion of this exact draft.",isOn:$confirmed)
+      Text(m.message).caption()
+      HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Delete Draft",prominent:true,disabled:!confirmed || !m.writable){Task{if await m.write("issue.delete_draft",["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"confirmDelete":true],precondition:initialGuard){dismiss()}}}}
+    }}
 }

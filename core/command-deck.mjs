@@ -1,3 +1,4 @@
+import {terminalDeliveryAttention} from "./terminal-recovery.mjs";
 import {evidenceCandidateCurrent,questionScopeCurrent} from "./pm-review.mjs";
 import {releaseProgress} from "./release.mjs";
 import {ciSelected,ciMonitoring} from "./ci-monitor.mjs";
@@ -19,12 +20,12 @@ export function commandDeck(state,now=new Date().toISOString()){
    const pending=attention.filter(a=>a.projectId===p.id),w=p.worker?.taskId===i.id?p.worker:null,lane=projectObservation({...p,queueControl:{...p.queueControl,pendingDrafts:0}},false,now),working=!!w&&lane.activeWorker&&w.phase==="running";
    const linked=pending.find(a=>a.kind==="question"&&(state.questions||[]).some(q=>q.id===a.targetId&&q.scope?.issueId===i.id))||pending.find(a=>a.kind==="pm_testing"&&(state.pmReviews||[]).some(r=>r.id===a.targetId&&r.issueId===i.id));
    const missing=w?.phase==="paused"&&w.hold?.ownerInputRequired===true&&!(state.questions||[]).some(q=>q.projectId===p.id&&q.scope&&questionScopeCurrent(state,p,q)&&["pending","answered"].includes(q.status));
-   let reason=failure?"CI Failure · Remediation Pending":working?(w.lastSummary||"Verified current worker lease"):linked?.kind==="question"?"Awaiting Owner Response":linked?.kind==="pm_testing"?"Awaiting PM Testing":missing?"Owner input required; agent must publish the linked decision":release?.reason??lane.reason;
+   let reason=failure?"CI Failure · Remediation Pending":working?(w.lastSummary||"Verified current worker lease"):linked?.kind==="question"?"Awaiting Owner Response":linked?.kind==="pm_testing"?"Awaiting PM Testing":missing?"Owner input required; agent must publish the linked decision":terminalDeliveryAttention(state,p)?.reason??release?.reason??lane.reason;
    if(!working&&w?.hold&&["paused","resume_requested","hold_ready"].includes(w.phase))reason+=(w.phase==="hold_ready"?"":" · "+w.hold.reason+" · Resume: "+w.hold.resumeCondition);
    if(!working&&w?.phase==="hold_ready"&&!linked)reason="Condition satisfied; awaiting actual worker continuation";
-   return [{id:i.id,projectId:p.id,projectName:p.name,title:i.title,working,reason,...release?{releaseLabel:release.label,releaseEvidenceUrl:release.evidenceUrl}: {},...ciAlert?{ciLabel:failure?"CI Remediation Pending":ciAlert.status==="unavailable"?"CI Runner Unavailable":"CI Verification Pending",ciEvidenceUrl:ciAlert.evidenceUrl}: {},summary:w?.lastSummary||"",batchCount:p.queueControl?.activeBatch?.issueIds?.length||1,sourceIssue:i.external?.url||null,sourcePR:i.external?.prUrl||null,sourceChecks:i.external?.checksUrl||null,reviewId:linked?.targetId||null}];
+   return [{id:i.id,projectId:p.id,projectName:p.name,title:i.title,working,reason,...release?{releaseLabel:release.label,releaseEvidenceUrl:release.evidenceUrl}: {},...ciAlert?{ciLabel:failure?"CI Remediation Pending":ciAlert.status==="unavailable"?"CI Runner Unavailable":"CI Verification Pending",ciEvidenceUrl:ciAlert.evidenceUrl}: {},summary:w?.phase==="succeeded"?"":w?.lastSummary||"",...w?.phase==="succeeded"&&w.lastSummary?{historicalWorkerSummary:w.lastSummary}: {},batchCount:p.queueControl?.activeBatch?.issueIds?.length||1,sourceIssue:i.external?.url||null,sourcePR:i.external?.prUrl||null,sourceChecks:i.external?.checksUrl||null,reviewId:linked?.targetId||null}];
  });
- return {schemaVersion:1,attention,progress,ciMonitoring:projects.map(p=>({projectId:p.id,...ciMonitoring(p,now)})),projectActions:projects.map(p=>{
+ return {schemaVersion:1,attention,progress,deliveryAlerts:projects.map(p=>terminalDeliveryAttention(state,p)).filter(Boolean),ciMonitoring:projects.map(p=>({projectId:p.id,...ciMonitoring(p,now)})),projectActions:projects.map(p=>{
    const pending=attention.filter(x=>x.projectId===p.id),activeIssue=(state.issues||[]).find(x=>x.id===p.queueControl?.activeIssueId&&x.projectId===p.id);
    const queue=(state.issues||[]).filter(x=>x.projectId===p.id&&x.queued===true);
    const next=pending[0]||null;

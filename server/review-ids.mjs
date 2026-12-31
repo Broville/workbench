@@ -14,7 +14,7 @@ async function allocate(db,kind,r,generate){
  throw new APIError("Review identifier allocation unavailable; retry",503);
 }
 export async function reviewIdentifiers(db,state,generate=random){
- const s=structuredClone(state),stored=await stmt(db,"SELECT scope_key,display_id,project_id,record_id,kind,title,revision FROM workbench_review_ids").all(),ids=new Map((stored.results||[]).map(r=>[r.scope_key,r.display_id]));
+ const s=structuredClone(state);if(s.issues)s.issues=s.issues.filter(r=>r.status!=="purged");const stored=await stmt(db,"SELECT scope_key,display_id,project_id,record_id,kind,title,revision FROM workbench_review_ids").all(),ids=new Map((stored.results||[]).map(r=>[r.scope_key,r.display_id]));
  for(const [field,kind] of categories)for(const r of s[field]||[])r.displayId=ids.get(key(kind,r))??await allocate(db,kind,r,generate);
  for(const a of s.commandDeck?.attention||[]){const field=categories.find(x=>x[1]===(a.kind==="workshop"?"visual":a.kind))?.[0];const r=s[field]?.find(x=>x.id===a.entityId||x.id===a.id||x.id===a.reviewId||x.id===a.targetId);if(r)a.displayId=r.displayId;}
  if(s.projects&&s.events&&s.commandDeck)s.reviewHistory=reviewHistoryIndex(s,stored.results||[]);
@@ -26,6 +26,6 @@ export async function lookupReview(db,state,projectId,value){
  const match=current.filter(r=>r.displayId===ref.toUpperCase()||r.title.toLowerCase()===ref.toLowerCase()&&["pending","draft","changes_requested"].includes(r.status));
  if(match.length>1)throw new APIError("Ambiguous review title; use exact identifier",409);
  if(match.length)return {...match[0],historical:!["pending","draft","changes_requested"].includes(match[0].status)};
- if(/^[A-Z]{3}-[0-9]{4}$/i.test(ref)){const h=await stmt(db,"SELECT * FROM workbench_review_ids WHERE display_id=? AND project_id=?",ref.toUpperCase(),projectId).first();if(h)return {id:h.record_id,kind:h.kind,title:h.title,displayId:h.display_id,revision:h.revision,historical:true};}
+ if(/^[A-Z]{3}-[0-9]{4}$/i.test(ref)){const h=await stmt(db,"SELECT * FROM workbench_review_ids WHERE display_id=? AND project_id=?",ref.toUpperCase(),projectId).first();if(h&&h.title&&(state.issues||[]).some(i=>i.id===h.record_id&&i.status==="purged")===false)return {id:h.record_id,kind:h.kind,title:h.title,displayId:h.display_id,revision:h.revision,historical:true};}
  throw new APIError("Scoped review reference not found",404);
 }

@@ -1,3 +1,4 @@
+import {terminalDeliveryAttention} from "./terminal-recovery.mjs";
 import {ciSelected} from "./ci-monitor.mjs";
 import {releaseProgress} from "./release.mjs";
 import {projectObservation} from "./lifecycle.mjs";
@@ -19,6 +20,8 @@ export function selectedStatus(s,p,now){
  const q=p.queueControl||{},id=q.activeIssueId, i=by(s.issues,id),w=p.worker?.taskId===id?p.worker:null,r=releaseProgress(p),ci=ciSelected(p,id);
  if(!id)return null;
  if(q.retiringIssueId===id)return view("verifying","Retirement awaiting actual stopped worker and exact provider closure");
+ const terminal=terminalDeliveryAttention(s,p);
+ if(terminal&&terminal.kind!=="provider_closure")return view(terminal.ownerAction?"needs_review":terminal.kind==="missing_plan"||terminal.kind==="release_blocked"||terminal.kind==="release_target"?"blocked":"verifying",terminal.reason);
  if(r){
   if(r.phase==="blocked")return view("blocked",r.reason);
   if(i?.guideDelivery?.status==="blocked")return view("blocked",i.guideDelivery.production?.reason||i.guideDelivery.candidateObservation?.reason||"Required Guide evidence unavailable");
@@ -45,7 +48,7 @@ export function selectedStatus(s,p,now){
  if(lane.leaseExpired||w?.phase==="recovery_requested")return view("verifying",lane.reason);
  if(i?.guideDelivery?.status==="blocked")return view("blocked",i.guideDelivery.production?.reason||i.guideDelivery.candidateObservation?.reason||"Required Guide evidence unavailable");
  if(w?.phase==="succeeded"&&i?.guideDelivery?.status==="pending")return view("verifying","Matching current candidate Development Field Guide verification pending");
- if(w?.phase==="succeeded")return view("verifying",lane.reason);
+ if(w?.phase==="succeeded")return view("verifying",terminal?.reason||lane.reason);
  if(q.selectedPMStatus==="changes_requested"||q.selectedPMStatus==="superseded")return view("queued",lane.reason);
  if(ci.some(o=>o.status==="unavailable"||o.status==="interrupted"))return view("blocked","Required runner unavailable or interrupted");
  if(ci.length)return view("verifying","Exact checks pending");

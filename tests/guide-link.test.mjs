@@ -32,3 +32,41 @@ test("Durable absent-only creation dedup and exact verified completion survive a
  r=report({...known,requestId},2,"r3");b=await store.readMutation(reportSelectors(r,grant));result=await call(b,r);assert.ok(await store.commit(b,result.state));
  const done=await store.readSnapshot();assert.equal(view(done).state,"external");assert.equal(done.projects[0].guideLink.request.status,"completed");assert.throws(()=>req(done),/Verified absence/);assert.equal(done.issues?.length??0,0);db.close();
 });
+
+test("canonical Guide rebind requires scoped current public proof plus authenticated exact owner action and retains prior private archive",async()=>{
+ const tree="a".repeat(40),prod="b".repeat(40),candidate="c".repeat(40),digest="d".repeat(64);
+ const row=(environment,source,status,url,deploy)=>({environment,release:"1.0",source,status,evidenceUrl:url,tree,deploymentId:deploy,guideRevision:"1.0",guideDigest:digest});
+ const initial={...known,coverage:[row("Production",prod,"current",known.url,"prod-deployment")]};
+ let s=(await call(state(),report(initial))).state;const p=s.projects[0];p.queueControl={activeIssueId:"fictional-root"};const target={identity:p.identity,sourceUrl:p.sourceUrl},title="Fictional selected",body="Fictional approved scope";s.issues=[{id:"fictional-root",projectId:p.id,status:"open",target,title,body,draftRevision:1,approval:{authority:"authenticated-instance-owner",target,title,body,draftRevision:1},external:{provider:"github",repositoryId:p.identity.externalId,prHead:candidate,prUrl:pj.sourceUrl+"/pull/2"}}];
+ const next={...known,url:"https://public.example.test/guide",access:"public_verified",evidenceUrl:"https://public.example.test/guide",coverage:[row("Production",prod,"current","https://public.example.test/guide","prod-deployment"),row("Canary",candidate,"candidate","https://public.example.test/guide","candidate-deployment")]};
+ const proposal={...report(next,1,"move"),migrationFrom:known.url};
+ await assert.rejects(call(s,report(next,1,"not-migration")),/cannot be replaced/);
+ await assert.rejects(call(s,{...proposal,migrationFrom:"https://wrong.example.test/guide"}),/canonical/);
+ await assert.rejects(call(s,{...proposal,record:{...next,coverage:next.coverage.slice(0,1)}}),/candidate/);
+ await assert.rejects(call(s,proposal,{...grant,projects:["other"]}),/outside scope/);
+ await assert.rejects(call(s,{...proposal,record:{...next,evidenceUrl:"https://other.example.test/guide"}}),/verified public location/);
+ const reviewed=structuredClone(s);reviewed.issues[0].pm={status:"approved"};await assert.rejects(call(reviewed,proposal),/existing exact PM/);
+ await assert.rejects(call(s,{type:"guide.rebind",reportId:"agent-direct",projectId:"p1",observedAt:now,payload:{confirm:true}}),/scope|Unsupported|Unknown|Invalid/i);
+ s=(await call(s,proposal)).state;assert.equal(view(s).url,known.url);assert.equal(view(s).migration.url,next.url);
+ const payload={projectId:"p1",expectedRevision:2,priorUrl:known.url,url:next.url,reportId:"move",confirm:true};
+ const action=(state,extra={})=>applyAction(state,{type:"guide.rebind",revision:state.revision,payload:{...payload,...extra}},{now});
+ assert.throws(()=>action(s,{confirm:false}),/exact owner/);assert.throws(()=>action(s,{expectedRevision:1}),/exact owner/);assert.throws(()=>action(s,{url:"https://wrong.example.test/guide"}),/exact owner/);
+ const changed=structuredClone(s);changed.issues[0].external.prHead="e".repeat(40);assert.throws(()=>action(changed),/candidate/);
+ s=action(s);assert.equal(view(s).url,next.url);assert.equal(s.projects[0].guideLink.formerCanonical[0].url,known.url);assert.equal(s.guideRecords.find(r=>r.kind==="link_migration").former.observation.url,known.url);assert.equal(view(s).coverage.find(c=>c.environment==="Canary").source,candidate);
+ assert.throws(()=>action(s),/exact owner/);
+ s=(await call(s,report(next,3,"refresh"))).state;assert.equal(s.projects[0].guideLink.formerCanonical[0].url,known.url);assert.ok(s.guideRecords.some(r=>r.kind==="link_migration"));
+});
+
+test("Guide rebind proposal and former archive survive scoped SQLite reload without external mutation",async()=>{
+ const tree="a".repeat(40),source="b".repeat(40),digest="c".repeat(64),url="https://public.example.test/guide";
+ const row={environment:"Production",release:"1.0",source,status:"current",tree,deploymentId:"fictional-live",guideRevision:"1.0",guideDigest:digest,evidenceUrl:known.url};
+ const db=new LocalDatabase(":memory:"),store=new SqlStore(db);db.seedLegacy(state());await store.migrate();
+ let r=report({...known,coverage:[row]}),b=await store.readMutation(reportSelectors(r,grant)),result=await call(b,r);assert.ok(await store.commit(b,result.state));
+ r={...report({...known,url,access:"public_verified",evidenceUrl:url,coverage:[{...row,evidenceUrl:url}]},1,"verified-new"),migrationFrom:known.url};
+ b=await store.readMutation(reportSelectors(r,grant));result=await call(b,r);assert.ok(await store.commit(b,result.state));
+ const proposal=await store.readSnapshot();assert.equal(view(proposal).url,known.url);assert.equal(proposal.projects[0].guideLink.migration.reporterId,grant.id);
+ const payload={projectId:"p1",expectedRevision:2,priorUrl:known.url,url,reportId:"verified-new",confirm:true},action={type:"guide.rebind",payload};b=await store.readMutation(actionSelectors(action));
+ const next=applyAction(b,{...action,revision:b.revision},{now});assert.ok(await store.commit(b,next));
+ const final=await store.readMutation([["projects","p1"],["projectGuide","p1"]]);assert.equal(view(final).url,url);assert.equal(final.guideRecords.filter(x=>x.kind==="link_migration").length,1);assert.equal(final.guideRecords[0].former.observation.url,known.url);assert.equal(final.guideRecords[0].decision.authority,"authenticated-instance-owner");assert.equal(final.guideRecords[0].executionPermit,false);
+ db.close();
+});

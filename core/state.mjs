@@ -38,7 +38,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     const r=isGuideAction(action.type)?guideAction(state,action.type,p,now):adapterAction(state,action.type,p,now);if(r.duplicate)return current;state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isStructuredAction(action.type)){
-    const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId));reconcileQuestions(state,state.projects.find(x=>x.id===r.projectId),now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
+    const r=structuredAction(state,action.type,p,now);refreshPipelineSummary(state,state.projects.find(x=>x.id===r.projectId),now);reconcileQuestions(state,state.projects.find(x=>x.id===r.projectId),now);state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;
   }
   if(isChatAction(action.type)){const r=chatAction(state,action.type,p,now);if(r.duplicate)return current;state.events.push({id:uuid(),projectId:r.projectId,type:action.type,summary:r.summary,createdAt:now,evidenceUrl:"",...r.context});state.revision++;return state;}
   if(isWorkshopAction(action.type)){
@@ -46,7 +46,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
   }
   if(isPipelineAction(action.type)){
     const result=pipelineAction(state,action.type,p,now,uuid);if(result.duplicate)return current;
-    const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project);reconcileQuestions(state,project,now);
+    const project=state.projects.find(x=>x.id===p.projectId);refreshPipelineSummary(state,project,now);reconcileQuestions(state,project,now);
     state.events.push({id:uuid(),projectId:p.projectId,type:action.type,summary:result.summary,createdAt:now,evidenceUrl:"",...result.context});state.revision++;return state;
   }
   switch(action.type){
@@ -64,7 +64,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     }
     case "project.shelf":
     case "project.unshelf":{
-      const x=find(state.projects,p.id,"Project");projectId=x.id;shelfProject(x,action.type==="project.shelf"?"shelf":"unshelf",now,uuid);if(x.queueControl&&action.type==="project.unshelf"){autoSelect(state,x,now);refreshPipelineSummary(state,x);}
+      const x=find(state.projects,p.id,"Project");projectId=x.id;shelfProject(x,action.type==="project.shelf"?"shelf":"unshelf",now,uuid);if(x.queueControl&&action.type==="project.unshelf"){autoSelect(state,x,now);refreshPipelineSummary(state,x,now);}
       summary=x.shelfRequested?"Shelf requested: "+x.name:(x.status==="shelved"?"Shelved: ":"Unshelved or shelf request withdrawn: ")+x.name;
       context={entityId:x.id,title:x.name,status:"reported",worker:x.worker??null};break;
     }

@@ -15,6 +15,13 @@ test("exact disposable Canary auto-seeds one generation, blocks MCP and grants, 
  const retirement=s.projects.find(p=>p.name==="Fictional Retirement"),old=s.issues.find(i=>i.id===retirement.queueControl.activeIssueId),replacement=s.issues.find(i=>i.projectId===retirement.id&&i.queued);assert.equal(retirement.worker.phase,"paused");assert.equal(retirement.worker.checkpoint.id,"canary-retirement-checkpoint");assert.ok(replacement);
  const repeated=await (await call("/api/state")).json();assert.equal(repeated.revision,s.revision);
  const pending=s.issues.filter(i=>i.projectId===batch.id&&i.queued).sort((a,b)=>a.position-b.position),action=async(type,payload)=>{const current=await(await call("/api/state")).json(),r=await call("/api/actions",{revision:current.revision,type,payload});assert.equal(r.status,200,await r.clone().text());return r.json()};
+ const waiting=s.projects.find(p=>p.name==="Fictional Waiting"),move=waiting.guideAccess.migration;
+ assert.equal(waiting.guideAccess.url,"https://example.test/fictional-guide");assert.ok(move);
+ const rebind={projectId:waiting.id,expectedRevision:move.expectedRevision,priorUrl:move.priorUrl,url:move.url,reportId:move.reportId,confirm:true};
+ assert.equal((await call("/api/actions",{type:"guide.rebind",revision:s.revision,payload:rebind},false)).status,403);
+ assert.equal((await call("/api/actions",{type:"guide.rebind",revision:s.revision,payload:{...rebind,confirm:false}})).status,409);
+ const rebound=await action("guide.rebind",rebind),newGuide=rebound.projects.find(x=>x.id===waiting.id);
+ assert.equal(newGuide.guideAccess.url,"https://fictional-public-guide.example.test/");assert.equal(newGuide.guideLink.formerCanonical[0].url,waiting.guideAccess.url);assert.deepEqual(rebound.issues,s.issues);
  const working=s.projects.find(p=>p.name==="Fictional Working"),orphan=s.workstreams.find(w=>w.id==="fictional-canary-orphan"),active=s.workstreams.find(w=>w.id===working.worker.workstreamId);
  assert.equal(orphan.orphanRemovalEligible,true);assert.equal(active.orphanRemovalEligible,false);
  const removal=w=>({id:w.id,projectId:w.projectId,title:w.title,updatedAt:w.updatedAt,confirmRemoval:true});

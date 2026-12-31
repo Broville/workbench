@@ -37,7 +37,12 @@ struct AdoptionPriorWork:Codable,Equatable {let status:String;let candidate:Stri
 struct AdoptionPriorReview:Codable,Equatable {let title:String;let candidate:String;let summary:String;let evidenceUrl:String}
 struct RetirementReplacement:Codable,Equatable {let issueId:String;let title:String;let externalId:String?;let url:String?}
 struct IssueRetirement:Codable,Equatable {let id:String;let status:String;let reason:String;let approvedAt:String;let replacement:RetirementReplacement?}
-struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil;var presentationStatus:PresentationStatus?=nil;var plannedBatchId:String?=nil;var ownerSummary:OwnerSummary?=nil}
+struct ManualRecoveryApproval:Codable,Equatable {let channel:String;let sourceId:String;let approvedAt:String;let quote:String}
+struct ManualRecoveryFacts:Codable,Equatable {let mergeSha:String;let deploymentId:String;let qualificationUrl:String;let releaseUrl:String;let priorApproval:ManualRecoveryApproval}
+struct ManualRecoveryBinding:Codable,Equatable {let candidate:String}
+struct ManualRecoveryProof:Codable,Equatable {let binding:ManualRecoveryBinding;let facts:ManualRecoveryFacts}
+struct ManualRecovery:Codable,Equatable {let status:String;let proof:ManualRecoveryProof}
+struct ManagedIssue:Codable,Equatable,Identifiable {let id:String;let projectId:String;let requestId:String;let draftRevision:Int;let title:String;let body:String;let status:String;let queued:Bool;let position:Int?;let queuePending:Bool?;let feedback:String?;let external:ExternalIssue?;let approval:IssueApproval?;let createdAt:String;let updatedAt:String;var feedbackArtifacts:[String]?=nil;var draftArtifacts:[String]?=nil;var pmRequired:Bool?=nil;var pm:PMPointer?=nil;var target:ManagedIssueTarget?=nil;var adoption:AdoptionEvidence?=nil;var batchRootId:String?=nil;var displayId:String?=nil;var retirement:IssueRetirement?=nil;var presentationStatus:PresentationStatus?=nil;var plannedBatchId:String?=nil;var ownerSummary:OwnerSummary?=nil;var manualRecovery:ManualRecovery?=nil;var draftDeleteEligible:Bool?=nil}
 struct CIRunnerRoute:Codable,Equatable {
     var github:Bool=true;var local:Bool=true;var priority:String="github";var required:Bool?=nil
     var payload:[String:Any]{var result:[String:Any]=["github":github,"local":local,"priority":priority];if let required{result["required"]=required};return result}
@@ -50,7 +55,8 @@ struct CIProjectPolicy:Codable,Equatable {var revision:Int=0;var standardLinux=C
 struct CIAlert:Codable,Equatable{let jobKey:String;let status:String;let evidenceUrl:String}
 struct CIMonitoring:Codable,Equatable{let health:String;let reason:String;let alerts:[CIAlert]}
 struct ExternalGuideCoverage:Codable,Equatable {let environment:String;let release:String;let source:String;let status:String;let evidenceUrl:String}
-struct ProjectGuideAccess:Codable,Equatable {let state:String;let url:String?;let reason:String;let coverage:[ExternalGuideCoverage]?}
+struct ProjectGuideMigration:Codable,Equatable {let priorUrl:String;let url:String;let reportId:String;let expectedRevision:Int;let evidenceUrl:String;let reason:String}
+struct ProjectGuideAccess:Codable,Equatable {let state:String;let url:String?;let reason:String;let coverage:[ExternalGuideCoverage]?;var migration:ProjectGuideMigration?=nil;var formerArchiveUrl:String?=nil}
 struct Project:Codable,Identifiable,Equatable {
     let id:String;let name:String;let description:String;let status:String;let objective:String;let sourceUrl:String
     var identity:ProjectIdentity?=nil;var sourceReceipt:SourceReceipt?=nil;var lifecycle:ProjectLifecycle?=nil;var worker:WorkerRecord?=nil;var shelfRequested:Bool?=nil;var queueControl:QueueControl?=nil;var guide:GuideSummary?=nil;var guideAccess:ProjectGuideAccess?=nil;var reconciliation:[NativeAdapterObservation]?=nil;var ciPolicy:CIProjectPolicy?=nil;var batchAvailability:BatchAvailability?=nil;var ciMonitoring:CIMonitoring?=nil;var presentationStatus:PresentationStatus?=nil
