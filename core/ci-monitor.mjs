@@ -74,7 +74,7 @@ export function ciReport(s,p,x,grant,now,uuid){
  }
  if(previous?.route?.kind==="draft"&&o.status!=="failed"&&previous.head===o.head)o.route=previous.route;
  if((previous?.status==="failed"||previous?.priorFailure)&&o.status==="passed")o.resolvedFailure={...(previous.priorFailure??{head:previous.head,tree:previous.tree,evidenceUrl:previous.evidenceUrl}),byHead:o.head,byTree:o.tree};
- if(previous?.route?.kind==="draft"&&o.status==="passed"){const d=(s.issues||[]).find(i=>i.id===previous.route.issueId);if(d?.status==="draft"){d.status="superseded";d.updatedAt=now;d.feedback="Exact CI remediation verified; historical failure retained. "+o.evidenceUrl}}
+ if(previous?.route?.kind==="draft"&&o.status==="passed"){const d=(s.issues||[]).find(i=>i.id===previous.route.issueId);if(d&&["draft","duplicate_pending","duplicate_match"].includes(d.status)&&!d.approval){d.status="superseded";d.updatedAt=now;d.feedback="Exact CI remediation verified; historical failure retained. "+o.evidenceUrl}}
  m.current[o.key]=o;m.health={status:"available",reason:"Fresh exact check observation; coverage is limited to reported checks",evidenceUrl:o.evidenceUrl,observedAt:x.observedAt,reporterId:grant.id};
  return event(o.status==="failed"?"Actual CI failure queued for "+(o.route.kind==="selected"?"retained issue remediation":o.route.kind==="draft"?"owner draft approval":"source reconciliation"):o.status==="passed"?"Exact CI check passed; historical failure retained":"CI check "+o.status,{head:o.head,tree:o.tree,runId:o.runId,attempt:o.attempt,jobId:o.jobId,issueId:o.route.issueId??null,...o.resolvedFailure?{resolvedFailure:o.resolvedFailure}:{}});
 }

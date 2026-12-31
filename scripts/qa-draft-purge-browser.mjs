@@ -6,11 +6,12 @@ import path from "node:path";
 import {tmpdir} from "node:os";
 import net from "node:net";
 import {spawn} from "node:child_process";
-import {demoState,applyAction} from "../core/state.mjs";
+import {fixtureAction} from '../tests/fixtures/duplicate-qualified.mjs';
+import {demoState} from "../core/state.mjs";
 import {localStore} from "../server/local-store.mjs";
 const out=path.resolve(process.env.WORKBENCH_PROOF_DIR||".tmp/draft-purge-proofs");await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload});
 try{
  for(const [name,width,height] of [["desktop",1440,1000],["tablet-landscape",1180,820],["tablet-portrait",820,1180],["phone-landscape",880,400],["phone",400,880]]){
   const legacy=demoState(),dir=await mkdtemp(path.join(tmpdir(),"wb-draft-purge-fictional-")),data=path.join(dir,"state.json");await writeFile(data,JSON.stringify(legacy));

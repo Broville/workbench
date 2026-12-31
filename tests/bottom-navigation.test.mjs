@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8'),js=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+test('one web navigation and a single topbar settings trigger; no desktop sidebar or alternate nav state',()=>{assert.equal((html.match(/aria-label="Main navigation"/g)||[]).length,1);assert.ok(!html.includes('class="sidebar"'));assert.ok(!js.includes("'desktop-nav'"));assert.ok(html.includes('id="settings-mobile"'));assert.ok(!html.includes('id="settings-desktop"'));assert.ok(!js.includes("'sidebar-connection'"))});
