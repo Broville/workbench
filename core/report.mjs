@@ -99,24 +99,40 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const digest=await hash(p),prior=(current.reportReceipts||[]).find(r=>r.reporterId===reporterId&&r.reportId===reportId);
   if(prior){if(prior.digest!==digest)throw new APIError("Report ID reused with different content",409);return {state:current,receipt:{accepted:true,duplicate:true,reportId,createPermit:false,...p.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(p.op)?{retirementPermit:false}:{}}}}
   if(isChatReport(p.type)||isGuideReport(p.type)||isAdapterReport(p.type))normalizeWhen(p.observedAt,now);
-  let archiveContext=null;
+  let archiveContext=null,planArchive=null;
+  if(p.type==="delivery.guide"&&p.phase==="candidate"&&p.status==="verified"){
+   const root=(current.issues||[]).find(i=>i.id===p.issueId&&i.projectId===projectId),practice=root?.deliveryPractice;
+   if(practice?.requalification&&!practice.originalPlanArchive&&practice.runs?.length)planArchive={eventId:uuid(),digest:await hash(practice.runs),reporterId};
+  }
   if(p.type==="delivery.practice"&&p.phase==="requalify"){
    const root=(current.issues||[]).find(i=>i.id===p.issueId&&i.projectId===projectId),priorRecovery=root?.deliveryPractice?.requalification;
    if(priorRecovery){
     const previous=priorRecovery.compatibility?.previousQualification;
-    let previousVerified=previous===undefined&&p.priorArchiveEventId===undefined;
-    if(previous&&p.priorArchiveEventId===previous.eventId){
-     const event=(current.events||[]).find(e=>e.id===previous.eventId),a=event?.maintenanceArchive;
-     previousVerified=!!(event?.type==="agent.delivery.practice"&&event.projectId===projectId&&event.entityId===root.id&&event.reporterId===reporterId&&a?.version===1&&JSON.stringify(a.identity)===JSON.stringify(previous)&&a.record?.scope?.worker?.generation===previous.generation&&a.record?.compatibility?.candidate===previous.candidate&&a.record?.compatibility?.candidateTree===previous.candidateTree&&await hash(a.record)===previous.digest);
-    }
-    archiveContext={eventId:uuid(),digest:await hash(priorRecovery),previousVerified};
+    const verifiedArchive=async ref=>{
+     if(!ref)return null;
+     const event=(current.events||[]).find(e=>e.id===ref.eventId),a=event?.maintenanceArchive;
+     return event?.type==="agent.delivery.practice"&&event.projectId===projectId&&event.entityId===root.id&&event.reporterId===reporterId&&a?.version===1&&JSON.stringify(a.identity)===JSON.stringify(ref)&&a.record?.scope?.worker?.generation===ref.generation&&a.record?.compatibility?.candidate===ref.candidate&&a.record?.compatibility?.candidateTree===ref.candidateTree&&await hash(a.record)===ref.digest?a.record:null;
+    };
+    const previousRecord=previous&&p.priorArchiveEventId===previous.eventId?await verifiedArchive(previous):null;
+    const previousVerified=previous===undefined&&p.priorArchiveEventId===undefined||!!previousRecord;
+    const historicRef=priorRecovery.compatibility?.historicReviewLineage?.archive;
+    const historicRecord=historicRef?await verifiedArchive(historicRef):previousRecord;
+    archiveContext={eventId:uuid(),digest:await hash(priorRecovery),previousVerified,previousRecord,historicRecord};
    }
   }
   const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery,archiveContext}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
   if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
-  const eventId=archiveContext?.eventId??uuid();state.events.push({id:eventId,projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+a.event.summary,createdAt:now,evidenceUrl:"",observedAt:p.observedAt,reporterId,reporterLabel,...a.event.context});
+  // The same exact accepted candidate Guide event seals the original raw
+  // terminal plan once. Never copy that large plan into future root rows.
+  // The report receipt, root pointer, and append-only event commit together.
+  if(planArchive){
+   const root=state.issues.find(i=>i.id===p.issueId&&i.projectId===projectId),practice=root.deliveryPractice;
+   a.event.context.originalPlanArchive={version:1,identity:planArchive,runs:structuredClone(practice.runs)};
+   root.deliveryPractice={...practice,runs:[],originalPlanArchive:planArchive};
+  }
+  const eventId=archiveContext?.eventId??planArchive?.eventId??uuid();state.events.push({id:eventId,projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+a.event.summary,createdAt:now,evidenceUrl:"",observedAt:p.observedAt,reporterId,reporterLabel,...a.event.context});
   state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
   return {state,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
  }

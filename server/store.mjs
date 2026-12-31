@@ -48,10 +48,20 @@ function checkMeta(meta){
  return meta;
 }
 const results = r => r.results || [];
-function restore(meta, records) {
+async function validatePlanArchive(issue,events){
+ const ref=issue.deliveryPractice?.originalPlanArchive;
+ if(!ref)return null;
+ const event=events.find(e=>e.id===ref.eventId),archive=event?.originalPlanArchive;
+ if(event?.type!=="agent.delivery.guide"||event.projectId!==issue.projectId||event.entityId!==issue.id||event.reporterId!==ref.reporterId||archive?.version!==1||JSON.stringify(archive.identity)!==JSON.stringify(ref)||!Array.isArray(archive.runs)||!archive.runs.length)fail("Exact immutable original plan archive unavailable");
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(archive.runs)))),x=>x.toString(16).padStart(2,"0")).join("");
+ if(hash!==ref.digest)fail("Immutable original plan archive digest mismatch");
+ return archive;
+}
+async function restore(meta, records) {
  const s={...emptyState(),revision:meta.revision};
  if(meta.has_report_receipts)s.reportReceipts=[];
  for(const row of records){(s[row.kind] ??= []).push(JSON.parse(row.record));}
+ for(const issue of s.issues||[])await validatePlanArchive(issue,s.events);
  return s;
 }
 // Both adapters use the same SQL, transactional batch and revision guards.
@@ -87,7 +97,7 @@ export class SqlStore {
    if(!meta){if(readOnly)return (await this.readLegacy())??emptyState();fail("Missing migration");}
    checkMeta(meta);
    if(results(n)[0].bytes>SNAPSHOT_MAX)throw new APIError("Workspace exceeds legacy snapshot limit; use paginated records and v2 actions",413);
-   const s=restore(meta,results(r));assertSnapshotSize(s);return s;
+   const s=await restore(meta,results(r));assertSnapshotSize(s);return s;
  }
  // The interactive workspace must not depend on the bounded legacy export.
  // Retain the fast bounded read when it fits. Otherwise collect at most
@@ -141,8 +151,16 @@ export class SqlStore {
      stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND json_extract(record,'$.identity.provider')=? AND json_extract(record,'$.identity.externalId')=?",...JSON.parse(id)):
      stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE kind=? AND id=?",kind,id));
    const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...queries]);
-   const unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
-   return restore(checkMeta(results(m)[0]),[...unique.values()]);
+   const meta=checkMeta(results(m)[0]),unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
+   // Hydrate only server-retained archive IDs referenced by selected issues,
+   // on the same workspace revision. Never accept an agent-provided plan ID.
+   const refs=[...new Set([...unique.values()].filter(r=>r.kind==="issues").flatMap(r=>{const practice=JSON.parse(r.record).deliveryPractice;return [practice?.originalPlanArchive?.eventId,practice?.requalification?.compatibility?.historicReviewLineage?.archive?.eventId,practice?.requalification?.compatibility?.priorTerminalEventId,practice?.requalification?.compatibility?.historicReviewLineage?.terminalEventId].filter(id=>typeof id==="string"&&!unique.has("events:"+id));}))];
+   if(refs.length){
+    const [m2,a]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='events' AND id IN (SELECT value FROM json_each(?))",JSON.stringify(refs))]);
+    if(checkMeta(results(m2)[0]).revision!==meta.revision)throw new APIError("Workspace changed while loading retained plan; retry",409);
+    for(const row of results(a))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
+   }
+   return restore(meta,[...unique.values()]);
  }
  async guideProject(projectId,archive){const s=await this.readMutation([["projects",projectId],["projectGuide",projectId]]);return guideProjection(s,{projectId},archive)}
  async rollbackSnapshot(){
@@ -170,18 +188,26 @@ export class SqlStore {
  }
  async commit(previous,next,{uploadSetId=null,agentGrant=null}={}){
    if(next.revision!==previous.revision+1)fail("Invalid mutation revision");
+   for(const issue of next.issues||[]){
+    const saved=(previous.issues||[]).find(i=>i.id===issue.id),prior=saved?.deliveryPractice?.originalPlanArchive,ref=issue.deliveryPractice?.originalPlanArchive;
+    if(prior&&JSON.stringify(prior)!==JSON.stringify(ref))fail("Original plan archive identity is immutable");
+    if(ref&&!prior){
+     const archive=await validatePlanArchive(issue,next.events||[]);
+     if(saved&&(!Array.isArray(saved.deliveryPractice?.runs)||JSON.stringify(saved.deliveryPractice.runs)!==JSON.stringify(archive.runs)||issue.deliveryPractice.runs.length))fail("Original plan archive must preserve exact retained run bytes");
+    }
+   }
    const old=new Map(rows(previous).map(r=>[JSON.stringify([r.kind,r.id]),r.record]));
    const allChanged=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
-   for(const r of allChanged.filter(r=>r.kind==="events")){const saved=old.get(JSON.stringify([r.kind,r.id]));if(saved&&JSON.parse(saved).maintenanceArchive)fail("Maintenance qualification archives are immutable");}
+   for(const r of allChanged.filter(r=>r.kind==="events")){const saved=old.get(JSON.stringify([r.kind,r.id]));if(saved&&(JSON.parse(saved).maintenanceArchive||JSON.parse(saved).originalPlanArchive))fail("Maintenance qualification archives are immutable");}
    const purgeRoots=(next.issues||[]).filter(i=>i.status==="purged"&&(previous.issues||[]).find(v=>v.id===i.id)?.status!=="purged");
    const changed=allChanged.filter(r=>r.kind!=="events"||!purgeRoots.some(i=>JSON.parse(r.record).entityId===i.id&&JSON.parse(r.record).type==="issue.draft_purged_history"));
    if(changed.length>50)fail("Mutation too large");
    const grantGuard=agentGrant?" AND EXISTS(SELECT 1 FROM workbench_site_agent_grants WHERE project_id=? AND identity_key=? AND enabled=1)":"";const grantArgs=agentGrant?[agentGrant.projectId,agentGrant.identityKey]:[];const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"")+grantGuard;
    const plan=changed.map(r=>{const table=WORKSHOP_KINDS.includes(r.kind)?"workbench_workshop_records":GUIDE_KINDS.includes(r.kind)?"workbench_guide_records":PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
        SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
-       ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind)||r.kind==="workshopMessages"||r.kind==="events"&&JSON.parse(r.record).maintenanceArchive)?"":r.kind==="events"?"ON CONFLICT(kind,id) DO UPDATE SET record=CASE WHEN json_type(workbench_records.record,'$.maintenanceArchive') IS NOT NULL THEN NULL ELSE excluded.record END":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs);});
+       ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind)||r.kind==="workshopMessages"||r.kind==="events"&&(JSON.parse(r.record).maintenanceArchive||JSON.parse(r.record).originalPlanArchive))?"":r.kind==="events"?"ON CONFLICT(kind,id) DO UPDATE SET record=CASE WHEN (json_type(workbench_records.record,'$.maintenanceArchive') IS NOT NULL OR json_type(workbench_records.record,'$.originalPlanArchive') IS NOT NULL) THEN NULL ELSE excluded.record END":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs);});
    for(const i of purgeRoots){
-     plan.push(stmt(this.db,`UPDATE workbench_records SET record=json_patch(json_object('id',id,'projectId',?,'entityId',?,'type','issue.draft_purged_history','summary','Discarded unapproved draft (content removed)','createdAt',json_extract(record,'$.createdAt'),'status','purged','draftPurged',json('true')),CASE WHEN json_type(record,'$.actionDigest')='text' THEN json_object('actionDigest',json_extract(record,'$.actionDigest')) ELSE '{}' END) WHERE kind='events' AND json_extract(record,'$.projectId')=? AND json_extract(record,'$.entityId')=? AND json_extract(record,'$.type')!='issue.delete_draft' AND json_type(record,'$.maintenanceArchive') IS NULL AND ${guard}`,i.projectId,i.id,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
+     plan.push(stmt(this.db,`UPDATE workbench_records SET record=json_patch(json_object('id',id,'projectId',?,'entityId',?,'type','issue.draft_purged_history','summary','Discarded unapproved draft (content removed)','createdAt',json_extract(record,'$.createdAt'),'status','purged','draftPurged',json('true')),CASE WHEN json_type(record,'$.actionDigest')='text' THEN json_object('actionDigest',json_extract(record,'$.actionDigest')) ELSE '{}' END) WHERE kind='events' AND json_extract(record,'$.projectId')=? AND json_extract(record,'$.entityId')=? AND json_extract(record,'$.type')!='issue.delete_draft' AND json_type(record,'$.maintenanceArchive') IS NULL AND json_type(record,'$.originalPlanArchive') IS NULL AND ${guard}`,i.projectId,i.id,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
      plan.push(stmt(this.db,`UPDATE workbench_review_ids SET title='' WHERE kind='issue_draft' AND project_id=? AND record_id=? AND ${guard}`,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
    }
    plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}${grantGuard}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
