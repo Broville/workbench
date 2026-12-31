@@ -34,12 +34,16 @@ function append(s,w,p,now,role,extras={}){
 }
 function decisions(s,w,sequence=w.sequence){return messages(s,w).filter(m=>m.sequence<=sequence&&m.role==="owner"&&m.agreed===true)}
 function ungenerated(s,w){const prior=new Set((w.generated||[]).flatMap(x=>x.decisionIds));return decisions(s,w).filter(m=>!prior.has(m.id));}
+// New generation workflows consume a full immutable attributed snapshot. Only
+// previously unprocessed owner anchors are eligible to prevent duplicate drafts.
+function naturalAnchors(s,w){const prior=new Set((w.generated||[]).flatMap(x=>x.decisionIds)),through=Math.max(0,...(w.generationHistory||[]).filter(g=>g.scope==='conversation').map(g=>g.snapshotSequence));return messages(s,w).filter(m=>m.role==='owner'&&m.sequence>through&&!prior.has(m.id));}
+
 export function workshopSessionPublicRecord(w,now=new Date().toISOString()){const {liveResponse,liveHistory,...record}=w,reply=publicLiveResponse(liveResponse,now);return {...record,mode:modeOf(w),...reply?{liveResponse:reply}:{}};}
 export function chatProjection(s,w,now=new Date().toISOString()){
  const p=s.projects.find(x=>x.id===w.projectId),live=p&&same(w.target,target(p)),pending=pendingOwners(s,w),worker=active(w.replyClaim,now);
  const {liveResponse,liveHistory,...record}=w,mode=modeOf(w),reply=publicLiveResponse(liveResponse,now);
  const responseStatus=!live?"Source Changed":mode==="live"?(reply?.status==="streaming"?"Live Responding":reply?.status==="failed"?"Live Response Failed":reply?.status==="interrupted"?"Live Response Interrupted":pending.length?"Awaiting Live Response":w.repliedThrough?"Live Replied":"No Messages Yet"):!pending.length?(w.repliedThrough?"Agent Replied":"No Messages Yet"):worker?"Agent Responding":"Awaiting Agent Response";
- return {...workshopSessionPublicRecord(w,now),available:Boolean(live),responseStatus,newDecisions:ungenerated(s,w).length};
+ return {...workshopSessionPublicRecord(w,now),available:Boolean(live),responseStatus,newDecisions:ungenerated(s,w).length,newDiscussion:naturalAnchors(s,w).length};
 }
 export function chatAction(s,type,p,now){
  const pr=proj(s,p);if(!pr.identity)fail("A registered project is required",409);
@@ -51,18 +55,18 @@ export function chatAction(s,type,p,now){
  const w=row(s,p);
  if(type==="workshop.message"){
   only(p,["projectId","sessionId","expectedRevision","messageId","text","artifactIds","agreed","revisesIssueId"]);
-  if(typeof p.agreed!=="boolean")fail("Identify whether the owner message records an agreed decision");
-  if(p.revisesIssueId!==undefined&&(!p.agreed||!w.generated.some(x=>x.issueId===p.revisesIssueId)))fail("Revision must reference a prior generated issue and explicit agreed decision");
-  const extra={agreed:p.agreed,...p.revisesIssueId?{revisesIssueId:p.revisesIssueId}:{}},old=messages(s,w).find(m=>m.messageId===p.messageId);
+  if(p.agreed!==undefined&&typeof p.agreed!=="boolean")fail("Invalid legacy decision annotation");
+  if(p.revisesIssueId!==undefined&&(p.agreed===false||!w.generated.some(x=>x.issueId===p.revisesIssueId)))fail("Revision must reference a prior generated issue");
+  const extra={...p.agreed!==undefined?{agreed:p.agreed}:{},...p.revisesIssueId?{revisesIssueId:p.revisesIssueId}:{}},old=messages(s,w).find(m=>m.messageId===p.messageId);
   if(!old){current(w,p);if(modeOf(w)==="live"&&w.liveResponse?.status==="streaming"&&active(w.liveResponse,now))fail("A Live response is streaming; interrupt it before another owner message",409);}append(s,w,p,now,"owner",extra);
   return old?{duplicate:true}:stamp(w,now)
  }
- only(p,["projectId","sessionId","expectedRevision","generationId"]);const gid=id(p.generationId);
+ only(p,["projectId","sessionId","expectedRevision","generationId","scope"]);const gid=id(p.generationId);if(p.scope!==undefined&&p.scope!=="conversation")fail("Unsupported Workshop generation scope");
  if(w.generation?.id===gid||w.generationHistory.some(g=>g.id===gid))return {duplicate:true};
  if(w.generation&&["pending","claimed"].includes(w.generation.status))return {duplicate:true};
- current(w,p);const newDecisions=ungenerated(s,w);if(!newDecisions.length)fail("No new explicitly agreed workshop decisions to draft",409);
+ current(w,p);const natural=p.scope==="conversation"||messages(s,w).some(m=>m.role==="owner"&&m.agreed===undefined),newDecisions=natural?naturalAnchors(s,w):ungenerated(s,w);if(!newDecisions.length)fail(natural?"No new conversation snapshot to consider for a draft":"No new explicitly agreed workshop decisions to draft",409);
  if(w.generationHistory.length>=120)fail("Workshop generation history limit reached; retain this transcript and start another session",409);
- w.generation={id:gid,status:"pending",snapshotSequence:w.sequence,decisionIds:newDecisions.map(m=>m.id),requestedAt:now,authority:"authenticated-instance-owner"};touch(w,now);return stamp(w,now);
+ w.generation={id:gid,status:"pending",snapshotSequence:w.sequence,decisionIds:newDecisions.map(m=>m.id),...natural?{scope:"conversation",sourceMessageIds:messages(s,w).map(m=>m.id)}:{},requestedAt:now,authority:"authenticated-instance-owner"};touch(w,now);return stamp(w,now);
 }
 function claimFor(w,claim,p,grant,now){if(!claim||claim.id!==p.claimId||claim.reporterId!==grant.id||!active(claim,now))fail("Exact active workshop claim required",409)}
 function makeClaim(p,grant,now){return {id:id(p.claimId),reporterId:grant.id,claimedAt:now,expiresAt:new Date(Date.parse(now)+300000).toISOString()}}
@@ -92,17 +96,23 @@ export function chatReport(s,p,grant,now,uuid){
  current(w,p);const g=w.generation;if(!g||g.id!==p.generationId||g.snapshotSequence!==p.snapshotSequence)fail("Exact immutable generation snapshot required",409);
  claimFor(w,g.claim,p,grant,now);const proposals=p.proposals;
  if(!Array.isArray(proposals)||proposals.length>8)fail("Provide up to eight distinct draft proposals");
- const already=new Set(w.generated.flatMap(x=>x.decisionIds)),used=new Set(),newLinks=[];
+ const already=new Set(w.generated.flatMap(x=>x.decisionIds)),used=new Set(),newLinks=[],natural=g.scope==="conversation",snapshot=messages(s,w).filter(m=>m.sequence<=g.snapshotSequence);if(natural&&!equal(snapshot.map(m=>m.id),g.sourceMessageIds))fail("Immutable conversation snapshot identity changed",409);
  for(let index=0;index<proposals.length;index++){
-  const d=proposals[index];only(d,["title","body","decisionIds","revisesIssueId","expectedDraftRevision","ownerSummary"]);
-  if(!Array.isArray(d.decisionIds)||!d.decisionIds.length||new Set(d.decisionIds).size!==d.decisionIds.length||d.decisionIds.some(k=>already.has(k)||used.has(k)||!g.decisionIds.includes(k)))fail("Draft must reference only new explicitly agreed decisions in the exact snapshot",409);
-  const selected=decisions(s,w,g.snapshotSequence).filter(m=>d.decisionIds.includes(m.id));if(selected.length!==d.decisionIds.length)fail("Agreed decision identity unavailable",409);
+  const d=proposals[index];only(d,["title","body","decisionIds","revisesIssueId","expectedDraftRevision","ownerSummary",...natural?["sourceMessageIds","decisionEvidence"]:[]]);
+  if(!Array.isArray(d.decisionIds)||!d.decisionIds.length||new Set(d.decisionIds).size!==d.decisionIds.length||d.decisionIds.some(k=>already.has(k)||used.has(k)||!g.decisionIds.includes(k)))fail(natural?"Draft must reference only new owner decision anchors in the exact snapshot":"Draft must reference only new explicitly agreed decisions in the exact snapshot",409);
+  const selected=(natural?snapshot.filter(m=>m.role==="owner"):decisions(s,w,g.snapshotSequence)).filter(m=>d.decisionIds.includes(m.id));if(selected.length!==d.decisionIds.length)fail("Agreed owner decision identity unavailable",409);
+  let selectedSources=selected,decisionEvidence;
+  if(natural){
+   if(!Array.isArray(d.sourceMessageIds)||!d.sourceMessageIds.length||d.sourceMessageIds.length>100||new Set(d.sourceMessageIds).size!==d.sourceMessageIds.length||d.sourceMessageIds.some(k=>!g.sourceMessageIds.includes(k))||d.decisionIds.some(k=>!d.sourceMessageIds.includes(k)))fail("Proposal sources must be in the exact attributed conversation snapshot",409);
+   selectedSources=snapshot.filter(m=>d.sourceMessageIds.includes(m.id));if(!equal(selectedSources.map(m=>m.id),d.sourceMessageIds)||!selectedSources.some(m=>m.role==="owner")||!selectedSources.some(m=>m.role==="agent"&&m.reporterId&&m.reporterLabel))fail("Proposal needs ordered attributed owner and agent source messages",409);
+   decisionEvidence=txt(d.decisionEvidence,"agent interpretation of actual agreement",1200);
+  }
   selected.forEach(m=>used.add(m.id));const title=txt(d.title,"draft title",160),body=txt(d.body,"draft body",9000);
   if(!/^#{1,6}\s+acceptance criteria\s*$/im.test(body)||!/^\s*[-*]\s*\[ \]/m.test(body))fail("Draft needs testable acceptance criteria");
   // Preserve exact transcript association and prior draft identity in the full review scope.
   const previous=d.revisesIssueId;
-  if(selected.some(m=>(m.revisesIssueId??null)!==(previous??null)))fail("Draft revision must match the owner's linked agreed decision",409);
-  const trace="\n\n## Workshop Decision References\n"+selected.map(m=>"- "+m.id+(m.artifactIds.length?" · Private attachments: "+m.artifactIds.join(", "):"")).join("\n")+(previous?"\n- Prior Issue: "+previous:"");
+  if(selected.some(m=>natural?m.revisesIssueId!==undefined&&m.revisesIssueId!==previous:(m.revisesIssueId??null)!==(previous??null)))fail("Draft revision must match the owner's linked agreed decision",409);
+  const trace=natural?"\n\n## Workshop Agent Interpretation (Pending Owner Review)\n"+decisionEvidence+"\n\n## Workshop Decision References\n"+selectedSources.map(m=>"- "+m.id+" · "+(m.role==="owner"?"Owner":m.reporterLabel)).join("\n")+(previous?"\n- Prior Issue: "+previous:""):"\n\n## Workshop Decision References\n"+selected.map(m=>"- "+m.id+(m.artifactIds.length?" · Private attachments: "+m.artifactIds.join(", "):"")).join("\n")+(previous?"\n- Prior Issue: "+previous:"");
   let issue;
   if(previous){
    if(!w.generated.some(l=>l.issueId===previous))fail("Prior issue not generated by this workshop",409);
@@ -118,13 +128,13 @@ export function chatReport(s,p,grant,now,uuid){
    const sid="wg-"+uuid();const input={projectId:pr.id,channel:"workbench",sourceId:sid,text:"Owner requested generation from Workshop "+w.title,scopes:[{title,body:body+trace,...d.ownerSummary?{ownerSummary:d.ownerSummary}:{}}]};
    pipelineAction(s,"intake.request",input,now,uuid);const req=(s.intakes||[]).find(x=>x.id==="workbench:"+sid);
    issue=(s.issues||[]).find(i=>i.requestId===req?.id&&i.projectId===pr.id);if(!issue)fail("Draft generation failed",409);
-   req.workshop={sessionId:w.id,generationId:g.id,decisionIds:d.decisionIds,snapshotSequence:g.snapshotSequence};
+   req.workshop={sessionId:w.id,generationId:g.id,decisionIds:d.decisionIds,snapshotSequence:g.snapshotSequence,...natural?{sourceMessageIds:d.sourceMessageIds,decisionEvidence}:{} };
    // Intake came from explicit Generate Issues, not an agent's unilateral authorization.
   }
-  const link={issueId:issue.id,draftRevision:issue.draftRevision,decisionIds:d.decisionIds,generationId:g.id,...previous?{priorIssueId:previous}:{}};
+  const link={issueId:issue.id,draftRevision:issue.draftRevision,decisionIds:d.decisionIds,generationId:g.id,...natural?{sourceMessageIds:d.sourceMessageIds,decisionEvidence,snapshotSequence:g.snapshotSequence}:{} ,...previous?{priorIssueId:previous}:{}};
   issue.workshop={sessionId:w.id,...link};newLinks.push(link)
  }
- if(used.size!==g.decisionIds.length&&!p.clarification)fail("Unresolved agreed decisions require explicit clarification, not assumed scope",409);
+ if((natural?!proposals.length:used.size!==g.decisionIds.length)&&!p.clarification)fail("Unresolved discussion requires explicit clarification, not assumed scope",409);
  const clarification=p.clarification?txt(p.clarification,"clarification",2000):"";
  w.generated.push(...newLinks);w.generationHistory.push({...g,status:clarification?"needs_clarification":"completed",completedAt:now,links:newLinks,clarification});delete w.generation;touch(w,now);
  return receipt(w,{generated:newLinks,clarification,approval:false});

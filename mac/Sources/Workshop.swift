@@ -115,7 +115,6 @@ struct WorkshopChatDetail:View{
  let sessionId:String
  @State private var text=""
  @State private var showNativeGuide=false
- @State private var agreed=false
  @State private var revisesIssue=""
  @State private var messageId=UUID().uuidString
  @State private var generationId=UUID().uuidString
@@ -136,7 +135,7 @@ struct WorkshopChatDetail:View{
       else if p.guideAccess?.state=="native"{ButtonP(title:"Development Field Guide"){showNativeGuide=true}}
       else{Text(p.guideAccess?.reason ?? "Field Guide availability not verified.").caption()}
     }
-    HStack{ButtonP(title:"Generate Issues",disabled:!m.writable || !w.available || w.generation != nil || w.newDecisions==0){Task{if await m.write("workshop.generate",["projectId":w.projectId,"sessionId":w.id,"expectedRevision":w.revision,"generationId":generationId]){generationId=UUID().uuidString}}};if w.generation != nil{Text("Awaiting Agent Draft Generation").caption()}}
+    HStack{ButtonP(title:"Generate Issues",disabled:!m.writable || !w.available || w.generation != nil || (w.newDiscussion ?? w.newDecisions)==0){Task{if await m.write("workshop.generate",["projectId":w.projectId,"sessionId":w.id,"expectedRevision":w.revision,"generationId":generationId,"scope":"conversation"]){generationId=UUID().uuidString}}};if w.generation != nil{Text("Awaiting Agent Draft Generation").caption()}}
     if let question=w.generationHistory.last?.clarification,!question.isEmpty{Text("Clarification Needed: "+question).small()}
     ForEach(w.generated){g in ButtonP(title:"Open Issue Draft · "+(m.state.issues?.first(where:{$0.id==g.issueId})?.title ?? g.issueId)){m.selectReview(g.issueId)}.restoreDetailFocus(m,g.issueId)}
     ScrollView{VStack(alignment:.leading,spacing:12){ForEach(messages){msg in HStack{
@@ -146,7 +145,6 @@ struct WorkshopChatDetail:View{
     }};if !liveText.isEmpty{Card{VStack(alignment:.leading){Text("Ollama · Streaming").caption();Text(liveText).small()}}}}}.accessibilityLabel("Workshop Conversation")
     if w.available{
       TextEditor(text:$text).frame(minHeight:80,maxHeight:130).accessibilityLabel("Message")
-      Toggle("This Message Records An Agreed Decision",isOn:$agreed)
       if !w.generated.isEmpty{Picker("Related Prior Draft (Optional)",selection:$revisesIssue){Text("New Decision").tag("");ForEach(Array(Set(w.generated.map(\.issueId))).sorted(),id:\.self){i in Text(m.state.issues?.first(where:{$0.id==i})?.title ?? i).tag(i)}}}
       NativeAttachmentPicker(m:m,draft:files,title:"Private Attachments (Optional)")
       HStack{Spacer();Button{Task{await send(w)}}label:{HStack{if let image=WorkbenchBrandMark.asset("workshop-send"){Image(nsImage:image).resizable().frame(width:18,height:18)};Text("Send")}}.buttonStyle(.borderedProminent).accessibilityLabel("Send Message").disabled(!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (w.mode == "live" && (liveRequest != nil || w.liveResponse?.status == "streaming" || m.state.workshopProvider?.liveAvailable != true)))}
@@ -165,9 +163,9 @@ struct WorkshopChatDetail:View{
  }
  func send(_ w:WorkshopSession)async{
     guard let attached=await m.upload(files,scope:UploadScope(projectId:w.projectId,kind:"workshop_message",sourceId:w.id+":"+messageId)),let latest=session else{return}
-    var payload:[String:Any]=["projectId":latest.projectId,"sessionId":latest.id,"expectedRevision":latest.revision,"messageId":messageId,"text":text,"agreed":agreed,"artifactIds":attached.map(\.id)]
+    var payload:[String:Any]=["projectId":latest.projectId,"sessionId":latest.id,"expectedRevision":latest.revision,"messageId":messageId,"text":text,"artifactIds":attached.map(\.id)]
     if !revisesIssue.isEmpty{payload["revisesIssueId"]=revisesIssue}
-    if await m.write("workshop.message",payload){let sent=messageId;text="";agreed=false;revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave();if latest.mode=="live",let fresh=session{await startLive(fresh,messageId:sent)}}
+    if await m.write("workshop.message",payload){let sent=messageId;text="";revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave();if latest.mode=="live",let fresh=session{await startLive(fresh,messageId:sent)}}
  }
  @MainActor func startLive(_ w:WorkshopSession,messageId:String)async{
     guard liveRequest==nil,w.liveResponse?.status != "streaming",m.state.workshopProvider?.liveAvailable == true else{return}

@@ -490,16 +490,16 @@ import UniformTypeIdentifiers
             let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
             verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
             m.selectWorkshop(sid);verify(m.section == .workshops && m.detailStack == [.workshop(n.id),.workshop(sid)],"native nested workshop conversation preserves prior visual layer")
-            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","agreed":true,"artifactIds":[String]()])
-            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==true})==true,"native explicit agreed decision message")
+            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","artifactIds":[String]()])
+            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==nil})==true,"native natural owner message without manual classification")
             nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
             guard let ws=m.state.workshopSessions?.first(where:{$0.id==sid}) else{fatalError("Native Workshop missing")}
             verify(ws.responseStatus=="Agent Replied" && m.state.workshopMessages?.filter({$0.sessionId==sid}).count==2,"native scoped actual reply and reload")
-            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString])
+            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString,"scope":"conversation"])
             verify(gen,"native explicit Generate Issues")
             nativeFixtureStep("workshop-generate",project:p.id,issue:sid);await m.refresh()
             guard let finished=m.state.workshopSessions?.first(where:{$0.id==sid}),let link=finished.generated.first else{fatalError("Native generated workshop draft missing")}
-            verify(finished.newDecisions==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
+            verify(finished.newDiscussion==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
 
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}
