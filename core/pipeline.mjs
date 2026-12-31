@@ -514,7 +514,11 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
  // An exact configured maintenance attempt must not observe a different
  // reconciliation or a rollback after supersession. Ordinary iteration may
  // continue observing genuine provider heads without rewriting old history.
- if(maintenanceRecovery?.projectId===p.id&&maintenanceRecovery.sourceUrl===p.sourceUrl&&queue(p).activeIssueId===(rootIssue??i).id&&selectedReview?.source?.provider==="github"&&selectedReview.source.prUrl===maintenanceRecovery.prUrl&&selectedReview.candidate===maintenanceRecovery.priorCandidate&&external.prHead!==maintenanceRecovery.candidate&&(external.prHead!==selectedReview.candidate||selectedReview.status==="superseded"))fail("Conflicting superseded PM source head; reconcile exact maintenance lineage",409);
+ const selectedRoot=rootIssue??i,compat=selectedRoot.deliveryPractice?.requalification?.compatibility;
+ const currentPrior=selectedReview?.candidate===maintenanceRecovery?.priorCandidate;
+ const continuedPrior=selectedReview?.status==="superseded"&&selectedReview.priorStatus==="approved"&&compat?.candidate===maintenanceRecovery?.priorCandidate&&(compat?.historicReviewLineage?.archive?.reviewId??compat?.previousQualification?.reviewId)===selectedReview.id;
+ const transitionObserved=(b?.issueIds??[selectedRoot.id]).some(id=>s.issues.find(v=>v.id===id&&v.projectId===p.id)?.external?.prHead===maintenanceRecovery?.candidate);
+ if(maintenanceRecovery?.projectId===p.id&&maintenanceRecovery.sourceUrl===p.sourceUrl&&queue(p).activeIssueId===selectedRoot.id&&selectedReview?.source?.provider==="github"&&selectedReview.source.prUrl===maintenanceRecovery.prUrl&&(currentPrior||continuedPrior)&&external.prHead!==maintenanceRecovery.candidate&&(external.prHead!==maintenanceRecovery.priorCandidate||transitionObserved||currentPrior&&selectedReview.status==="superseded"))fail("Conflicting superseded PM source head; reconcile exact maintenance lineage",409);
  if(rootIssue&&rootIssue.id!==i.id&&rootIssue.pm){const r=s.pmReviews?.find(v=>v.id===rootIssue.pm.id),member=r?.batchIssues?.find(v=>v.issueId===i.id);if(!member||external.prUrl!==r.source.prUrl)fail("Batch member must retain designated PR",409);invalidatePMForSource(s,rootIssue,external);}
  invalidatePMForSource(s,i,external);
  const first=!i.external;i.external=external;i.updatedAt=now;if(i.attempt)i.attempt.outcome="verified";
