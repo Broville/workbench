@@ -20,6 +20,12 @@ func nativeMime(_ name:String)->String?{
 }
 func nativeZoom(_ value:Double)->Double{min(3,max(0.25,value))}
 func nativeRaster(_ mime:String)->Bool{["image/png","image/jpeg"].contains(mime)}
+func nativeTextEvidence(_ mime:String)->Bool{["text/plain","text/markdown","text/csv"].contains(mime)}
+func nativeEvidenceText(_ meta:PrivateArtifactBinding,_ bytes:Data)throws->String{
+    guard meta.verified,nativeTextEvidence(meta.mime),meta.size>0,meta.size<=5*1024*1024,bytes.count==meta.size,nativeHash(bytes)==meta.sha256 else{throw NativeUploadError(message:"Attachment integrity check failed")}
+    guard let text=String(data:bytes,encoding:.utf8) else{throw NativeUploadError(message:"Verified attachment is not valid UTF-8")}
+    return text
+}
 func nativeFile(_ name:String,_ bytes:Data,imagesOnly:Bool=false)throws->NativeUploadFile{
     guard let mime=nativeMime(name),!name.hasPrefix("."),!name.contains("/"),!name.contains("\\"),name.count<=180,bytes.count>0,bytes.count<=5*1024*1024 else{throw NativeUploadError(message:"Unsupported file or file exceeds 5 MiB")}
     if imagesOnly && !nativeRaster(mime){throw NativeUploadError(message:"Visual options need PNG or JPEG")}
@@ -173,6 +179,9 @@ struct AttachmentThumbnail:View{
     var body:some View{VStack(alignment:.leading){
         if large && nativeRaster(meta.mime){thumbnail}
         HStack{if !large && nativeRaster(meta.mime){thumbnail}
+            if !nativeRaster(meta.mime){
+                Button{detail=true}label:{Image(systemName:"doc.text").frame(width:44,height:44)}.buttonStyle(.plain).disabled(!available).accessibilityLabel("Preview "+meta.name).help("Preview "+meta.name)
+            }
             VStack(alignment:.leading){Text(meta.name).small().lineLimit(2);Text("\(max(1,meta.size/1024)) KiB").caption()};Spacer()
             Button{Task{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}}label:{Group{if noteRaster{NavigationRaster(name:"action-download")}else{Image(systemName:"arrow.down.to.line")}}.frame(width:44,height:44)}.buttonStyle(.plain).disabled(!available).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
         }
@@ -189,6 +198,7 @@ struct AttachmentPreviewSheet:View{
     let meta:PrivateArtifactBinding
     @Environment(\.dismiss) var dismiss
     @State var image:NSImage?
+    @State var evidenceText:String?
     @State var zoom=1.0
     @State var message=""
     var body:some View{VStack(alignment:.leading,spacing:12){
@@ -196,8 +206,23 @@ struct AttachmentPreviewSheet:View{
         if let image{HStack{ButtonP(title:"Zoom Out"){zoom=nativeZoom(zoom-0.25)};Slider(value:$zoom,in:0.25...3,step:0.25).accessibilityLabel("Image Zoom");Text("\(Int(zoom*100))%").caption();ButtonP(title:"Zoom In"){zoom=nativeZoom(zoom+0.25)};ButtonP(title:"Reset"){zoom=1}}
             ScrollView([.horizontal,.vertical]){Image(nsImage:image).resizable().scaledToFit().frame(width:620*zoom).gesture(MagnificationGesture().onEnded{v in zoom=nativeZoom(zoom*Double(v))})}.frame(height:390)
         }
+        if let evidenceText{
+            ScrollView([.horizontal,.vertical]){Text(verbatim:evidenceText).font(.system(.body,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(10)}.frame(height:390)
+        }else if !nativeRaster(meta.mime) && !nativeTextEvidence(meta.mime){
+            Text(meta.mime=="application/pdf" ? "PDF preview is not available in this viewer. Download the verified original if needed.":"This format is not safely rendered in Workbench. Download the verified original if needed.").small()
+        }
+        Text(meta.mime+" · "+String(meta.size)+" Bytes · Verified Original").caption()
         Text(message).caption()
         Button{Task{await download()}}label:{Image(systemName:"arrow.down.to.line").frame(width:44,height:44)}.buttonStyle(.plain).disabled(m.link != .connected).accessibilityLabel("Download "+meta.name).help("Download "+meta.name)
-    }.padding(22).frame(width:720).background(P.side).task{if nativeRaster(meta.mime){do{image=NSImage(data:try await m.client().privateArtifact(meta))}catch{message=error.localizedDescription}}}}
+    }.padding(22).frame(width:720).background(P.side).task{
+        if nativeRaster(meta.mime) || nativeTextEvidence(meta.mime){
+            message="Loading Verified Evidence…"
+            do{
+                let bytes=try await m.client().privateArtifact(meta)
+                if nativeRaster(meta.mime){image=NSImage(data:bytes)}else{evidenceText=try nativeEvidenceText(meta,bytes)}
+                message=""
+            }catch{message=error.localizedDescription}
+        }
+    }}
     func download()async{do{if try await savePrivateAttachment(m,meta){message="Downloaded"}}catch{message=error.localizedDescription}}
 }

@@ -165,11 +165,36 @@ const storeFor=root=>{
  return structuredClone(x);
 };
 function findRun(store,worker){return store.runs.find(x=>equal(x.scope?.worker,worker))}
+function currentRun(store,worker){
+ const normal=findRun(store,worker),recovery=store.requalification;
+ if(normal||!recovery||!equal(recovery.scope.worker,worker))return normal;
+ const old=findRun(store,recovery.inheritedFrom.worker);if(!old)fail("Prior maintenance compatibility lineage unavailable");
+ return {...old,scope:recovery.scope,recordedAt:recovery.recordedAt,observedAt:recovery.observedAt,inheritedFrom:recovery.inheritedFrom,proofs:recovery.proofs,compatibility:recovery.compatibility};
+}
+function requalification(s,p,root,scope,store,input,now,authority){
+ object(input,[...COMMON,"priorTerminalEventId","priorCandidate","priorTree","mainCommit","mainTree","candidate","candidateTree","parents","prUrl","evidenceUrl"]);
+ if(!authority||authority.projectId!==p.id||authority.sourceUrl!==p.sourceUrl||p.identity?.provider!=="github"||p.worker.deliveryWaveVersion!==1)fail("Exact maintenance recovery authority unavailable",403);
+ if(store.requalification||findRun(store,scope.worker)||root.pm)fail("Maintenance requalification already recorded or PM exists");
+ for(const k of ["priorCandidate","priorTree","mainCommit","mainTree","candidate","candidateTree"])if(!sha(input[k])||input[k]!==authority[k])fail("Maintenance exact source authority changed");
+ if(input.candidate===input.priorCandidate||input.mainCommit===input.priorCandidate||input.mainCommit===input.candidate||!equal(input.parents,[input.priorCandidate,input.mainCommit]))fail("Maintenance candidate requires exact ordered prior and main parents");
+ if(input.prUrl!==authority.prUrl||scope.members.some(m=>m.issue.external.prUrl!==input.prUrl||m.issue.external.prHead!==input.candidate))fail("Maintenance same PR and current member candidate head required");
+ const event=(s.events||[]).find(e=>e.id===input.priorTerminalEventId),worker=event?.worker;
+ if(event?.type!=="agent.worker.lifecycle"||event.projectId!==p.id||event.entityId!=="issue:"+root.id||event.reporterId!==scope.worker.reporterId||worker?.reporterId!==scope.worker.reporterId||worker.taskId!==root.id||worker.workstreamId!==scope.worker.workstreamId||worker.generation!==scope.worker.generation-1||worker.phase!=="succeeded"||worker.terminal?.outcome!=="succeeded"||Date.parse(worker.terminal.recordedAt)>=Date.parse(p.worker.startedAt))fail("Exact prior terminal worker event required");
+ const old=findRun(store,workerBinding(worker));
+ if(!old?.execution||old.baseline.commit!==authority.priorMain||!equal(old.scope.target,scope.target)||!equal(old.scope.members,scope.members.map(m=>m.binding)))fail("Prior approved maintenance member scope or baseline changed");
+ // Verify the original terminal against its immutable old plan and tests;
+ // this is not a new task integration or retrospective baseline.
+ requirePractice(s,{...p,worker},root,input.priorCandidate,input.priorTree);
+ const compatibility={priorTerminalEventId:event.id,priorTerminal:structuredClone(worker.terminal),priorCandidate:input.priorCandidate,priorTree:input.priorTree,mainCommit:input.mainCommit,mainTree:input.mainTree,candidate:input.candidate,candidateTree:input.candidateTree,parents:structuredClone(input.parents),prUrl:input.prUrl,evidenceUrl:url(input.evidenceUrl),authority:"owner-authorized-private-maintenance-release"};
+ store.requalification={scope:binding(scope),inheritedFrom:{worker:structuredClone(old.scope.worker),planRecordedAt:old.recordedAt},compatibility,recordedAt:iso(now),observedAt:iso(input.observedAt),proofs:[]};
+ return currentRun(store,scope.worker);
+}
 function frozen(value){if(value&&typeof value==="object"){for(const x of Object.values(value))frozen(x);Object.freeze(value)}return value}
-export function practiceReport(s,p,root,input,now,grant){
+export function practiceReport(s,p,root,input,now,grant,{maintenanceRecovery=null}={}){
  const late=requireReporter(p,root,input,grant,now),scope=selectedScope(s,p,root),store=storeFor(root);
- let run=findRun(store,scope.worker),proof,taskReceipt;
- if(input.phase==="plan"){
+ let run=currentRun(store,scope.worker),proof,taskReceipt;
+ if(input.phase==="requalify"){run=requalification(s,p,root,scope,store,input,now,maintenanceRecovery);}
+ else if(input.phase==="plan"){
   if(run)fail("The implementation plan for this exact worker is already recorded");
   run=planRecord(scope,input,now,p.worker.deliveryWaveVersion);
   // A pre-existing PR must never be used to file a new retrospective plan.
@@ -187,28 +212,29 @@ export function practiceReport(s,p,root,input,now,grant){
  }else if(input.phase==="test"){
   if(!run||!runMatches(run,scope))fail("A recorded exact approved implementation plan is required before test evidence");
   let waveAttribution=null;
-  if(run.execution){const matching=run.execution.tasks.filter(t=>t.memberId===input.memberId&&t.testIds.includes(input.testId)&&t.status==="running"&&t.claim);const finalCandidate=input.stage==="candidate"&&run.execution.tasks.every(t=>t.status==="integrated")&&input.sourceCommit===run.execution.integratedCommit&&input.sourceTree===run.execution.integratedTree;
+  if(run.execution){const matching=run.execution.tasks.filter(t=>t.memberId===input.memberId&&t.testIds.includes(input.testId)&&t.status==="running"&&t.claim);const finalCandidate=input.stage==="candidate"&&run.execution.tasks.every(t=>t.status==="integrated")&&input.sourceCommit===(run.compatibility?.candidate??run.execution.integratedCommit)&&input.sourceTree===(run.compatibility?.candidateTree??run.execution.integratedTree);
    if(finalCandidate){if(input.taskId!==undefined)fail("Combined final candidate tests are not an individual task observation");waveAttribution={combined:true};}
    else{const task=input.taskId===undefined&&matching.length===1?matching[0]:matching.find(t=>t.id===input.taskId);if(!task)fail("Wave test evidence requires an unambiguous exact claimed task before focused verification; supply the planned task ID for shared tests");waveAttribution={taskId:task.id};}}
   proof=testRecord(store,run,input,now,late,waveAttribution);run.proofs.push(proof);
  }else if(input.phase==="task"){
-  if(!run||!runMatches(run,scope)||!run.execution||p.worker.deliveryWaveVersion!==1)fail("Prospective exact constitution/specification/wave plan required before task execution evidence");
+  if(!run||run.compatibility||!runMatches(run,scope)||!run.execution||p.worker.deliveryWaveVersion!==1)fail("Prospective exact constitution/specification/wave plan required before task execution evidence");
   taskReceipt=waveTaskReport(run,input,now,(memberId,testId)=>forTest(store,run,memberId,testId));
  }else fail("Unsupported delivery practice phase",400);
- checkSize(store,run);root.deliveryPractice=store;
+ checkSize(store,run.compatibility?{...store.requalification,execution:true}:run);root.deliveryPractice=store;
  const detail=proof?{memberId:proof.memberId,testId:proof.testId,stage:proof.stage,outcome:proof.outcome}:taskReceipt??{memberIds:scope.members.map(m=>m.binding.issueId),...run.execution?{waveCount:run.execution.waves.length,taskCount:run.execution.tasks.length}: {}};
- return {event:{summary:proof?"Focused "+proof.stage+" test evidence: "+proof.outcome:taskReceipt?"Attributed execution task "+taskReceipt.op+": "+taskReceipt.status:"Exact approved implementation plan recorded before focused tests",context:{entityId:root.id,title:root.title,status:"recorded",evidenceUrl:proof?.evidenceUrl??taskReceipt?.evidenceUrl??run.baseline.evidenceUrl,deliveryPractice:{version:VERSION,phase:input.phase,runId:scope.worker.runId,generation:scope.worker.generation,...detail}}},receipt:{issueId:root.id,phase:input.phase,deliveryPolicyVersion:p.worker.deliveryPolicyVersion??null,...detail,executionPermit:false}};
+ return {event:{summary:input.phase==="requalify"?"Exact maintenance base reconciliation recorded; fresh combined tests required":proof?"Focused "+proof.stage+" test evidence: "+proof.outcome:taskReceipt?"Attributed execution task "+taskReceipt.op+": "+taskReceipt.status:"Exact approved implementation plan recorded before focused tests",context:{entityId:root.id,title:root.title,status:"recorded",evidenceUrl:proof?.evidenceUrl??taskReceipt?.evidenceUrl??run.baseline.evidenceUrl,deliveryPractice:{version:VERSION,phase:input.phase,runId:scope.worker.runId,generation:scope.worker.generation,...detail}}},receipt:{issueId:root.id,phase:input.phase,deliveryPolicyVersion:p.worker.deliveryPolicyVersion??null,...detail,executionPermit:false}};
 }
 
 export function requirePractice(s,p,root,candidate,candidateTree){
  if(p.worker?.deliveryPolicyVersion==null)return null; // Existing started workers are not retroactively requalified.
  if(p.worker.deliveryPolicyVersion!==VERSION)fail("Unsupported worker delivery policy version");
  if(!sha(candidate)||!sha(candidateTree))fail("Delivery qualification requires exact candidate commit and tree");
- const scope=selectedScope(s,p,root),store=storeFor(root),run=findRun(store,scope.worker);
+ const scope=selectedScope(s,p,root),store=storeFor(root),run=currentRun(store,scope.worker);
  if(!run||!runMatches(run,scope))fail("Missing exact approved implementation plan for current worker");
  if(p.worker.phase!=="succeeded"||p.worker.terminal?.outcome!=="succeeded"||!Number.isSafeInteger(p.worker.lastSeq)||p.worker.terminal.seq!==p.worker.lastSeq||!time(p.worker.terminal.observedAt)||!time(p.worker.terminal.recordedAt))fail("Delivery qualification requires exact terminal worker success");
- checkSize(store,run);
- const execution=p.worker.deliveryWaveVersion===1?requireWaves(run,p,candidate,candidateTree):null;
+ checkSize(store,run.compatibility?{...store.requalification,execution:true}:run);
+ if(run.compatibility&&(candidate!==run.compatibility.candidate||candidateTree!==run.compatibility.candidateTree||scope.members.some(m=>m.issue.external.prHead!==candidate||m.issue.external.prUrl!==run.compatibility.prUrl)))fail("Maintenance exact current candidate source changed");
+ const execution=p.worker.deliveryWaveVersion===1?requireWaves(run,run.compatibility?{...p,worker:{terminal:run.compatibility.priorTerminal}}:p,run.compatibility?.priorCandidate??candidate,run.compatibility?.priorTree??candidateTree):null;
  const members=run.members.map(m=>{
   const exact=scope.members.find(a=>a.binding.issueId===m.issueId);
   // The immutable owner revision is the source of truth. Never duplicate the
@@ -225,7 +251,7 @@ export function requirePractice(s,p,root,candidate,candidateTree){
    return {...t,baseline:structuredClone(baseline),candidate:structuredClone(green)};
   })};
  });
- const snapshot={version:VERSION,worker:scope.worker,source:scope.target,planRecordedAt:run.recordedAt,...run.inheritedFrom?{inheritedFrom:run.inheritedFrom}:{},...run.preExistingAdoptedPR?{preExistingAdoptedPR:run.preExistingAdoptedPR}:{},baseline:run.baseline,candidate,candidateTree,members,...execution?{execution}:{},executionPermit:false};
- if(byteLength(snapshot)>(execution?24*1024:MAX_RUN_BYTES))fail("Exact delivery snapshot exceeds bounded PM evidence budget");
+ const snapshot={version:VERSION,worker:scope.worker,source:scope.target,planRecordedAt:run.recordedAt,...run.inheritedFrom?{inheritedFrom:run.inheritedFrom}:{},...run.preExistingAdoptedPR?{preExistingAdoptedPR:run.preExistingAdoptedPR}:{},baseline:run.baseline,candidate,candidateTree,members,...execution?{execution}:{},...run.compatibility?{compatibility:run.compatibility}:{},executionPermit:false};
+ if(byteLength(snapshot)>(execution?MAX_WAVE_RUN_BYTES:MAX_RUN_BYTES))fail("Exact delivery snapshot exceeds bounded PM evidence budget");
  return frozen(structuredClone(snapshot));
 }

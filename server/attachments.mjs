@@ -43,9 +43,12 @@ export class AttachmentStore {
   const saved=await stmt(this.db,"SELECT data FROM workbench_upload_chunks WHERE set_id=? AND file_id=? AND part=?",r.id,f.id,index).first();if(!saved||saved.data!==input.base64)fail("Chunk rejected or altered",409);return {accepted:true,duplicate:false}
  }
  async assemble(setId,f){
-  const rows=(await stmt(this.db,"SELECT part,data FROM workbench_upload_chunks WHERE set_id=? AND file_id=? ORDER BY part",setId,f.id).all()).results;
-  const count=Math.ceil(f.size/CHUNK_BYTES);if(rows.length!==count)fail("Upload incomplete; retry missing chunks",409);
-  const bytes=new Uint8Array(f.size);rows.forEach((r,i)=>{if(r.part!==i)fail("Upload incomplete",409);bytes.set(decodeChunk(r.data,Math.min(CHUNK_BYTES,f.size-i*CHUNK_BYTES)),i*CHUNK_BYTES)});return bytes
+  const count=Math.ceil(f.size/CHUNK_BYTES),bytes=new Uint8Array(f.size),page=16;
+  // Keep each D1 result bounded even for a full five MiB verified file.
+  for(let start=0;start<count;start+=page){const end=Math.min(start+page,count),rows=(await stmt(this.db,"SELECT part,data FROM workbench_upload_chunks WHERE set_id=? AND file_id=? AND part>=? AND part<? ORDER BY part",setId,f.id,start,end).all()).results;
+   if(rows.length!==end-start)fail("Upload incomplete; retry missing chunks",409);
+   rows.forEach((r,n)=>{const i=start+n;if(r.part!==i)fail("Upload incomplete",409);bytes.set(decodeChunk(r.data,Math.min(CHUNK_BYTES,f.size-i*CHUNK_BYTES)),i*CHUNK_BYTES)});
+  }return bytes
  }
  async finish(input){
   if(!input||Object.keys(input).some(k=>!["setId","fileId"].includes(k)))fail("Invalid finish request");

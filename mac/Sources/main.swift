@@ -61,6 +61,13 @@ import UniformTypeIdentifiers
 }
 @MainActor func coreTests(){
     nativeUpdateCoreTests()
+    let evidenceLiteral="<script>alert(1)</script>\n# Markdown"
+    let evidenceBytes=Data(evidenceLiteral.utf8)
+    let evidenceMeta=PrivateArtifactBinding(id:"fictional-pm-text",name:"proof.md",mime:"text/markdown",size:evidenceBytes.count,sha256:nativeHash(evidenceBytes),width:nil,height:nil,verified:true)
+    verify((try? nativeEvidenceText(evidenceMeta,evidenceBytes))==evidenceLiteral,"Native PM text evidence remains exact literal content")
+    verify((try? nativeEvidenceText(evidenceMeta,evidenceBytes+Data([0])))==nil,"Native PM text rejects mismatched bytes")
+    verify(nativePMExternalURL("https://github.com/Broville/workbench/issues/1") && nativePMExternalURL("https://github.com/Broville/workbench/pull/2") && !nativePMExternalURL("https://github.com/Broville/workbench/actions/runs/1") && !nativePMExternalURL("https://github.com.evil.test/Broville/workbench/pull/2"),"Native PM only genuine issue and PR references leave Workbench")
+    verify(nativePMExternalURL("https://qa.example.test",destination:true) && !nativePMExternalURL("https://qa.example.test"),"Native PM direct testing destination remains available")
     verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
     verify(Section.workshops.rawValue=="Workshop","Native singular Workshop navigation")
     for name in Section.allCases.map(\.navAsset)+["action-save","action-edit","action-archive","action-restore","action-request-issue","action-delete","action-notes","action-download","action-paperclip"]{
@@ -508,8 +515,10 @@ import UniformTypeIdentifiers
         verify(r.status=="pending" && r.source.issueNumber==42 && r.source.prUrl.hasSuffix("/pull/43") && r.candidate.count==40,"native exact synthetic PM and designated PR decoded")
         verify(r.changes.count>0 && r.whatToTest.count>0 && r.checks.count>0 && !r.appUrl.isEmpty,"native structured Showcase sections")
         do{
-            guard let meta=m.state.artifactBindings?.first(where:{r.artifactIds.contains($0.id)}) else{fatalError("PM fixture attachment")}
+            guard let meta=m.state.artifactBindings?.first(where:{r.artifactIds.contains($0.id) && nativeRaster($0.mime)}),let note=m.state.artifactBindings?.first(where:{r.artifactIds.contains($0.id) && nativeTextEvidence($0.mime)}) else{fatalError("PM fixture attachment")}
             let bytes=try await m.client().privateArtifact(meta,download:true);verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil,"native PM original verified preview")
+            let noteBytes=try await m.client().privateArtifact(note)
+            verify((try? nativeEvidenceText(note,noteBytes))=="Fictional exact evidence text; no external action.","Native PM authenticated same-origin text attachment preview")
             let d=NativeAttachmentDraft();d.add([try nativeFile("Fictional-PM-Feedback.jpg",bytes)])
             guard let files=await m.upload(d,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{fatalError("native PM feedback upload")}
             m.changeSection(.reviews);m.selectReview(r.id)
