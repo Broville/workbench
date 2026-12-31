@@ -222,6 +222,22 @@ import UniformTypeIdentifiers
     m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
     if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.changeSection(.workshops);m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
+    #if WORKBENCH_CAPTURE_QUALIFICATION
+    // Real AppKit-hosted RootView against the existing isolated synthetic service.
+    // Each proof initializes the exact same screen state as its user-facing tab.
+    await m.refresh();m.changeSection(.today)
+    verify(m.link == .connected && m.lastSynced != nil && m.state.commandDeck?.schemaVersion == 1,"Manager Office proof requires current fictional service")
+    for pane in ["Today","Roadmap","Decisions","Completed"]{
+        await renderHosted(RootView(m:m,managerProofView:pane),"Native-Manager-"+pane,1360,930)
+    }
+    guard let decision=m.reviewAttention.first(where:{$0.kind=="pm_testing"}) else{fatalError("Manager Office fictional PM decision missing")}
+    m.openAttention(decision);verify(m.currentDetail == .review(decision.targetId),"Manager Office exact current PM detail route")
+    await renderHosted(RootView(m:m,managerProofView:"Decisions"),"Native-Manager-Existing-Review-Detail",1360,930)
+    m.closeDetail();verify(!m.detailPresented,"Manager Office close returns to same pane without decision")
+    await renderHosted(RootView(m:m,managerProofView:"Decisions"),"Native-Manager-Decision-Return",1360,930)
+    await renderHosted(RootView(m:m,managerProofView:"Today",managerProofClock:Date().addingTimeInterval(121)),"Native-Manager-Stale-Snapshot",1360,930)
+    await renderHosted(RootView(m:m),"Native-Manager-Advanced-Return",1360,930)
+    #endif
 }
 @MainActor func guideNativeTest(_ base:String)async {
     let m=WorkbenchStore();await m.configure(base,"")

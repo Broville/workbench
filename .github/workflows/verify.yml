@@ -62,7 +62,7 @@ jobs:
         run: |
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           failed=0
-          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-workshop-mode-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser qa-layered-browser qa-terminal-recovery-browser qa-draft-purge-browser qa-guide-rebind-browser qa-in-tab-browser qa-unified-batch-browser qa-wave-browser; do
+          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-workshop-mode-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser qa-layered-browser qa-terminal-recovery-browser qa-draft-purge-browser qa-guide-rebind-browser qa-in-tab-browser qa-unified-batch-browser qa-wave-browser qa-manager-office-experimental; do
             echo "Qualifying $suite"
             WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs" || { echo "::error::Browser suite failed: $suite"; failed=1; }
           done
@@ -95,6 +95,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: zsh mac/build.sh
+        env:
+          WORKBENCH_CAPTURE_QUALIFICATION: "1"
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --self-test
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --access-test
       - uses: actions/setup-node@v4
@@ -132,10 +134,14 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:8767/api/state >/dev/null
           WORKBENCH_NATIVE_FIXTURE_DATA=.tmp/native-guide-ci/state.json mac/build/Workbench.app/Contents/MacOS/Workbench --guide-test http://127.0.0.1:8767
+      - name: Seal actual native raster provenance
+        run: node scripts/seal-raster-manifest.mjs proofs proofs/manager-qualification.json
       - uses: actions/upload-artifact@v4
         with:
           name: phase7-actual-macos-synthetic-screens
-          path: proofs/*.png
+          path: |
+            proofs/*.png
+            proofs/manager-qualification.json
           if-no-files-found: error
           retention-days: 7
       - name: Seal full qualification provenance

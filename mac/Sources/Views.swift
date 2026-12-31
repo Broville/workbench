@@ -9,6 +9,16 @@ struct RootView:View {
     @State private var managersOffice=false
     @State private var managerLastPoll=Date.distantPast
     @State private var managerClock=Date()
+    #if WORKBENCH_CAPTURE_QUALIFICATION
+    private let managerProofView:String?
+    // Proof-only state injection exercises the real native view, not a mockup.
+    // The compile flag is forbidden for signed distribution builds.
+    init(m:WorkbenchStore,managerProofView:String?=nil,managerProofClock:Date?=nil){
+        self.m=m;self.managerProofView=managerProofView
+        _managersOffice=State(initialValue:managerProofView != nil)
+        _managerClock=State(initialValue:managerProofClock ?? Date())
+    }
+    #endif
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
     var detailPresented:Bool{m.detailPresented}
     var captureControl:some View{
@@ -20,7 +30,13 @@ struct RootView:View {
     var body:some View{
         ZStack{VStack(spacing:0){
             header
-            if managersOffice{ManagerOfficeExperimental(m:m,now:managerClock)}
+            if managersOffice{
+                #if WORKBENCH_CAPTURE_QUALIFICATION
+                ManagerOfficeExperimental(m:m,now:managerClock,proofInitialView:managerProofView)
+                #else
+                ManagerOfficeExperimental(m:m,now:managerClock)
+                #endif
+            }
             else{HStack(spacing:0){
                 Sidebar(m:m).frame(width:175)
                 Rectangle().fill(P.stroke).frame(width:1)
