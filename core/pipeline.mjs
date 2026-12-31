@@ -63,14 +63,15 @@ const planLookup=(p,id)=>(queue(p).plannedBatches||[]).find(b=>b.id===id);
 function planEligibility(s,p,editing=null){return ordered(s,p).filter(i=>batchMemberEligible(s,p,i,editing)).map(i=>i.id)}
 function planStatus(s,p,plan){return completePlan(s,p,plan)?null:"Planned batch member lost its exact approved source, eligibility or queue position; edit or split before dispatch.";}
 export function batchAvailability(s,p){
- const q=p.queueControl??{},base={queueRevision:q.revision??0,eligibleIssueIds:[],available:false,splitAvailable:false,plannedEligibleIssueIds:[],plannedAvailable:false,plannedBatches:[],reason:""},selected=(s.issues||[]).find(i=>i.projectId===p.id&&i.id===q.activeIssueId);
+ const q=p.queueControl??{},base={queueRevision:q.revision??0,eligibleIssueIds:[],available:false,splitAvailable:false,groupEligibleIssueIds:[],groupAvailable:false,plannedEligibleIssueIds:[],plannedAvailable:false,plannedBatches:[],reason:""},selected=(s.issues||[]).find(i=>i.projectId===p.id&&i.id===q.activeIssueId);
  if(p.identity?.provider!=="github"||p.status==="shelved"||p.shelfRequested||q.retiringIssueId)return {...base,reason:"Batching Unavailable For This Project"};
  base.plannedEligibleIssueIds=planEligibility(s,p);base.plannedAvailable=base.plannedEligibleIssueIds.length>=2;
+ base.groupEligibleIssueIds=base.plannedEligibleIssueIds;base.groupAvailable=base.plannedAvailable;
  base.plannedBatches=(q.plannedBatches||[]).map(b=>({...b,eligibleIssueIds:planEligibility(s,p,b.id),blockedReason:planStatus(s,p,b)}));
  if(q.activeBatch)return {...base,splitAvailable:!ownsRun(p.worker)&&!!selected&&selected.status==="open"&&!selected.pm&&!previouslyStarted(s,p,selected),reason:"A Related Batch Is Already Selected"};
  if(ownsRun(p.worker)||q.activeIssueId&&!batchMemberEligible(s,p,selected))return {...base,reason:"Batching Available After The Current Issue Completes"};
  const ids=[...selected?[selected]:[],...ordered(s,p).filter(i=>batchMemberEligible(s,p,i))].map(i=>i.id);
- return {...base,available:ids.length>=2,eligibleIssueIds:ids,reason:ids.length>=2?"":"At Least Two Eligible Approved Issues Are Required"};
+ return {...base,groupEligibleIssueIds:ids,groupAvailable:ids.length>=2,available:ids.length>=2,eligibleIssueIds:ids,reason:ids.length>=2?"":"At Least Two Eligible Approved Issues Are Required"};
 }
 // A future plan is only queue intent. It grants no worker/provider execution.
 // All original approvals and exact external identities are retained.
@@ -92,6 +93,17 @@ function editPlan(s,p,x,now,uuid,source){
  [...before,...all,...after].forEach((i,n)=>i.position=n+1);
  delete q.plannedBlocked;bump(p);autoSelect(s,p,now);
  return {event:record(p,null,"Future planned batch saved; exact current worker unchanged",{planId:id,batchIssueIds:ids}),plan};
+}
+// One owner-facing operation: include the untouched selected root explicitly,
+// or persist a future group without preempting the current root.
+function groupBatch(s,p,x,now,uuid){
+ const q=queue(p);exactQueue(p,x.queueRevision);
+ const v=batchAvailability(s,p),ids=x.issueIds;
+ if(!v.groupAvailable)fail("At least two eligible approved issues are required",409);
+ if(!Array.isArray(ids)||ids.length<2||ids.length>20||new Set(ids).size!==ids.length)fail("Choose 2–20 unique approved related issues");
+ if(ids.some(id=>!v.groupEligibleIssueIds.includes(id))||!same(ids,v.groupEligibleIssueIds.filter(id=>ids.includes(id))))fail("Choose exact eligible members in queue order",409);
+ if(q.activeIssueId&&ids.includes(q.activeIssueId))return selectBatch(s,p,x,now,"owner");
+ return editPlan(s,p,x,now,uuid,"owner").event;
 }
 function splitPlan(s,p,x,now){
  const q=queue(p);exactQueue(p,x.queueRevision);const plan=planLookup(p,x.planId);if(!plan)fail("Planned batch no longer exists",409);
@@ -179,7 +191,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -213,6 +225,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;}}
   queue(p);return record(p,null,"Owner request captured; "+proposals.length+" draft(s) awaiting Issue Draft Approval",{entityId:r.id,status:"pending"});
  }
+ if(type==="queue.batch_group"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return groupBatch(s,p,x,now,uuid)}
  if(type==="queue.batch_select"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return selectBatch(s,p,x,now,"owner") }
  if(type==="queue.batch_split"){allowed(x,["projectId","queueRevision","issueIds"]);return splitBatch(s,p,x,now)}
  if(type==="queue.plan_save"){allowed(x,["projectId","queueRevision","planId","issueIds","reason"]);return editPlan(s,p,x,now,uuid,"owner").event}
