@@ -89,6 +89,29 @@ export class SqlStore {
    if(results(n)[0].bytes>SNAPSHOT_MAX)throw new APIError("Workspace exceeds legacy snapshot limit; use paginated records and v2 actions",413);
    const s=restore(meta,results(r));assertSnapshotSize(s);return s;
  }
+ // The interactive workspace must not depend on the bounded legacy export.
+ // Retain the fast bounded read when it fits. Otherwise collect at most
+ // 64 retained rows (each <=64 KiB) per SQL response, pin
+ // every page to the same revision, and restart on a concurrent writer.
+ // Preserve every record, including the private idempotency receipts: owner
+ // reducers such as orphan retirement still need the complete source state.
+ async readWorkspace(){
+   try{return await this.readSnapshot()}catch(error){if(!(error instanceof APIError)||error.status!==413)throw error;}
+   const limit=64;
+   for(let attempt=0;attempt<3;attempt++){
+     let meta=null,kind="",ordinal=-1,records=[];
+     for(;;){
+       const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT kind,ordinal,record FROM workbench_snapshot_v7 WHERE kind>? OR (kind=? AND ordinal>?) ORDER BY kind,ordinal LIMIT ?",kind,kind,ordinal,limit)]);
+       const current=checkMeta(results(m)[0]);
+       if(meta&&current.revision!==meta.revision)break;
+       meta=current;
+       const page=results(r);records.push(...page);
+       if(page.length<limit)return restore(meta,records);
+       ({kind,ordinal}=page.at(-1));
+     }
+   }
+   throw new APIError("Workspace changed while loading; retry",409);
+ }
  // Decision reader never migrates or writes. A migrated store reads only the requested slice.
  async decisions(grant,url){
    const {after,afterId,limit}=decisionQuery(grant,url);
