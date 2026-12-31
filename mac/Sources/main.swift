@@ -116,11 +116,25 @@ import UniformTypeIdentifiers
     verify(ActivityProjection.groups(m.state,raw:true).count==4,"raw mode preserves every event")
     m.changeSection(.activity);verify(m.selected==groups.first?.id,"activity selects most recent milestone");m.activityRaw=true;verify(m.activityMilestones.count==4,"raw history toggle");m.activityRaw=false;verify(m.activityMilestones.count==3,"milestone toggle restores grouping")
 
-    m.changeSection(.projects);verify(m.selected=="p1" && !m.projectLayerOpen,"default project selection preserves list")
-    m.selectProject("p1");verify(m.projectLayerOpen && m.selected=="p1","open project layer on exact selected identity")
-    m.projectLayerOpen=false;verify(m.section == .projects && m.selected=="p1","close project layer preserves selection")
-    m.selectProject("p1");m.selectIssues("p1");verify(!m.projectLayerOpen && m.section == .issues,"navigation from project dismisses layer")
-    m.selectReview("r2");verify(m.section == .reviews && m.selected=="r2","review navigation")
+    m.changeSection(.projects);verify(m.selected=="p1" && !m.detailPresented,"default project selection preserves list")
+    m.selectProject("p1");verify(m.currentDetail == .project("p1") && m.selected=="p1" && m.section == .projects,"open project layer on exact current tab")
+    m.selectReview("r2");verify(m.detailStack == [.project("p1"),.review("r2")] && m.section == .projects && m.selected=="p1","nested review preserves project overlay and original tab")
+    m.closeDetail();verify(m.currentDetail == .project("p1") && m.focusReturnOrigin=="project:p1" && m.focusReturnDetail == .review("r2"),"Back closes only top and identifies its original launcher")
+    m.closeDetail();verify(!m.detailPresented && m.section == .projects && m.selected=="p1" && m.focusReturnOrigin=="tab:"+Section.projects.rawValue,"close project layer restores original tab selection")
+    for origin in Section.allCases{
+        m.changeSection(origin);let selected=m.selected
+        m.selectReview("r2")
+        verify(m.section==origin && m.selected==selected && m.currentDetail == .review("r2"),"review details preserve "+origin.rawValue)
+        m.closeDetail();verify(!m.detailPresented && m.section==origin && m.selected==selected,"close restores "+origin.rawValue)
+    }
+    m.changeSection(.today)
+    verify(m.openInternalDetailURL(URL(string:"http://127.0.0.1:8765/#reviews/r2")!) && m.currentDetail == .review("r2") && m.section == .today,"legacy same-service deep link opens local overlay")
+    m.closeDetail();verify(m.openInternalDetailURL(URL(string:"http://127.0.0.1:8765/#projects/detail/reviews/r2")!) && m.currentDetail == .review("r2") && m.section == .today,"origin-bearing detail URL still preserves native current tab")
+    m.closeDetail();verify(!m.openInternalDetailURL(URL(string:"https://github.com/Broville/workbench/#reviews/r2")!), "external provider links remain external")
+    m.changeSection(.activity);m.activityQuery="Map"
+    if let g=m.activityMilestones.first{m.selectMilestone(g.id);verify(m.currentDetail == .milestone(g.id) && m.activityQuery=="Map" && m.section == .activity,"activity detail preserves search and tab");m.closeDetail()}
+    m.activityQuery="";m.changeSection(.today);m.selectReview("r2");m.changeSection(.reviews)
+    verify(m.section == .reviews && !m.detailPresented,"only explicit navigation changes the tab and dismisses current details")
     let real=WorkbenchStore();verify(real.link == .disconnected && !real.writable && real.state.projects.isEmpty,"production starts empty and disconnected")
     print("No network, secret storage, or writes in core test.")
 }
@@ -178,9 +192,10 @@ import UniformTypeIdentifiers
     let app=NSApplication.shared;app.setActivationPolicy(.prohibited);let m=WorkbenchStore();await m.configure(base,"")
     verify(m.link == .connected && m.state.commandDeck != nil,"Native proof views use actual isolated shared service")
     m.changeSection(.today);render(RootView(m:m),"Phase7-Native-Command-Deck",1360,930)
-    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_review"}){m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
-    if let r=m.pendingPM.first{m.selectReview(r.id);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900)}
-    if let q=m.pendingQuestions.first{m.selectReview(q.id);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
+    if let p=m.state.projects.first(where:{m.projectLane($0)=="needs_review"}){m.changeSection(.projects);m.selectProject(p.id);render(RootView(m:m),"Phase7-Native-Project",1360,900)}
+    if let r=m.reviewAttention.first(where:{$0.kind=="pm_testing"}){m.changeSection(.reviews);m.selectReview(r.targetId);render(RootView(m:m),"Phase7-Native-Review-Desk",1360,900);m.changeSection(.today);m.selectReview(r.targetId);await renderHosted(RootView(m:m),"Native-Command-Deck-Local-Review-Detail",1360,900)}
+    if let q=m.reviewAttention.first(where:{$0.kind=="question"}){m.changeSection(.reviews);m.selectReview(q.targetId);render(RootView(m:m),"Phase7-Native-Question",1050,900)}
+
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
     await renderHosted(NativeUpdatePanel(updater:NativeUpdater()),"Native-Update-Panel-Unconfigured-Trust",560,420)
@@ -192,8 +207,8 @@ import UniformTypeIdentifiers
 
 
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)}
-    m.changeSection(.reviews);m.reviewLayerOpen=false;render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
-    if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
+    m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
+    if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.changeSection(.workshops);m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
 }
 @MainActor func guideNativeTest(_ base:String)async {
@@ -280,10 +295,15 @@ import UniformTypeIdentifiers
     verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
     guard let r=m.state.reviews.first(where:{$0.status=="pending" && $0.mode != "workshop"}),let option=r.options.first else{fatalError("pending fixture required")}
     let second=WorkbenchStore();await second.configure(base,"")
+    m.changeSection(.reviews);m.selectReview(r.id);second.changeSection(.today);second.selectReview(r.id)
+    verify(m.currentDetail == .review(r.id) && second.currentDetail == .review(r.id),"actual pending review opens locally from Review Studio and Command Deck")
     let decided=await m.write("review.decide",["id":r.id,"optionId":option.id,"grade":"A-","notes":"Native integration fixture only"])
     verify(decided && m.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","actual decision POST")
+    verify(m.section == .reviews && !m.detailPresented && !m.reviewAttention.contains(where:{$0.targetId==r.id}) && m.historicalReference(r.id) != nil,"actual review approval refreshes pending inbox in place without Activity redirect")
     let conflict=await second.write("review.decide",["id":r.id,"optionId":option.id,"grade":"F","notes":"Stale choice"])
     verify(!conflict && second.showConflict && second.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","Changed exact target fails without overwrite")
+    verify(second.section == .today && !second.detailPresented,"failed stale approval refresh preserves Command Deck rather than redirecting")
+
     let third=WorkbenchStore();await third.configure(base,"")
     let later=await m.write("capture.create",["text":"Native unrelated update","projectId":NSNull()])
     let independent=await third.write("capture.create",["text":"Native independently unchanged target","projectId":NSNull()])
@@ -356,22 +376,25 @@ import UniformTypeIdentifiers
         let requested=await m.write("intake.request",["projectId":pi,"channel":"workbench","sourceId":source,"text":"Native fictional request","artifactIds":[String]()])
         verify(requested && (m.state.intakes ?? []).contains{$0.source.sourceId==source},"native owner request prepares durable issue draft")
         guard let i=(m.state.issues ?? []).first(where:{$0.requestId=="workbench:"+source}) else{fatalError("missing prepared draft")}
+        m.changeSection(.reviews);m.selectReview(i.id)
         let feedback=await m.write("issue.feedback",["projectId":pi,"issueId":i.id,"draftRevision":1,"feedback":"Fictional revision"])
         verify(feedback && (m.state.issues ?? []).first{$0.id==i.id}?.status=="changes_requested","native actionable draft feedback")
-        m.selectReview(i.id)
+        verify(m.section == .reviews && !m.detailPresented,"native request changes refreshes Review Studio without redirect")
+        m.changeSection(.issues);m.selected=pi;m.selectHistory(i.id)
         guard let history=m.historicalReference(i.id) else{fatalError("Native changes-requested history missing")}
-        verify(m.section == .activity && m.selected==history.id && history.revision==1,"native feedback snapshot remains read-only Activity")
-        m.selectIssues(pi)
+        verify(m.section == .issues && m.currentDetail == .history(history.id) && history.revision==1,"native feedback snapshot opens read-only over Issue Library")
+        m.closeDetail()
         guard let guardToken=m.guardFor("issue.revise",["projectId":pi,"issueId":i.id]) else{fatalError("Native Issue Library exact revise guard missing")}
         let revised=await m.write("issue.revise",["projectId":pi,"issueId":i.id,"draftRevision":1,"title":"Native Revised Scope","body":"Native fictional exact revised body"],precondition:guardToken)
         verify(revised && (m.state.issues ?? []).first{$0.id==i.id}?.draftRevision==2,"native revision fence")
         m.reopenCurrentDraft(i.id,previousRevision:1)
-        verify(m.section == .reviews && m.selected==i.id && m.reviewLayerOpen && m.reviewAttention.contains(where:{$0.targetId==i.id}),"native Issue Library revision reopens only fresh pending approval")
+        verify(m.section == .issues && m.selected==pi && m.currentDetail == .review(i.id) && m.reviewAttention.contains(where:{$0.targetId==i.id}),"native Issue Library revision opens fresh pending approval locally")
         m.selectHistory(history.id)
-        verify(m.section == .activity && m.selected==history.id && m.historicalReference(history.id)?.revision==1,"native old draft history remains immutable after revision")
-        m.reopenCurrentDraft(i.id,previousRevision:1)
+        verify(m.section == .issues && m.currentDetail == .history(history.id) && m.historicalReference(history.id)?.revision==1,"native old draft history remains immutable in nested read-only detail")
+        m.closeDetail();verify(m.currentDetail == .review(i.id),"Back restores pending revision layer")
         let approved=await m.write("issue.approve",["projectId":pi,"issueId":i.id,"draftRevision":2,"title":"Native Revised Scope","body":"Native fictional exact revised body"])
         verify(approved && (m.state.issues ?? []).first{$0.id==i.id}?.queued==true && (m.state.issues ?? []).first{$0.id==i.id}?.external?.number==nil,"native exact PM draft approval and local materialization")
+        verify(m.section == .issues && m.selected==pi && !m.detailPresented,"native draft approval preserves originating Issue Library")
         let qrev=m.state.projects.first{$0.id==pi}!.queueControl!.revision
         let ids=(m.state.issues ?? []).filter{$0.projectId==pi && $0.queued}.sorted{($0.position ?? 0)<($1.position ?? 0)}.map(\.id).reversed()
         let sorted=await m.write("queue.order",["projectId":pi,"queueRevision":qrev,"issueIds":Array(ids)])
@@ -432,11 +455,13 @@ import UniformTypeIdentifiers
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
             verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
             verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
-            m.selectReview(review.id);verify(m.section == .activity && m.reviewLayerOpen,"native decided visual review routes to read-only Activity");if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native exact historical decision and options decode")}else{verify(false,"native historical detail available")};m.selectReview(n.id);verify(m.section == .workshops,"native pending visual workshop still routes to Workshops")
+            m.changeSection(.workshops);m.selectReview(review.id)
+            if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .workshops && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native decided visual history opens exact read-only detail over Workshops")}else{verify(false,"native historical detail available")}
+            m.closeDetail();m.selectReview(n.id);verify(m.section == .workshops && m.currentDetail == .workshop(n.id),"native pending visual workshop stays in current tab")
             let sid=UUID().uuidString,mid=UUID().uuidString
             let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
             verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
-            m.selectWorkshop(sid);verify(m.section == .workshops && m.reviewLayerOpen,"native layered workshop conversation")
+            m.selectWorkshop(sid);verify(m.section == .workshops && m.detailStack == [.workshop(n.id),.workshop(sid)],"native nested workshop conversation preserves prior visual layer")
             let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","agreed":true,"artifactIds":[String]()])
             verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==true})==true,"native explicit agreed decision message")
             nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
@@ -459,13 +484,17 @@ import UniformTypeIdentifiers
             let bytes=try await m.client().privateArtifact(meta,download:true);verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil,"native PM original verified preview")
             let d=NativeAttachmentDraft();d.add([try nativeFile("Fictional-PM-Feedback.jpg",bytes)])
             guard let files=await m.upload(d,scope:UploadScope(projectId:r.projectId,kind:"pm_feedback",sourceId:r.issueId+":"+String(r.revision))) else{fatalError("native PM feedback upload")}
+            m.changeSection(.reviews);m.selectReview(r.id)
             let feedback=await m.write("pm.decide",["projectId":r.projectId,"issueId":r.issueId,"id":r.id,"revision":r.revision,"candidate":r.candidate,"outcome":"changes_requested","grade":"A++","notes":"Fictional exact feedback","artifactIds":files.map(\.id)])
             verify(feedback && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.mergeAuthorized==false,"native A++ request changes never approves")
+            verify(m.section == .reviews && !m.detailPresented,"native actual PM feedback returns to Review Studio in place")
             nativeFixtureStep("pm-revision",project:r.projectId,issue:r.issueId);await m.refresh()
             guard let next=m.state.pmReviews?.first(where:{$0.issueId==r.issueId && $0.revision==2}) else{fatalError("native PM revision")}
             verify(next.previousId==r.id && next.source.prUrl==r.source.prUrl && next.candidate != r.candidate && next.candidate==String(repeating:"2",count:40),"native same issue and designated PR new exact head revision")
+            m.changeSection(.today);m.selectReview(next.id)
             let approved=await m.write("pm.decide",["projectId":next.projectId,"issueId":next.issueId,"id":next.id,"revision":next.revision,"candidate":next.candidate,"outcome":"approved","grade":"B+","notes":"Fictional approval","artifactIds":[String]()])
             await m.refresh();verify(approved && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.grade=="B+" && m.state.pmReviews?.first(where:{$0.id==next.id})?.decision?.productionAuthorized==false && m.state.pmReviews?.first(where:{$0.id==r.id})?.decision?.grade=="A++","native B+ approves exact PM and retains prior grade")
+            verify(m.section == .today && !m.detailPresented,"native actual PM approval closes only the Command Deck detail")
             let ungraded=await m.write("pm.decide",["projectId":blank.projectId,"issueId":blank.issueId,"id":blank.id,"revision":blank.revision,"candidate":blank.candidate,"outcome":"approved","grade":"","notes":"","artifactIds":[String]()])
             verify(ungraded && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.grade=="" && m.state.pmReviews?.first(where:{$0.id==blank.id})?.decision?.mergeAuthorized==false,"native optional blank grade and local source has no merge authority")
             guard let audit=m.state.pmReviews?.first(where:{$0.evidenceOnly}),let manifest=audit.evidenceManifest else{fatalError("native evidence-only fixture missing")}
@@ -506,14 +535,19 @@ import UniformTypeIdentifiers
         }catch{fatalError("media preview check: "+error.localizedDescription)}
     }
     if let fixtureWorker=m.state.projects.first(where:{$0.id=="forge" && $0.worker != nil}){
-        m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
-        verify(!window.isVisible && hosting.bounds.width>0 && m.selected==fixtureWorker.id && m.projectLayerOpen,"actual native hidden worker project layer and identity")
+        m.changeSection(.today);m.selectProject(fixtureWorker.id);hosting.layoutSubtreeIfNeeded()
+        verify(!window.isVisible && hosting.bounds.width>0 && m.section == .today && m.currentDetail == .project(fixtureWorker.id),"actual native hidden project detail over Command Deck")
+        m.closeDetail()
     }
-    if let p=m.state.projects.first(where:{$0.name=="Trellis"}){m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .issues,"actual native hidden issue library and queue layout")}
-    if let r=m.state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.id,"actual native hidden workshop layout")}
-    if let r=m.reviewAttention.first(where:{$0.kind=="pm_testing"}){m.selectReview(r.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==r.targetId,"actual native pending PM Showcase layout")}
-    if let q=m.reviewAttention.first(where:{$0.kind=="question"}){m.selectReview(q.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.selected==q.targetId,"actual native pending question layout")}
-    if let h=m.state.reviewHistory?.first{m.selectReview(h.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .activity && m.selected==h.id,"actual native historical Activity layout")}
+    if let p=m.state.projects.first(where:{$0.name=="Trellis"}){
+        m.changeSection(.projects);m.selectProject(p.id);m.selectIssues(p.id);hosting.layoutSubtreeIfNeeded()
+        verify(!window.isVisible && hosting.bounds.width>0 && m.section == .projects && m.detailStack == [.project(p.id),.issueLibrary(p.id)],"actual native hidden nested Issue Library over Projects")
+        m.closeDetail();verify(m.currentDetail == .project(p.id),"actual native nested Back restores project")
+    }
+    if let r=m.state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){m.changeSection(.workshops);m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .workshop(r.id) && m.section == .workshops,"actual native hidden workshop detail")}
+    if let r=m.reviewAttention.first(where:{$0.kind=="pm_testing"}){m.changeSection(.issues);m.selectReview(r.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .review(r.targetId) && m.section == .issues,"actual native PM Showcase over Issue Library")}
+    if let q=m.reviewAttention.first(where:{$0.kind=="question"}){m.changeSection(.today);m.selectReview(q.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .review(q.targetId) && m.section == .today,"actual native question over Command Deck")}
+    if let h=m.state.reviewHistory?.first{m.changeSection(.activity);m.selectReview(h.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .activity && m.currentDetail == .history(h.id),"actual native historical Activity detail")}
     window.contentView=nil;window.close()
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate{
