@@ -1,3 +1,4 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import {createSiteWorker} from '../deploy/sites/site-worker.mjs';
 const now='2026-12-29T03:40:00.000Z',next='2026-12-29T03:40:15.000Z';
 const repo='https://github.com/example/atlas',old='https://old.example.test/checkpoint',head='a'.repeat(40),nextHead='b'.repeat(40);
 const grant={id:'adopt-fixture',label:'Fictional Agent',projects:['atlas'],types:['issue.adopt','issue.adapter','issue.draft','pm.showcase','pm.merge_scope'],workstreams:[]};
-const act=(s,type,payload,t=now)=>applyAction(s,{revision:s.revision,type,payload},{now:t});
+const act=(s,type,payload,t=now)=>fixtureAction(s,{revision:s.revision,type,payload},{now:t});
 const start=()=>{const s=demoState();s.reviews=[];s.projects[0].identity={provider:'github',externalId:'123456'};s.projects[0].sourceUrl=repo;return s};
 const request=(s,number=18)=>act(s,'issue.adopt_request',{projectId:'atlas',number,handoffUrl:old,handoffNote:'Prior dispatch stopped; retain exact existing provider identity.',confirmStopped:true});
 const provider=(number=18,over={})=>({provider:'github',repositoryId:'123456',externalId:'500'+number,number,url:repo+'/issues/'+number,state:'open',title:'Existing exact issue title',body:'Original **exact** Markdown body\n',marker:null,matches:1,observedAt:now,evidenceUrl:'https://api.github.com/repos/example/atlas/issues/'+number,prNumber:19,prUrl:repo+'/pull/19',prIssueId:'500'+number,prHead:head,checksUrl:repo+'/pull/19/checks',checksHead:head,...over});

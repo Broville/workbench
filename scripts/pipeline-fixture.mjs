@@ -1,5 +1,6 @@
 // Disposable fictional owner and adapter records only. No remote provider/network operations.
 import {makeLifecycleFixture} from "./lifecycle-fixture.mjs";
+import {qualifyFixtureIssue} from './fixture-duplicate.mjs';
 import {applyAction} from "../core/state.mjs";
 import {applyReport} from "../core/report.mjs";
 import {localStore} from "../server/local-store.mjs";
@@ -17,7 +18,7 @@ export async function seedPipelineFixture(file){
  await act("queue.settings",{projectId:local,queueRevision:0,autoImplementation:false,autoOrder:false});
  const remote=await project("Orbit",{provider:"github",externalId:"87654321"},"https://github.com/example/orbit");
  const intake=async(pid,key,text,channel="workbench")=>{await act("intake.request",{projectId:pid,sourceId:key,channel,text});return (await store.readSnapshot()).issues.find(i=>i.requestId===channel+":"+key)};
- const approve=async(i)=>act("issue.approve",{projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});
+ const approve=async(i)=>{await qualifyFixtureIssue(store,i.id,"draft");await act("issue.approve",{projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});await qualifyFixtureIssue(store,i.id,"create")};
  await approve(await intake(local,"fixture-queue-a","Improve fictional board setup","chat"));
  await approve(await intake(local,"fixture-queue-b","Verify fictional team choices","voice"));
  await intake(local,"fixture-draft","Adjust fictional lobby layout","workbench");

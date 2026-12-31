@@ -1,3 +1,4 @@
+import {fixtureAction,duplicateFixtureReport} from './fixtures/duplicate-qualified.mjs';
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -8,9 +9,9 @@ import {createWorker} from "../server/worker.mjs";
 import {LocalDatabase} from "../server/local-store.mjs";
 import {SqlStore,actionSelectors,reportSelectors} from "../server/store.mjs";
 const now="2026-12-28T21:00:00.000Z";
-const grant={id:"fixture-adapter",label:"Fictional Adapter",projects:["atlas","forge"],types:["issue.adapter","issue.order","issue.draft","worker.lifecycle"],workstreams:["map","export"]};
+const grant={id:"fixture-adapter",label:"Fictional Adapter",projects:["atlas","forge"],types:["issue.adapter","issue.duplicate_check","issue.order","issue.draft","worker.lifecycle"],workstreams:["map","export"]};
 function base(provider="github"){const s=demoState();s.reviews=[];s.workstreams.forEach(w=>w.status="queued");s.projects[0].identity={provider,externalId:provider==="github"?"123456":"fixture-atlas"};s.projects[0].sourceUrl=provider==="github"?"https://github.com/example/atlas":"";s.projects[1].identity={provider:"local",externalId:"fixture-forge"};return s}
-const act=(s,type,p)=>applyAction(s,{revision:s.revision,type,payload:p},{now});
+const act=(s,type,p)=>fixtureAction(s,{revision:s.revision,type,payload:p},{now});
 const request=(s,sourceId,channel="chat",projectId="atlas",text="Fictional behavior")=>act(s,"intake.request",{projectId,channel,sourceId,text});
 const approve=(s,i)=>act(s,"issue.approve",{projectId:i.projectId,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});
 const q=(s,id="atlas")=>s.projects.find(p=>p.id===id).queueControl;
@@ -120,7 +121,9 @@ test("structured CAS and authenticated route scope: exact owner ingress, duplica
  let s=await store.readSnapshot(),i=s.issues[0];
  assert.equal((await go("/api/v2/records?kind=issues","adapter")).status,403);
  assert.equal((await (await go("/api/v2/records?kind=issues","owner")).json()).records[0].id,i.id);
- assert.equal((await go("/api/v2/actions","owner",{revision:1,type:"issue.approve",payload:{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body:i.body}})).status,200);
+ assert.equal((await go("/api/report","adapter",duplicateFixtureReport(i,"draft",new Date().toISOString(),"route-preflight"))).status,201);
+ assert.equal((await go("/api/v2/actions","owner",{revision:await store.currentRevision(),type:"issue.approve",payload:{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body:i.body}})).status,200);
+ assert.equal((await go("/api/report","adapter",duplicateFixtureReport(i,"create",new Date().toISOString(),"route-create-preflight"))).status,201);
  const realNow=new Date().toISOString(),reserve=report("issue.adapter",i,"reserve","reserve",{observedAt:realNow});
  const other={...reserve,reportId:"reserve-other"};
  const replies=await Promise.all([go("/api/report","adapter",reserve),go("/api/report","adapter",other)]);

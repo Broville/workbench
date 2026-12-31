@@ -612,7 +612,8 @@ struct WorkbenchSettingsSheet:View{
     @State var projectId=""
     @State var autoImplementation=true
     @State var autoOrder=true
-    init(m:WorkbenchStore,initialProjectId:String=""){self.m=m;_projectId=State(initialValue:initialProjectId);let p=m.state.projects.first{$0.id==initialProjectId};_autoImplementation=State(initialValue:p?.queueControl?.autoImplementation ?? true);_autoOrder=State(initialValue:p?.queueControl?.autoOrder ?? true)}
+    @State var autoBatch=true
+    init(m:WorkbenchStore,initialProjectId:String=""){self.m=m;_projectId=State(initialValue:initialProjectId);let p=m.state.projects.first{$0.id==initialProjectId};_autoImplementation=State(initialValue:p?.queueControl?.autoImplementation ?? true);_autoOrder=State(initialValue:p?.queueControl?.autoOrder ?? true);_autoBatch=State(initialValue:p?.queueControl?.autoBatch ?? true)}
     var project:Project?{m.state.projects.first{$0.id==projectId}}
     var body:some View{
         if connection{ConnectionSheet(m:m)}
@@ -627,11 +628,11 @@ struct WorkbenchSettingsSheet:View{
             Text("Configure or revoke WORKSHOP_OLLAMA_API_KEY through authorized secure host settings and WORKSHOP_OLLAMA_MODEL as the model. Never paste credentials into chat.").caption()
             Text("Codex unavailable: "+(m.state.workshopProvider?.codex.reason ?? "No verified eligible authorization path is connected.")).caption()
             Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}
-            if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder)
-                ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder])}}
+            if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder);Toggle("Auto-Batch",isOn:$autoBatch)
+                ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder,"autoBatch":autoBatch])}}
                 ButtonP(title:"CI Settings",disabled:!m.writable){configuringCI=true}
             };Text(m.message).caption();ButtonP(title:"Close"){dismiss()}
-        }.onChange(of:projectId){_ in autoImplementation=project?.queueControl?.autoImplementation ?? true;autoOrder=project?.queueControl?.autoOrder ?? true}}
+        }.onChange(of:projectId){_ in autoImplementation=project?.queueControl?.autoImplementation ?? true;autoOrder=project?.queueControl?.autoOrder ?? true;autoBatch=project?.queueControl?.autoBatch ?? true}}
     }
 }
 struct CISettingsSheet:View {

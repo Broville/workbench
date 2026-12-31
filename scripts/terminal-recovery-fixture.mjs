@@ -1,7 +1,8 @@
-import {applyAction,demoState} from "../core/state.mjs";
+import {fixtureAction} from '../tests/fixtures/duplicate-qualified.mjs';
+import {demoState} from "../core/state.mjs";
 import {applyReport} from "../core/report.mjs";
 const now=new Date().toISOString(),prior=new Date(Date.now()-240000).toISOString(),base="https://github.com/example/atlas",head="a".repeat(40),tree="b".repeat(40),merged="c".repeat(40),parent="d".repeat(40),guide="https://guide.example.test";
-const act=(s,type,payload,at=now)=>applyAction(s,{revision:s.revision,type,payload},{now:at});
+const act=(s,type,payload,at=now)=>fixtureAction(s,{revision:s.revision,type,payload},{now:at});
 const grant={id:"fixture",label:"Fictional Reporter",projects:["atlas"],types:["issue.adapter","worker.lifecycle","delivery.guide","delivery.practice"],workstreams:[]};
 const receipt=(i,state="open",extra={})=>({provider:"github",repositoryId:"101",externalId:"999",number:1,url:base+"/issues/1",state,title:i.approval.title,body:i.approval.body+"\n\n<!-- workbench-request:"+i.id+" -->",marker:"<!-- workbench-request:"+i.id+" -->",observedAt:now,evidenceUrl:base+"/issues/1",matches:1,prUrl:base+"/pull/2",prNumber:2,prIssueId:"999",prHead:head,checksUrl:base+"/pull/2/checks",checksHead:head,...extra});
 const send=(s,x)=>applyReport(s,{observedAt:now,...x},grant,{now});

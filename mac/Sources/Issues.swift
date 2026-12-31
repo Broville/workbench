@@ -33,7 +33,7 @@ struct IssueLibraryDetail:View{
             }else{
             HStack{VStack(alignment:.leading,spacing:4){Text("Issue Library").font(.system(size:27,weight:.semibold));Text(p.name).small()};Spacer();ButtonP(title:"Request Issue",icon:"plus",prominent:true,disabled:!m.writable){request=true}}
             if p.identity?.provider=="github"{ButtonP(title:"Import Issue",disabled:!m.writable || p.status=="shelved" || p.shelfRequested==true){adopt=true}}
-            HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer()}
+            HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Badge(value:"Auto-Batch: "+((p.queueControl?.autoBatch ?? true) ? "On":"Off"));Spacer()}
             if !drafts.isEmpty{Text("Issue Draft Approval").font(.system(size:19,weight:.semibold));ForEach(drafts){i in card(i)}}
             if let i=selected{Text(p.queueControl?.activeBatch==nil ? "Selected Issue":"Selected Batch").font(.system(size:19,weight:.semibold));card(i)}
             if let b=p.queueControl?.activeBatch{Card{VStack(alignment:.leading,spacing:6){Text("Related Issues · One Worker").font(.system(size:15,weight:.semibold));Text(b.reason).small();ForEach(b.issueIds,id:\.self){id in Text(all.first{$0.id==id}?.title ?? id).small()};ButtonP(title:"Split Batch",disabled:!m.writable || p.batchAvailability?.splitAvailable != true){splitBatch=true;batch=true}}}}
@@ -67,6 +67,7 @@ struct IssueLibraryDetail:View{
       HStack{Text("Planned Batch · "+String(plan.issueIds.count)+" Issues").font(.headline);Spacer();Badge(value:plan.blockedReason==nil ? "Queued":"Blocked",tint:plan.blockedReason==nil ? P.amber:P.red)}
       if let reason=plan.blockedReason{Text(reason).small().foregroundStyle(P.amber)}
       Text(plan.reason).caption()
+      if let evidence=plan.autoBatchEvidence {DisclosureGroup("Auto-Batch Evidence"){Text("Source "+String(evidence.source.commit.prefix(12))+" · "+evidence.observedAt).caption();Text(evidence.releasePath).small();ForEach(evidence.integratedTests,id:\.self){Text($0).caption()};ForEach(evidence.excluded,id:\.issueId){item in Text((all.first{$0.id==item.issueId}?.title ?? item.issueId)+": "+item.reason).caption()}}}
       ForEach(plan.issueIds,id:\.self){id in if let i=all.first(where:{$0.id==id}){Text(replacementIssueLabel(i).full).small()}else{Text(id).small()}}
       HStack{ButtonP(title:"Edit Planned Batch",disabled:!m.writable || (plan.eligibleIssueIds?.count ?? 0)<2){editingPlan=plan;planOpen=true};ButtonP(title:"Split Planned Batch",disabled:!m.writable){Task{_ = await m.write("queue.plan_split",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"planId":plan.id])}}}
       HStack{ButtonP(title:"Move Up",disabled:!m.writable || first<=0){move(first,first-1)};ButtonP(title:"Move Down",disabled:!m.writable || first<0 || end>=rows.count-1){move(first,end+1)};if canStart && first==0 && plan.blockedReason==nil{ButtonP(title:"Start Planned Batch",disabled:!m.writable){Task{_ = await m.write("queue.start",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueId":plan.issueIds[0]])}}}}
@@ -88,6 +89,13 @@ struct IssueLibraryDetail:View{
             if i.adoption==nil{ButtonP(title:"Revise Draft",prominent:true,disabled:!m.writable){op(i,"revise")}}
             ButtonP(title:"View Draft History"){m.selectHistory(i.id)}.restoreDetailFocus(m,i.id)
         }}
+        if i.status=="duplicate_pending" || i.status=="duplicate_match" || ["match","ambiguous","unavailable"].contains((i.duplicatePreflight?.create ?? i.duplicatePreflight?.draft)?.outcome ?? "") {
+            let proof=i.duplicatePreflight?.create ?? i.duplicatePreflight?.draft
+            Text(proof?.reason ?? "Repository duplicate check required before draft review.").small()
+            ForEach((proof?.candidates ?? []).filter{["duplicate","uncertain"].contains($0.relation)},id:\.number){candidate in ButtonP(title:"#"+String(candidate.number)+" · "+candidate.title){m.openURL(candidate.url)}}
+            if let linked=proof?.linkedIssueId{ButtonP(title:"Open Existing Issue"){m.selectIssue(linked,projectId:p.id)}}
+            else if i.status=="duplicate_match"{Text("Use Import Issue for existing untracked work; no new issue will be created.").small()}
+        }
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
         if i.queuePending==true{Text("Queue Full · awaiting available queue slot").small()}
@@ -264,13 +272,16 @@ struct QueueSettingsSheet:View{
     @Environment(\.dismiss) var dismiss
     @State var autoImplementation:Bool
     @State var autoOrder:Bool
-    init(m:WorkbenchStore,p:Project){self.m=m;self.p=p;_autoImplementation=State(initialValue:p.queueControl?.autoImplementation ?? false);_autoOrder=State(initialValue:p.queueControl?.autoOrder ?? false)}
+    @State var autoBatch:Bool
+    init(m:WorkbenchStore,p:Project){self.m=m;self.p=p;_autoImplementation=State(initialValue:p.queueControl?.autoImplementation ?? false);_autoOrder=State(initialValue:p.queueControl?.autoOrder ?? false);_autoBatch=State(initialValue:p.queueControl?.autoBatch ?? true)}
     var body:some View{SheetShell(title:"Queue Settings",help:"Independent controls. Selection is not worker execution."){
         Toggle("Auto-Implementation",isOn:$autoImplementation)
         Text("Automatically select eligible queued root.").small()
         Toggle("Auto-Order",isOn:$autoOrder)
         Text("Permit scoped agent ordering recommendations.").small()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save Settings",prominent:true,disabled:!m.writable){Task{if await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder]){dismiss()}}}}
+        Toggle("Auto-Batch",isOn:$autoBatch)
+        Text("Plan only demonstrably compatible approved GitHub queue work; manual batching remains available.").small()
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Save Settings",prominent:true,disabled:!m.writable){Task{if await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder,"autoBatch":autoBatch]){dismiss()}}}}
     }}
 }
 struct ManagedIssueSheet:View{
