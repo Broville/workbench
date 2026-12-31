@@ -287,8 +287,10 @@ export function invalidatePMForSource(s,i,external){
   return;
  }
  if(r.source.provider==="github"&&external.prUrl!==r.source.prUrl)fail("Retain designated PR continuity",409);
- if(r.source.provider==="github"&&external.prHead!==r.candidate){
-  if(r.status!=="superseded"){r.priorStatus=r.status;r.status="superseded";r.supersededByHead=external.prHead;i.pm.status="superseded"}
+ if(r.source.provider==="github"){
+  // Every member independently observes the same designated PR. Do not
+  // overwrite the first exact supersession or its historic owner decision.
+  if(external.prHead!==r.candidate&&r.status!=="superseded"){r.priorStatus=r.status;r.status="superseded";r.supersededByHead=external.prHead;i.pm.status="superseded"}
  }
 }
 export function requirePMClosure(s,p,i,external=i.external){
