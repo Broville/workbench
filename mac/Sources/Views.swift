@@ -278,6 +278,7 @@ struct ProjectDetail:View{
     let p:Project
     @State var requestIssue=false
     @State var showGuide=false
+    @State var guideMigration=false
     @State var editProject=false
     @State var operation:ProjectOperation?
     var body:some View{FlowScroll{
@@ -304,6 +305,8 @@ struct ProjectDetail:View{
             }else if p.guideAccess?.state=="native" || (p.guideAccess==nil && p.guide != nil){ButtonP(title:"Development Field Guide"){showGuide=true}}
             else if p.guideAccess?.state=="absent"{ButtonP(title:"Create Field Guide",disabled:!m.writable){Task{_ = await m.write("guide.request",["projectId":p.id])}}}
             else{ButtonP(title:p.guideAccess?.state=="pending" ? "Field Guide Requested":p.guideAccess?.state=="stale" ? "Development Field Guide":"Create Field Guide",disabled:true){};Text(p.guideAccess?.reason ?? "Existing Guide identity and access require reconciliation before creation.").caption()}
+            if let old=p.guideAccess?.formerArchiveUrl{ButtonP(title:"Former Guide Archive"){m.openReviewURL(old)}}
+            if p.guideAccess?.migration != nil{ButtonP(title:"Move Field Guide Link",disabled:!m.writable){guideMigration=true}}
             ForEach(p.reconciliation ?? [],id:\.kind){r in Text(r.kind.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.effectiveStatus.replacingOccurrences(of:"_",with:" ").capitalized+" · "+r.reason).caption()}
             if let w=p.worker{WorkerPanel(m:m,p:p,w:w,operation:$operation)}
             Text("Workstreams").font(.system(size:19,weight:.semibold))
@@ -314,7 +317,7 @@ struct ProjectDetail:View{
             ForEach(m.state.reviews.filter{$0.projectId==p.id && $0.mode != "workshop"}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id,capture:nil)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.confirmationDialog("Move Field Guide Link?",isPresented:$guideMigration,titleVisibility:.visible){if let g=p.guideAccess?.migration{Button("Move Guide Link"){Task{_ = await m.write("guide.rebind",["projectId":p.id,"expectedRevision":g.expectedRevision,"priorUrl":g.priorUrl,"url":g.url,"reportId":g.reportId,"confirm":true])}}};Button("Cancel",role:.cancel){}} message:{if let g=p.guideAccess?.migration{Text("Current: "+g.priorUrl+"\nVerified new: "+g.url+"\nFormer archive and evidence remain unchanged.")}}.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id,capture:nil)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}

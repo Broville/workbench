@@ -193,7 +193,7 @@ function baseActionSelectors(action){
  const p=action?.payload??{};
  const refs=(rows,ids)=>{if(Array.isArray(ids))for(const id of ids.slice(0,10)){rows.push(["artifacts",id],["artifactBindings",id])}};
  if(isChatAction(action?.type)){const rows=[["projects",p.projectId],["workshopSessions",p.sessionId],["sessionWorkshop",JSON.stringify([p.sessionId,p.projectId])]];refs(rows,p.artifactIds);return rows;}
- if(isGuideAction(action?.type)||isAdapterAction(action?.type))return [["projects",p.projectId],["projectGuide",p.projectId]];
+ if(isGuideAction(action?.type)||isAdapterAction(action?.type))return [["projects",p.projectId],["projectGuide",p.projectId],...action?.type==="guide.rebind"?[["projectPipeline",p.projectId]]:[]];
  if(isStructuredAction(action?.type)){const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId]];refs(rows,p.artifactIds);return rows;}
  if(isWorkshopAction(action?.type)){
   const rows=action.type==="review.workshop_save"?[["projects",p.projectId],["reviews","workshop:"+p.draftId],["reviews",p.previousReviewId]]:[["reviews",p.id]];
