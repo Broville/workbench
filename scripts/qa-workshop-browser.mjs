@@ -33,6 +33,18 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  assert.deepEqual(measured,[[640,360],[12,8],[360,640]]);
  for(const [index,bytes] of [image,progressive].entries()){const b=s.artifactBindings.find(x=>x.id===r.input.artifactIds[index]);assert.equal(b.sha256,await sha256(bytes));for(const suffix of ["","?download=1"]){const response=await page.request.get(base+"/api/attachments/files/"+b.id+suffix);assert.equal(response.status(),200);assert.deepEqual(await response.body(),bytes)}}
  const issue=s.issues.find(x=>x.requestId===r.id);assert.ok(s.commandDeck.attention.some(x=>x.targetId===issue.id));const approved=await page.request.post(base+"/api/actions",{data:{revision:s.revision,type:"issue.approve",payload:{projectId:issue.projectId,issueId:issue.id,draftRevision:issue.draftRevision,title:issue.title,body:issue.body}}});assert.equal(approved.status(),200);const materialized=await approved.json();assert.equal(materialized.issues.find(x=>x.id===issue.id).status,"open");assert.ok(!materialized.commandDeck.attention.some(x=>x.targetId===issue.id));assert.deepEqual(materialized.intakes.find(x=>x.id===r.id).input.artifactIds,r.input.artifactIds);
+ // The current linked visual belongs to its chat, not a duplicate stand-alone list entry.
+ await page.goto(base+"/#workshops");
+ const unifiedList=page.locator(".workshop-session-list"),firstSession=unifiedList.locator('[data-workshop-id="fixture-chat-one"]');
+ await firstSession.getByRole("link",{name:"Fictional First Conversation",exact:true}).waitFor();
+ assert.equal(await unifiedList.locator("[data-workshop-id]").count(),(await state()).workshopSessions.length);
+ assert.equal(await unifiedList.locator('[data-workshop-id="'+fixture.reviewId+'"]').count(),0);
+ assert.match(await firstSession.innerText(),/Awaiting Visual Direction/);
+ assert.equal(await page.getByRole("heading",{name:"Current Visual Workshops",exact:true}).count(),0);
+ assert.equal(await page.getByRole("button",{name:"Open Workshop",exact:true}).count(),0);
+ await firstSession.getByRole("link",{name:"Fictional First Conversation",exact:true}).click();
+ await page.getByRole("link",{name:"Compare Visual Options",exact:true}).click();
+ await page.locator("#detail-layer").getByRole("heading",{name:"Fictional Visual Workshop",exact:true}).waitFor();await proof("unified-linked-visual");
  await page.goto(base+"/#reviews/"+encodeURIComponent(fixture.reviewId));await page.reload();await page.locator("#detail-layer").getByRole("heading",{name:"Fictional Visual Workshop",exact:true}).waitFor();await page.getByRole("button",{name:"Copy Markdown",exact:true}).waitFor();assert.ok(await page.locator(".review-detail .markdown-body").count()>0);
  const first=page.locator(".workshop-option").first();await first.getByRole("button",{name:/^Preview /}).click();if(name==="phone")await preview().getByRole("button",{name:"Zoom In",exact:true}).tap();else{await preview().getByLabel("Image Zoom",{exact:true}).focus();await page.keyboard.press("ArrowRight")}await preview().getByText("125%",{exact:true}).waitFor();await proof("full-size-preview");
  const [download]=await Promise.all([page.waitForEvent("download"),preview().getByRole("link",{name:/^Download /}).click()]);assert.ok((await readFile(await download.path())).length>0);await preview().getByRole("button",{name:"Close",exact:true}).click();
@@ -51,6 +63,12 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  // Dedicated project-scoped Workshop conversations, actual agent fixture replies and draft generation.
  await page.goto(base+"/#reviews");await page.getByRole("heading",{name:"Review Studio",exact:true}).waitFor();assert.equal(await page.getByRole("button",{name:"New Workshop",exact:true}).count(),0);assert.equal(await page.getByRole("heading",{name:"Workshop Drafts",exact:true}).count(),0);
  await page.goto(base+"/#workshops");await page.getByRole("heading",{name:"Workshops",exact:true}).waitFor();await page.getByText("Fictional First Conversation",{exact:true}).waitFor();await page.getByText("Fictional Second Conversation",{exact:true}).waitFor();
+ const standalone=page.locator('.workshop-session-list [data-workshop-id="'+next.id+'"]');
+ await standalone.getByRole("link").first().waitFor();assert.match(await standalone.innerText(),/Awaiting Visual Direction/);
+ assert.equal(await page.locator(".workshop-session-list [data-workshop-id]").first().getAttribute("data-workshop-id"),next.id);
+ await standalone.getByRole("link").first().click();await page.locator("#detail-layer").getByRole("button",{name:"Record Direction",exact:true}).waitFor();
+ await proof("unified-standalone-visual");await page.getByRole("button",{name:"Close",exact:true}).click();
+
  const noPlaceholderNodes=async()=>assert.deepEqual(await page.locator(".workshop-state,.workshop-composer").evaluateAll(nodes=>nodes.flatMap(e=>Array.from(e.childNodes).filter(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()).map(n=>n.textContent))),[],"Optional Workshop controls must not expose literal null/false text nodes");
  await page.getByRole("link",{name:"Fictional First Conversation",exact:true}).click();await page.getByText("Actual synthetic fixture agent reply.",{exact:true}).waitFor();await page.getByRole("link",{name:"Compare Visual Options",exact:true}).waitFor();await noPlaceholderNodes();await proof("persistent-conversation");
  await page.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("link",{name:"Fictional Second Conversation",exact:true}).click();await page.getByText(/No messages yet/).waitFor();assert.equal(await page.getByText("Actual synthetic fixture agent reply.",{exact:true}).count(),0);await page.getByRole("button",{name:"Close",exact:true}).click();

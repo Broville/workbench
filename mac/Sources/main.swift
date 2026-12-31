@@ -421,6 +421,15 @@ import UniformTypeIdentifiers
     }
     if let p=m.state.projects.first(where:{$0.name=="Workshop Fixture"}),let review=m.state.reviews.first(where:{$0.mode=="workshop"}),let option=review.options.first,let meta=m.state.artifactBindings?.first(where:{$0.id==option.artifactId}){
         do{
+            let initialWorkshopRows=m.workshopRows
+            let linked=initialWorkshopRows.first(where:{$0.id=="fixture-chat-one"})
+            verify(linked?.projectId==p.id && linked?.reviewIds.contains(review.id)==true && linked?.status.contains("Awaiting Visual Direction")==true && !initialWorkshopRows.contains(where:{$0.id==review.id}),"Native workshop list deduplicates exact linked visual review and retains owner attention")
+            verify(initialWorkshopRows.filter{$0.projectId==p.id}.count==2,"Native single list retains both project conversations")
+            m.changeSection(.workshops);m.selectWorkshop("fixture-chat-one")
+            verify(m.currentDetail == .workshop("fixture-chat-one"),"Native unified conversation row opens current tab detail")
+            m.selectWorkshop(review.id)
+            verify(m.currentDetail == .workshop(review.id),"Native linked exact visual review remains accessible from conversation")
+            m.closeAllDetails()
             let client=try m.client(),bytes=try await client.privateArtifact(meta,download:true)
             verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil && bytes.suffix(64).allSatisfy{$0==255},"native sealed padded private image exact download")
             let scratch=FileManager.default.temporaryDirectory.appendingPathComponent("fictional-picker-"+UUID().uuidString,isDirectory:true)
@@ -466,6 +475,8 @@ import UniformTypeIdentifiers
             verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
+            let standalone=m.workshopRows.first(where:{$0.id==n.id})
+            verify(standalone?.projectId==p.id && standalone?.status=="Awaiting Visual Direction" && standalone?.isConversation==false && m.workshopRows.first?.id==n.id,"Native unified workshop list retains newest legitimate standalone visual session")
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
             verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
             verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")

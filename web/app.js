@@ -3,6 +3,7 @@ import {markdownBlock} from "./markdown.mjs";
 import {actionKey} from './action-keys.mjs';
 import {attachmentPicker,sizeLabel,raster} from './attachments.mjs';
 import {activityGroups,projectPalette,pendingReviewEntries} from './activity.mjs';
+import {workshopListEntries} from './workshop-list.mjs';
 const $ = id => document.getElementById(id);
 const icons = {
   today:'<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/><path d="M8 14h2m4 0h2m-8 3h2"/>',
@@ -305,10 +306,12 @@ function workshopStartDialog(){
  dialog('New Workshop',[field('Project',el('select',{name:'projectId',required:true},opts)),field('Title',input('title','',true,'Workshop Title','text',160))],'workshop.create',f=>({projectId:f.get('projectId'),sessionId:sid,title:f.get('title')}),'Start Workshop');
 }
 function workshops(){
- const sessions=data.workshopSessions||[],visuals=data.reviews.filter(r=>r.mode==='workshop'&&['pending','draft'].includes(r.status));
+ const rows=workshopListEntries(data);
  return [head('Workshops','',button('New Workshop',workshopStartDialog,{kind:'primary',disabled:!online||!data.projects.some(p=>p.identity)})),
- section('Conversations',sessions.length?el('div',{class:'row-list'},sorted(sessions,'updatedAt').map(w=>el('article',{class:'row','data-workshop-id':w.id},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('workshops',w.id),text:w.title}),el('p',{text:projectName(w.projectId)+' · '+w.responseStatus}),w.generation?el('span',{class:'row-meta',text:'Issue Draft Generation Pending'}):null),button('Open Workshop',()=>page('workshops',w.id),{kind:'text-button'})))):empty('No Workshops','Choose a project to start a conversation.')),
- visuals.length?section('Current Visual Workshops',el('div',{class:'row-list'},sorted(visuals,'updatedAt').map(r=>el('article',{class:'row'},el('div',{class:'row-main'},el('a',{class:'row-title',href:routeHref('workshops',r.id),text:r.title}),el('p',{text:projectName(r.projectId)+' · '+(r.status==='pending'?'Awaiting Visual Direction':r.status==='draft'?'Saved Draft':'Recorded History')}),reviewIdButton(r.displayId)))))):null];
+ rows.length?el('div',{class:'row-list workshop-session-list'},rows.map(w=>el('article',{class:'row workshop-session-row','data-workshop-id':w.id},
+   el('a',{class:'row-main workshop-session-link',href:routeHref('workshops',w.id),'aria-label':w.title,'aria-description':projectName(w.projectId)+' · '+w.status},
+     el('span',{class:'row-title',text:w.title}),el('p',{text:projectName(w.projectId)+' · '+w.status}),w.generation?el('span',{class:'row-meta',text:'Issue Draft Generation Pending'}):null),
+   reviewIdButton(w.displayId)))):empty('No Workshops','Choose a project to start a conversation.')];
 }
 function workshopThread(w){
  const messages=(data.workshopMessages||[]).filter(m=>m.sessionId===w.id&&m.projectId===w.projectId).sort((a,b)=>a.sequence-b.sequence);

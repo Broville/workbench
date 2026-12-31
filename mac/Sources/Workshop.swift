@@ -154,3 +154,42 @@ struct WorkshopChatDetail:View{
     if await m.write("workshop.message",payload){text="";agreed=false;revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave()}
  }
 }
+
+
+/// A single row per conversation or standalone current visual workshop.
+struct WorkshopListRow:Identifiable{
+    let id:String
+    let projectId:String
+    let title:String
+    let status:String
+    let updatedAt:String
+    let reviewIds:[String]
+    let isConversation:Bool
+}
+func workshopListRows(_ state:WorkbenchState)->[WorkshopListRow]{
+    let sessions=state.workshopSessions ?? []
+    let visuals=state.reviews.filter{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}
+    let messages=state.workshopMessages ?? []
+    func time(_ stamp:String)->Date{Stamp.parse(stamp) ?? .distantPast}
+    func visualStatus(_ r:Review)->String{r.status=="pending" ? "Awaiting Visual Direction":"Saved Draft"}
+    var linked=Set<String>()
+    var result:[WorkshopListRow]=[]
+    for session in sessions{
+        let candidates=messages.filter{$0.sessionId==session.id && $0.projectId==session.projectId}
+        let ids=Set(candidates.compactMap(\.reviewId))
+        let refs=visuals.filter{$0.projectId==session.projectId && ids.contains($0.id)}
+        for r in refs{linked.insert(r.id)}
+        var statuses=[session.responseStatus]
+        for r in refs{let status=visualStatus(r);if !statuses.contains(status){statuses.append(status)}}
+        let times=[session.updatedAt]+refs.compactMap{$0.updatedAt ?? $0.createdAt}
+        let latest=times.max{time($0)<time($1)} ?? session.updatedAt
+        result.append(WorkshopListRow(id:session.id,projectId:session.projectId,title:session.title,status:statuses.joined(separator:" · "),updatedAt:latest,reviewIds:refs.map(\.id),isConversation:true))
+    }
+    for r in visuals where !linked.contains(r.id){
+        result.append(WorkshopListRow(id:r.id,projectId:r.projectId,title:r.title,status:visualStatus(r),updatedAt:r.updatedAt ?? r.createdAt ?? "",reviewIds:[],isConversation:false))
+    }
+    return result.sorted{a,b in
+        let lhs=time(a.updatedAt),rhs=time(b.updatedAt)
+        return lhs==rhs ? a.id<b.id:lhs>rhs
+    }
+}

@@ -120,3 +120,5 @@ button.note-icon-action:hover:not(:disabled){background:#414145}
 .mobile-nav .nav-item[aria-current=page]::after{background:#d2d2d4}
 
 .delivery-evidence{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.82rem;max-width:100%;line-height:1.5}
+
+.workshop-session-row{padding:0;align-items:center;gap:8px}.workshop-session-link{display:block;min-height:52px;padding:14px 9px;color:var(--ink);border-radius:8px}.workshop-session-link:hover{background:var(--raised);text-decoration:none}.workshop-session-link:focus-visible{outline-offset:-2px}.workshop-session-link .row-title{display:block;color:var(--accent)}

@@ -168,9 +168,10 @@ struct MiddlePane:View{
                         LabelCaps(value:"Needs Review · "+String(m.reviewAttention.count))
                         ForEach(m.reviewAttention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.selected=a.targetId;m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).focused($focusedProject,equals:a.targetId).accessibilityLabel(a.actionLabel+": "+a.title)}
                     case .workshops:
-                        ForEach((m.state.workshopSessions ?? []).sorted{$0.updatedAt>$1.updatedAt}){w in row(w.title,m.projectName(w.projectId),w.responseStatus,w.id)}
-                        if m.state.reviews.contains(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){LabelCaps(value:"Current Visual Workshops")}
-                        ForEach(m.state.reviews.filter{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){r in row(r.title,m.projectName(r.projectId),r.status=="pending" ? "Awaiting Visual Direction":"Recorded History",r.id)}
+                        ForEach(m.workshopRows){w in
+                            row(w.title,m.projectName(w.projectId),w.status,w.id)
+                                .accessibilityValue(m.projectName(w.projectId)+" · "+w.status)
+                        }
                     case .activity:
                         LabelCaps(value:"Review History · "+String(m.reviewHistoryEntries.count))
                         ForEach(m.reviewHistoryEntries){h in Button{m.selectHistory(h.id)}label:{VStack(alignment:.leading,spacing:5){Text(h.title).small();Text(m.projectName(h.projectId)+" · "+h.kindLabel+" · Revision "+String(h.revision)).caption();if let code=h.displayId{Text(code).caption()};Text(h.outcome).caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).focused($focusedProject,equals:h.id).accessibilityLabel("Open Historical Review: "+h.title)}

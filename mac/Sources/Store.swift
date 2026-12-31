@@ -104,13 +104,14 @@ enum LinkState {case disconnected,connecting,connected,failed}
         focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
     }
     func changeSection(_ s:Section){if s == .capture{openCapture();return};closeAllDetails();section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=workshopRows.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
     }
     func selectReview(_ id:String){
         if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){openDetail(.review(a.targetId));return}
         if let r=state.reviews.first(where:{($0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame) && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selectWorkshop(r.id);return}
         if historicalReference(id) != nil{selectHistory(id)}
     }
+    var workshopRows:[WorkshopListRow]{workshopListRows(state)}
     func selectWorkshop(_ id:String){
         if (state.workshopSessions ?? []).contains(where:{$0.id==id}) || state.reviews.contains(where:{$0.id==id && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){openDetail(.workshop(id));return}
         if historicalReference(id) != nil{selectHistory(id)}
