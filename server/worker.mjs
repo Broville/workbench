@@ -3,7 +3,7 @@ import {reviewIdentifiers} from "./review-ids.mjs";
 import {applyAction,APIError} from "../core/state.mjs";
 import {verifyAccess,verifyReporter,verifyDecisionReader} from "./access.mjs";
 import {applyReport} from "../core/report.mjs";
-import {SqlStore,actionSelectors,reportSelectors,assertSnapshotSize} from "./store.mjs";
+import {SqlStore,actionSelectors,reportSelectors} from "./store.mjs";
 import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
 import {guardedAction,actionGuards} from "../core/action-preconditions.mjs";
 import {presentState} from "../core/status.mjs";
@@ -42,20 +42,19 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(request.method==="POST"&&request.headers.get("sec-fetch-site")==="cross-site")return json({error:"Forbidden origin"},403);
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
-    if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readSnapshot()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
+    if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readWorkspace()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
     if(url.pathname==="/api/state"&&request.method==="GET"){
-      const snapshot=await storeFactory(env.DB).readSnapshot(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};assertSnapshotSize(view);return json(await reviewIdentifiers(env.DB,view));
+      const snapshot=await storeFactory(env.DB).readWorkspace(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};return json(await reviewIdentifiers(env.DB,view));
     }
     if(url.pathname==="/api/v2/records"&&request.method==="GET")return json(await storeFactory(env.DB).page(url));
     if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
       const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";
       for(let attempt=0;attempt<(action.guardToken?3:1);attempt++){
        if(!await verify(request,env))return json({error:"Authentication required"},403);
-       const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readSnapshot():await store.readMutation(actionSelectors(action));
+       const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));
        const next=await guardedAction(current,action);let response=legacy?{...presentState(next),actionGuards:await actionGuards(next)}:{schemaVersion:2,revision:next.revision};
-       if(legacy&&!/^(guide|adapter)\./.test(action.type))assertSnapshotSize(response);
        if(next.revision!==current.revision&&!await store.commit(current,next))continue;
-       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readSnapshot();response={...presentState(full),actionGuards:await actionGuards(full)};}
+       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response={...presentState(full),actionGuards:await actionGuards(full)};}
        return json(legacy?await reviewIdentifiers(env.DB,response):response);
       }
       return json({error:"Concurrent update; review exact scope and retry",revision:await store.currentRevision()},409);

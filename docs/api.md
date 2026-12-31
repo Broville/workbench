@@ -35,7 +35,7 @@ For a protected remote instance, use `WORKBENCH_URL=https://workbench.example.co
 Events retain the existing id, projectId, type, summary, createdAt and evidenceUrl fields. New workstream and review lifecycle events optionally include entityId, title, status and nextStep snapshots; older clients safely ignore these fields. The Activity feed groups exact entity updates within one hour; for older events it only infers an identity from an unambiguous same-project workstream title and deterministic event format. No event is deleted. Legacy next steps are labeled current, never historical. Raw history and independent project/status color preferences are client-side only; proof links and reported statuses are not independent verification.
 
 ### Compatible structured persistence
-Existing owner state/action responses remain schema 1 within the bounded compatibility snapshot. Workstreams also include server-derived observation/expiry and reported provenance. See [v2 records/actions and migration](foundation.md) for bounded history and revision-locked pages.
+Existing authenticated owner state/action responses remain schema 1 for client compatibility. Interactive workspace reads use revision-consistent, bounded database pages if the legacy snapshot exceeds its export limit; they retain the complete workspace and action guards. The legacy snapshot/export limit itself is unchanged. Workstreams also include server-derived observation/expiry and reported provenance. See [v2 records/actions and migration](foundation.md) for bounded history and revision-locked pages.
 
 ### Registry and lifecycle (v0.6)
 
