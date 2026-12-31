@@ -258,7 +258,7 @@ struct IssueRequestSheet:View{
     @State var sourceId:String
     @StateObject var attachments=NativeAttachmentDraft()
     init(m:WorkbenchStore,projectId:String,capture:Capture?=nil){self.m=m;self.capture=capture;_projectId=State(initialValue:projectId);_raw=State(initialValue:capture?.text ?? "");_sourceId=State(initialValue:capture?.id ?? UUID().uuidString)}
-    var body:some View{SheetShell(title:"Request Issue",help:"Immediately prepare a reviewable draft. No provider creation until exact Issue Draft Approval; attachments stay private."){
+    var body:some View{SheetShell(title:"Request Issue",help:"Record your request. GitHub projects check for matching issues before draft review. No provider creation without exact Issue Draft Approval; attachments stay private."){
         Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil)
         LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil).accessibilityLabel("Issue Request")
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)
