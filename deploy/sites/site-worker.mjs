@@ -52,7 +52,7 @@ async function access(db,project){
 }
 async function grant(db,id){
  if(!validKey(id))fail("Invalid project ID");
- const store=new SqlStore(db),s=await store.readSnapshot(),p=s.projects.find(x=>x.id===id);
+ const store=new SqlStore(db),s=await store.readWorkspace(),p=s.projects.find(x=>x.id===id);
  if(!p||!await access(db,p))fail("Agent access not enabled for this project and source identity",403);
  return {store,s,p,grant:{id:"site-agent",label:"Site Agent",projects:[id],types:scopeTypes,workstreams:s.workstreams.filter(w=>w.projectId===id&&!w.orphanRemoval).map(w=>w.id)}}
 }
@@ -70,7 +70,7 @@ async function intake(db,a){
 }
 async function invoke(db,name,a,maintenanceRecovery){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
- if(name==="list_projects"){const s=presentState(await new SqlStore(db).readSnapshot());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,presentationStatus:p.presentationStatus,agentEnabled:await access(db,p)})))}}
+ if(name==="list_projects"){const s=presentState(await new SqlStore(db).readWorkspace());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,presentationStatus:p.presentationStatus,agentEnabled:await access(db,p)})))}}
  if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id,workshopSessions=(view.workshopSessions||[]).filter(w=>w.projectId===projectId&&w.available),sessions=new Set(workshopSessions.map(w=>w.id));return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)])),workshopSessions,workshopMessages:(view.workshopMessages||[]).filter(m=>m.projectId===projectId&&sessions.has(m.sessionId))}}
  if(name==="lookup_review"){const {s,p}=await grant(db,a.projectId);return lookupReview(db,s,p.id,a.reference)}
  if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id&&n.noteStatus!=="deleted")}}
@@ -124,7 +124,7 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,wor
    if(url.pathname==="/api/site/provenance"||url.pathname==="/api/site/agent-access"){
     if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);
     if(url.pathname.endsWith("provenance")&&request.method==="GET")return json({sourceCommit,storage:"D1",workspace:"separate",agentAccess:"explicit project opt-in",providerExecution:"external authorized adapter only"});
-    const s=await new SqlStore(env.DB).readSnapshot();
+    const s=await new SqlStore(env.DB).readWorkspace();
     if(request.method==="GET")return json({projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,enabled:await access(env.DB,p)})))});
     if(request.method==="POST"){
      if(request.headers.get("origin")!==url.origin)fail("Same-origin owner action required",403);
