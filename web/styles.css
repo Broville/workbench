@@ -120,3 +120,5 @@ button.note-icon-action:hover:not(:disabled){background:#414145}
 .mobile-nav .nav-item[aria-current=page]::after{background:#d2d2d4}
 
 .delivery-evidence{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.82rem;max-width:100%;line-height:1.5}
+
+.evidence-reference-dialog{width:min(820px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}.evidence-file-pane{max-height:min(54vh,480px);overflow:auto;margin-top:12px}.evidence-file-text{margin:8px 0;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-width:100%;overflow:auto}.evidence-file-content{min-width:0}.attachment-file-icon{overflow-wrap:anywhere}

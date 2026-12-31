@@ -20,7 +20,8 @@ struct PMWaveSpecification:Codable,Equatable {let requirements:[PMWaveRequiremen
 struct PMWaveIntegration:Codable,Equatable {let evidenceUrl:String}
 struct PMWaveTask:Codable,Equatable,Identifiable {let id:String;let memberId:String;let owner:String;let worktree:String;let status:String;let dependsOn:[String];let integration:PMWaveIntegration?}
 struct PMWaveExecution:Codable,Equatable {let constitution:PMWaveConstitution;let specification:PMWaveSpecification;let tasks:[PMWaveTask];let waves:[[String]];let integratedCommit:String;let integratedTree:String}
-struct PMDeliveryPractice:Codable,Equatable {let execution:PMWaveExecution?}
+struct PMMaintenanceCompatibility:Codable,Equatable {let mainCommit:String;let mainTree:String;let candidate:String;let candidateTree:String;let evidenceUrl:String}
+struct PMDeliveryPractice:Codable,Equatable {let execution:PMWaveExecution?;var compatibility:PMMaintenanceCompatibility?=nil}
 struct PMReview:Codable,Identifiable,Equatable{
     let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil;var ownerSummary:OwnerSummary?=nil;var deliveryEvidenceText:String?=nil;var deliveryPractice:PMDeliveryPractice?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
@@ -80,6 +81,53 @@ struct NativeMarkdown:View{
         }
     }.frame(maxWidth:.infinity,alignment:.leading)}
 }
+func nativePMEvidenceURL(_ raw:String)->URL?{
+    guard let parts=URLComponents(string:raw),let scheme=parts.scheme?.lowercased(),let host=parts.host?.lowercased(),parts.user==nil,parts.password==nil,
+          scheme=="https" || (scheme=="http" && ["127.0.0.1","localhost","::1","[::1]"].contains(host)) else{return nil}
+    return parts.url
+}
+func nativePMExternalURL(_ raw:String,destination:Bool=false)->Bool{
+    guard let url=nativePMEvidenceURL(raw) else{return false}
+    if destination{return true}
+    return url.scheme?.lowercased()=="https" && url.host?.lowercased()=="github.com" && (url.port==nil || url.port==443) &&
+        url.path.range(of:"^/[^/]+/[^/]+/(issues|pull)/[1-9][0-9]*/?$",options:.regularExpression) != nil
+}
+struct PMEvidenceLink:View{
+    @ObservedObject var m:WorkbenchStore
+    let title:String
+    let value:String
+    var destination=false
+    @State private var detail=false
+    var binding:PrivateArtifactBinding?{
+        guard let url=nativePMEvidenceURL(value),let base=try? APIEndpoint(m.baseURL),base.sameOrigin(url),url.fragment==nil,
+              url.query==nil || url.query=="download=1" else{return nil}
+        return m.state.artifactBindings?.first(where:{b in
+            b.verified && base.endpoint("attachments").appendingPathComponent("files").appendingPathComponent(b.id).path==url.path
+        })
+    }
+    var body:some View{
+        if nativePMEvidenceURL(value) != nil{
+            ButtonP(title:title){
+                if nativePMExternalURL(value,destination:destination){m.openReviewURL(value)}else{detail=true}
+            }.sheet(isPresented:$detail){
+                if let binding{AttachmentPreviewSheet(m:m,meta:binding)}
+                else{PMEvidenceReferenceSheet(title:title,value:value)}
+            }
+        }
+    }
+}
+struct PMEvidenceReferenceSheet:View{
+    let title:String
+    let value:String
+    @Environment(\.dismiss) var dismiss
+    @State private var copied=false
+    var body:some View{VStack(alignment:.leading,spacing:12){
+        HStack{Text(title).font(.headline);Spacer();ButtonP(title:"Close"){dismiss()}}
+        Text("Retained Source Reference · No sealed in-app copy is available for this URL. The referenced content is not opened or fetched.").small()
+        ScrollView{Text(verbatim:value).font(.system(.body,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:200)
+        ButtonP(title:copied ? "Copied Source URL":"Copy Source URL"){NSPasteboard.general.clearContents();copied=NSPasteboard.general.setString(value,forType:.string)}
+    }.padding(24).frame(width:560).background(P.side)}
+}
 struct PMReleasePlanCard:View{
     @ObservedObject var m:WorkbenchStore
     let plan:PMReleasePlan
@@ -91,8 +139,8 @@ struct PMReleasePlanCard:View{
         Text("Previous Private Site Source (Checkout Prerequisite): "+site.priorSiteSourceSha).caption()
         Text("Previous Canonical Release (Rollback): "+site.priorCanonicalSha).caption()
         Text("Rollback Version: "+site.priorVersionId+" · ACL Revision "+String(site.aclRevision)).caption()} else {if let branch=plan.branch{Text("Release Branch: "+branch).small()};if let target=plan.target{Text("Target: "+target.origin+" · Rollback: "+target.priorReleaseId).small()}}
-        ButtonP(title:"Policy Evidence"){m.openReviewURL(plan.policyEvidenceUrl)}
-        ButtonP(title:"Exact Tree Evidence"){m.openReviewURL(plan.candidateEvidenceUrl)}
+        PMEvidenceLink(m:m,title:"Policy Evidence",value:plan.policyEvidenceUrl)
+        PMEvidenceLink(m:m,title:"Exact Tree Evidence",value:plan.candidateEvidenceUrl)
     }}}
 }
 struct OwnerSummaryCard:View{
@@ -131,7 +179,7 @@ struct PMReviewDetail:View{
             if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").caption()}
         }.frame(maxWidth:.infinity,alignment:.leading)}
         if let a=r.releasePlan{PMReleasePlanCard(m:m,plan:a)}
-        if let waves=r.deliveryPractice?.execution{PMWaveDetails(m:m,e:waves)}
+        if let waves=r.deliveryPractice?.execution{PMWaveDetails(m:m,e:waves,compatibility:r.deliveryPractice?.compatibility)}
         if let evidence=r.deliveryEvidenceText{Text("Exact Delivery Qualification Evidence").font(.system(size:17,weight:.semibold));Text("Agent-owned plan, scoped constitution/specification and task evidence when applicable, before/after test trace and matching Guide proof.").caption();Text(readableDeliveryEvidence(evidence)).font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}
         if let members=r.batchIssues,!members.isEmpty{Text("Combined Approved Scope").font(.system(size:17,weight:.semibold));ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("Issue #"+String(x.issueNumber)+" · "+x.title).small();NativeMarkdown(raw:x.acceptance);link("Issue",x.issueUrl);link("Evidence",x.evidenceUrl)}}}}
         Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
@@ -141,7 +189,7 @@ struct PMReviewDetail:View{
 
     ButtonP(title:"Close Technical Details",prominent:true){technicalOpen=false}
     }}}
-    @ViewBuilder func link(_ title:String,_ value:String)->some View{if !value.isEmpty{ButtonP(title:title){m.openReviewURL(value)}}}
+    @ViewBuilder func link(_ title:String,_ value:String)->some View{PMEvidenceLink(m:m,title:title,value:value,destination:title=="App / Canary" || title=="Development Field Guide")}
 }
 struct PMDecisionSheet:View{
     @ObservedObject var m:WorkbenchStore
@@ -156,7 +204,7 @@ struct PMDecisionSheet:View{
     var approve:Bool{outcome=="approved"}
     var body:some View{SheetShell(title:approve ? "Approve PM Testing?":"Request Changes",help:r.title+" · "+m.projectName(r.projectId)+" · Revision "+String(r.revision)){
         Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled)
-        if !r.source.prUrl.isEmpty{ButtonP(title:"Designated Pull Request"){m.openReviewURL(r.source.prUrl)}}
+        if !r.source.prUrl.isEmpty{PMEvidenceLink(m:m,title:"Designated Pull Request",value:r.source.prUrl)}
         Text(approve ? (r.evidenceOnly ? "Approve exact evidence; verified issue closure scope only, no merge or production authority.":r.mergeAfterPM ? (r.releasePlan != nil ? "Approve exact candidate and normal release; platform permission remains separate.":"Approve exact candidate; normal merge and established delivery follow."):"Approve exact candidate; normal source delivery follows without inventing a live destination."):(r.evidenceOnly ? "Keep the same issue, then present a fresh evidence-only revision.":"Keep the same issue and PR, then present a fresh revision.")).small()
         if approve && (r.releasePlan?.site != nil || r.releasePlan?.target != nil){Toggle("Exception: Hold Production Promotion (Explain In Comments)",isOn:$promotionRestricted)}
         Picker("Grade (Optional)",selection:$grade){ForEach(["","A++","A+","A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F"],id:\.self){Text($0.isEmpty ? "Not Graded":$0).tag($0)}}
@@ -188,13 +236,15 @@ struct QuestionDetail:View{
 struct PMWaveDetails:View {
     @ObservedObject var m:WorkbenchStore
     let e:PMWaveExecution
+    var compatibility:PMMaintenanceCompatibility?=nil
     var body:some View{VStack(alignment:.leading,spacing:9){
         Text("Constitution, Specification And Execution Waves").font(.system(size:17,weight:.semibold))
         Text("One integrated candidate · \(e.specification.requirements.count) approved requirements · \(e.tasks.count) tasks · \(e.waves.count) execution waves. Agent-owned plan; no extra owner approval.").caption()
         Text("Constitution Source: "+e.constitution.sourceUrl).small()
         Text(e.constitution.sourceCommit+" · Tree "+e.constitution.sourceTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
-        ForEach(Array(e.constitution.documents.enumerated()),id:\.offset){_,d in ButtonP(title:d.path){m.openReviewURL(d.evidenceUrl)}}
-        ForEach(Array(e.waves.enumerated()),id:\.offset){n,w in VStack(alignment:.leading,spacing:6){Text("Wave "+String(n+1)).font(.headline);ForEach(w,id:\.self){id in if let t=e.tasks.first(where:{$0.id==id}){Text(t.id+" · "+(t.status=="integrated" ? "Integrated":t.status)).small();Text(t.memberId+" · "+t.owner+" · "+t.worktree).caption();if !t.dependsOn.isEmpty{Text("Depends On: "+t.dependsOn.joined(separator:", ")).caption()};if let ev=t.integration{ButtonP(title:"Task Evidence"){m.openReviewURL(ev.evidenceUrl)}}}}}}
-        Text("Integrated Candidate: "+e.integratedCommit+" · Tree "+e.integratedTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+        ForEach(Array(e.constitution.documents.enumerated()),id:\.offset){_,d in PMEvidenceLink(m:m,title:d.path,value:d.evidenceUrl)}
+        ForEach(Array(e.waves.enumerated()),id:\.offset){n,w in VStack(alignment:.leading,spacing:6){Text("Wave "+String(n+1)).font(.headline);ForEach(w,id:\.self){id in if let t=e.tasks.first(where:{$0.id==id}){Text(t.id+" · "+(t.status=="integrated" ? "Integrated":t.status)).small();Text(t.memberId+" · "+t.owner+" · "+t.worktree).caption();if !t.dependsOn.isEmpty{Text("Depends On: "+t.dependsOn.joined(separator:", ")).caption()};if let ev=t.integration{PMEvidenceLink(m:m,title:"Task Evidence",value:ev.evidenceUrl)}}}}}
+        Text((compatibility == nil ? "Integrated Candidate: " : "Prior Integrated Candidate: ")+e.integratedCommit+" · Tree "+e.integratedTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+        if let c=compatibility{Text("Exact Maintenance Requalification").font(.headline);Text("Original wave evidence retained; fresh combined candidate tests required.").small();Text("Maintenance Main: "+c.mainCommit+" · Tree "+c.mainTree).small().textSelection(.enabled);Text("Current Candidate: "+c.candidate+" · Tree "+c.candidateTree).small().textSelection(.enabled);PMEvidenceLink(m:m,title:"Maintenance Evidence",value:c.evidenceUrl)}
     }}
 }

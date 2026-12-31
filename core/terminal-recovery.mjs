@@ -50,7 +50,7 @@ export function terminalDeliveryAttention(s,p){
   else if(!r.releasePlan||i.release?.phase==="verified"){kind="provider_closure";reason="Approved Delivery · Provider Closure Verification Required";next="Independently verify the exact provider and submit closure receipt."}
   else return null;
  }else if(i.external?.prHead){
-  if(w.deliveryPolicyVersion===1&&!i.deliveryPractice?.runs?.some(x=>x.scope?.worker?.runId===w.runId&&x.scope?.worker?.generation===w.generation)){kind="missing_plan";reason="Qualified Worker · Implementation Plan Evidence Missing";next="Investigate retained exact plan; if already delivered use verified manual reconciliation, never invent a prospective plan."}
+  if(w.deliveryPolicyVersion===1&&![...(i.deliveryPractice?.runs||[]),i.deliveryPractice?.requalification].some(x=>x?.scope?.worker?.runId===w.runId&&x.scope?.worker?.generation===w.generation)){kind="missing_plan";reason="Qualified Worker · Implementation Plan Evidence Missing";next="Investigate retained exact plan; if already delivered use verified manual reconciliation, never invent a prospective plan."}
   else if(i.guideDelivery&&i.guideDelivery.status!=="candidate_verified"){kind="candidate_guide";reason="Qualified Worker · Matching Candidate Guide Required";next="Verify the exact candidate Guide and publish the PM Showcase."}
   else{kind="missing_pm";reason="Qualified Worker · PM Showcase Not Published";next="Publish exact PM Showcase or record the concrete qualification blocker."}
  }else{kind="evidence_scope";reason="Qualified Worker · Evidence-Only Scope And PM Required";next="Verify exact approved read-only scope and unchanged source; publish evidence-only PM, with no fabricated PR."}

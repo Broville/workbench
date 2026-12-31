@@ -98,3 +98,20 @@ test("new code-bearing worker cannot publish an owner PM card without its exact 
  p.worker={taskId:i.id,workstreamId:"issue:"+i.id,runId:"fictional-plan-required",generation:1,reporterId:grant.id,phase:"succeeded",startedAt:now,deliveryPolicyVersion:1,terminal:{outcome:"succeeded",recordedAt:now,observedAt:now,evidenceUrl:"https://example.com/proof",seq:1}};
  assert.throws(()=>act(s,"pm.publish",payload(s)),/plan/i);
 });
+
+test("5 MiB PM evidence aggregate counts actual sealed text and raster bytes across sets, survives SQLite and refuses extra feedback",async()=>{
+ const limit=5*1024*1024,db=new LocalDatabase(":memory:");db.seedLegacy(base());const store=new SqlStore(db),attachments=new AttachmentStore(db);await store.migrate();
+ const mutate=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=applyAction(before,{...a,revision:before.revision},{now});assert.ok(await store.commit(before,next));return store.readSnapshot()};
+ let s=await mutate("intake.request",{projectId:"atlas",channel:"chat",sourceId:"capacity-root",text:"Fixture"});const issue=s.issues[0];s=await mutate("issue.approve",{projectId:"atlas",issueId:issue.id,draftRevision:1,title:issue.title,body:issue.body});
+ const input=lookup(s),state=await store.readMutation(reportSelectors(input,grant)),result=await applyReport(state,input,grant,{now});assert.ok(await store.commit(state,result.state));s=await store.readSnapshot();s=await mutate("queue.start",{projectId:"atlas",issueId:issue.id,queueRevision:s.projects[0].queueControl.revision});
+ // Use a real known-good repository fixture JPEG instead of an invented manifest.
+ const {readFile}=await import("node:fs/promises"),image=await readFile(new URL("./fixtures/fictional-progressive.jpg",import.meta.url));
+ const {CHUNK_BYTES}=await import("../core/attachment-validation.mjs");
+ async function seal(key,kind,bytes,mime,name){const set=await attachments.prepare({key,scope:{projectId:"atlas",kind,sourceId:issue.id+":1"},files:[{name,mime,size:bytes.length,sha256:await sha256(bytes)}]});const f=set.files[0];for(let n=0;n<f.chunks;n++)await attachments.chunk({setId:set.id,fileId:f.id,index:n,base64:Buffer.from(bytes.subarray(n*CHUNK_BYTES,(n+1)*CHUNK_BYTES)).toString("base64")});await attachments.finish({setId:set.id,fileId:f.id});await attachments.seal({setId:set.id,digest:set.digest});return f.id;}
+ const img=await seal("pm-big-image","pm_showcase",image,"image/jpeg","actual.jpg"),raw=Buffer.alloc(limit-image.length,97),txt=await seal("pm-big-text","pm_showcase",raw,"text/plain","exact.txt"),extra=await seal("pm-extra","pm_showcase",Buffer.from("b"),"text/plain","extra.txt");
+ const feedback=await seal("pm-extra-feedback","pm_feedback",Buffer.from("x"),"text/plain","feedback.txt");
+ let full=await store.readSnapshot();assert.throws(()=>act(full,"pm.publish",payload(full,1,head,{artifactIds:[img,txt,extra]})),/5 MiB/);
+ const action={type:"pm.publish",payload:payload(full,1,head,{artifactIds:[img,txt]})},before=await store.readMutation(actionSelectors(action)),after=applyAction(before,{...action,revision:before.revision},{now});assert.ok(await store.commit(before,after));
+ full=await store.readSnapshot();const pm=full.pmReviews[0];assert.equal(pm.evidenceBudget.totalBytes,limit);assert.ok(Buffer.byteLength(JSON.stringify(pm))<65536);assert.deepEqual(Buffer.from((await attachments.readArtifact(txt)).bytes),raw);assert.deepEqual(Buffer.from((await attachments.readArtifact(img)).bytes),image);
+ assert.throws(()=>decide(full,"changes_requested","","",{artifactIds:[feedback]}),/5 MiB/);assert.equal((await store.readSnapshot()).pmReviews[0].status,"pending");const approved=await mutate("pm.decide",{projectId:"atlas",issueId:issue.id,id:pm.id,revision:1,candidate:head,outcome:"approved",grade:"",notes:"",artifactIds:[]});assert.equal(approved.pmReviews[0].status,"approved");assert.equal(approved.pmReviews[0].evidenceBudget.totalBytes,limit);db.close();
+});

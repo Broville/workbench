@@ -20,7 +20,7 @@ await mkdir(path.join(out,"server"),{recursive:true});await mkdir(path.join(out,
 const code=`import {createSiteWorker} from "./deploy/sites/site-worker.mjs";
 const data=${JSON.stringify(assets)};
 const assets={async fetch(request){const path=new URL(request.url).pathname,asset=data[path==="/"?"/index.html":path];if(!asset)return new Response("Not found",{status:404});return new Response(request.method==="HEAD"?null:Uint8Array.from(atob(asset.base64),c=>c.charCodeAt(0)),{headers:{"Content-Type":asset.mime}})}};
-export default createSiteWorker({ownerEmail:${JSON.stringify(conf.ownerEmail)},sourceCommit:${JSON.stringify(conf.sourceCommit)},canary:${JSON.stringify(conf.canary??null)},assets});`;
+export default createSiteWorker({ownerEmail:${JSON.stringify(conf.ownerEmail)},sourceCommit:${JSON.stringify(conf.sourceCommit)},canary:${JSON.stringify(conf.canary??null)},maintenanceRecovery:${JSON.stringify(conf.maintenanceRecovery??null)},assets});`;
 await build({stdin:{contents:code,resolveDir:root,sourcefile:"site-entry.mjs"},outfile:path.join(out,"server/index.js"),bundle:true,platform:"browser",format:"esm",target:"es2022",legalComments:"inline",minify:false});
 await cp(".openai/hosting.json",path.join(out,".openai/hosting.json"));
 await cp("drizzle",path.join(out,"drizzle"),{recursive:true});
