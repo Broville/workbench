@@ -2,8 +2,9 @@
 // make a provider write, or introduce an owner approval gate. Actual evidence
 // URLs and digests are agent observations, not independently verified bytes.
 import {APIError} from "./state.mjs";
+import {wavePlan,waveTaskReport,requireWaves,sameWavePlan} from "./batch-waves.mjs";
 
-const VERSION=1,MAX_RUN_BYTES=16*1024,MAX_RETAINED_BYTES=30*1024;
+const VERSION=1,MAX_RUN_BYTES=16*1024,MAX_RETAINED_BYTES=30*1024,MAX_WAVE_RUN_BYTES=44*1024,MAX_WAVE_RETAINED_BYTES=52*1024;
 const fail=(message,status=409)=>{throw new APIError(message,status)};
 const byteLength=x=>new TextEncoder().encode(JSON.stringify(x)).length;
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -49,6 +50,7 @@ function requireReporter(p,root,input,grant,now){
  if(input.type!=="delivery.practice"||input.projectId!==p.id||input.issueId!==root.id||!grant?.projects?.includes(p.id)||!grant.types?.includes("delivery.practice")||w?.reporterId!==grant.id||input.runId!==w?.runId||input.generation!==w?.generation)fail("Delivery evidence outside exact worker scope",403);
  identifier(input.reportId,"report ID");
  if(w.deliveryPolicyVersion!=null&&w.deliveryPolicyVersion!==VERSION)fail("Unsupported worker delivery policy version");
+ if(w.deliveryWaveVersion!=null&&w.deliveryWaveVersion!==1)fail("Unsupported worker wave policy version");
  const late=input.phase==="test"&&w.phase==="succeeded"&&w.terminal?.outcome==="succeeded"&&Number.isSafeInteger(w.lastSeq)&&w.terminal.seq===w.lastSeq&&time(w.terminal.observedAt)&&time(w.terminal.recordedAt);
  if(!late&&(w.phase!=="running"||!time(w.leaseExpiresAt)||!time(w.lastHeartbeatAt)||Date.parse(w.lastHeartbeatAt)>Date.parse(now)||Date.parse(w.leaseExpiresAt)<=Date.parse(now)))fail("Delivery evidence requires a fresh executing worker lease");
  if(!time(w.startedAt)||!time(input.observedAt)||!time(now)||Math.abs(Date.parse(input.observedAt)-Date.parse(now))>60_000||Date.parse(input.observedAt)<Date.parse(w.startedAt))fail("Delivery observation time must be fresh and after worker start");
@@ -100,13 +102,15 @@ function planMember(m,exact){
  if(!unique(tests.map(t=>t.id))||acceptance.some(a=>!tests.some(t=>t.acceptanceIds.includes(a.id))))fail("Every approved criterion needs a unique planned verification test");
  return {...exact.binding,scope:string(m.scope,"approved implementation scope",500),assumptions:list(m.assumptions,"assumption"),risks:list(m.risks,"risk"),dependencies:list(m.dependencies,"dependency"),acceptance,tasks,tests};
 }
-function planRecord(scope,input,now){
- object(input,[...COMMON,"baseline","members"]);
+function planRecord(scope,input,now,waveVersion){
+ object(input,[...COMMON,"baseline","members",...waveVersion===1?["constitution","specification","waves"]:[]]);
+ if(waveVersion===1&&(!input.constitution||!input.specification||!input.waves))fail("Prospective constitution, specification and exact dependency-aware waves are required");
  object(input.baseline,["commit","tree","evidenceUrl"]);
  if(!sha(input.baseline.commit)||!sha(input.baseline.tree))fail("Plan requires exact baseline source commit and tree",400);
  const all=arr(input.members,"exact ordered plan members",scope.members.length,scope.members.length);
  const members=all.map((m,n)=>planMember(m,scope.members[n]));
- return {scope:binding(scope),baseline:{commit:input.baseline.commit,tree:input.baseline.tree,evidenceUrl:url(input.baseline.evidenceUrl)},members,observedAt:iso(input.observedAt),recordedAt:iso(now),proofs:[]};
+ const run={scope:binding(scope),baseline:{commit:input.baseline.commit,tree:input.baseline.tree,evidenceUrl:url(input.baseline.evidenceUrl)},members,observedAt:iso(input.observedAt),recordedAt:iso(now),proofs:[]};
+ if(waveVersion===1)run.execution=wavePlan(scope,run,input,now);return run;
 }
 function resultFields(input){
  if(exceptions.has(input.outcome)){
@@ -124,13 +128,13 @@ function forTest(store,run,memberId,testId,seen=new Set()){
  return [...inherited,...run.proofs.filter(x=>x.memberId===memberId&&x.testId===testId)];
 }
 const lastBaseline=(rows)=>rows.findLast(x=>x.stage==="baseline");
-function testRecord(store,run,input,now,late){
- object(input,[...COMMON,"memberId","testId","testDigest","command","stage","outcome","sourceCommit","sourceTree","testedAt","evidenceUrl","detail","exitCode","logDigest"]);
+function testRecord(store,run,input,now,late,waveAttribution=null){
+ object(input,[...COMMON,"memberId","testId","testDigest","command","stage","outcome","sourceCommit","sourceTree","testedAt","evidenceUrl","detail","exitCode","logDigest",...run.execution?["taskId"]:[]]);
  const member=run.members.find(m=>m.issueId===input.memberId),test=member?.tests.find(t=>t.id===input.testId);
  if(!test||input.command!==test.command)fail("Test command and identity must match the exact implementation plan");
  if(!digest(input.testDigest)||!sha(input.sourceCommit)||!sha(input.sourceTree)||!stages.has(input.stage))fail("Invalid exact test digest, source or stage",400);
  if(!time(input.testedAt)||Date.parse(input.testedAt)<Date.parse(run.recordedAt)||Date.parse(input.testedAt)>Date.parse(input.observedAt))fail("Test time must follow recorded plan and precede the evidence observation");
- const prior=forTest(store,run,member.issueId,test.id),baseline=lastBaseline(prior);
+ const allPrior=forTest(store,run,member.issueId,test.id),prior=waveAttribution?.taskId?allPrior.filter(x=>x.taskId===waveAttribution.taskId):allPrior,baseline=lastBaseline(prior);
  if(prior.length&&Date.parse(input.testedAt)<Date.parse(prior.at(-1).testedAt))fail("Test observations cannot replace newer evidence");
  const fields=resultFields(input);
  if(input.stage==="baseline"){
@@ -145,14 +149,14 @@ function testRecord(store,run,input,now,late){
   if(Date.parse(input.testedAt)<Date.parse(baseline.testedAt)||(!baseline.lateRecorded&&!baseline.inheritedFromWorker&&Date.parse(input.testedAt)<Date.parse(baseline.recordedAt)))fail("Candidate test time must follow the baseline execution and usual recorded observation");
   if(baseline.outcome==="failed"&&(input.sourceCommit===baseline.sourceCommit||input.sourceTree===baseline.sourceTree))fail("A genuine failing-first regression cannot pass on unchanged baseline source");
  }
- const proof={memberId:member.issueId,testId:test.id,testDigest:input.testDigest,stage:input.stage,outcome:input.outcome,sourceCommit:input.sourceCommit,sourceTree:input.sourceTree,testedAt:iso(input.testedAt),evidenceUrl:url(input.evidenceUrl),detail:string(input.detail,"actual test result or exception reason",500),...fields,...late?{lateRecorded:true}:{},observedAt:iso(input.observedAt),recordedAt:iso(now)};
+ const proof={memberId:member.issueId,testId:test.id,testDigest:input.testDigest,stage:input.stage,outcome:input.outcome,sourceCommit:input.sourceCommit,sourceTree:input.sourceTree,testedAt:iso(input.testedAt),evidenceUrl:url(input.evidenceUrl),detail:string(input.detail,"actual test result or exception reason",500),...fields,...waveAttribution??{},...late?{lateRecorded:true}:{},observedAt:iso(input.observedAt),recordedAt:iso(now)};
  // Same exact event replay is handled by the outer scoped report ID; a different
  // ID must not fill the retained evidence with repeated unchanged observations.
  if(prior.some(p=>equal({...p,recordedAt:null,observedAt:null},{...proof,recordedAt:null,observedAt:null})))fail("Duplicate focused test evidence");
  return proof;
 }
 function checkSize(store,run){
- if(byteLength(run)>MAX_RUN_BYTES||byteLength(store)>MAX_RETAINED_BYTES)fail("Delivery evidence exceeds the bounded record budget. Use concise per-member evidence and linked logs; reconcile without discarding prior evidence.");
+ if(byteLength(run)>(run.execution?MAX_WAVE_RUN_BYTES:MAX_RUN_BYTES)||byteLength(store)>(run.execution?MAX_WAVE_RETAINED_BYTES:MAX_RETAINED_BYTES))fail("Delivery evidence exceeds the bounded record budget. Use concise per-member evidence and linked logs; reconcile without discarding prior evidence.");
 }
 const storeFor=root=>{
  const x=root.deliveryPractice;
@@ -164,15 +168,15 @@ function findRun(store,worker){return store.runs.find(x=>equal(x.scope?.worker,w
 function frozen(value){if(value&&typeof value==="object"){for(const x of Object.values(value))frozen(x);Object.freeze(value)}return value}
 export function practiceReport(s,p,root,input,now,grant){
  const late=requireReporter(p,root,input,grant,now),scope=selectedScope(s,p,root),store=storeFor(root);
- let run=findRun(store,scope.worker),proof;
+ let run=findRun(store,scope.worker),proof,taskReceipt;
  if(input.phase==="plan"){
   if(run)fail("The implementation plan for this exact worker is already recorded");
-  run=planRecord(scope,input,now);
+  run=planRecord(scope,input,now,p.worker.deliveryWaveVersion);
   // A pre-existing PR must never be used to file a new retrospective plan.
   // A resumed generation may inherit the same exact approved earlier plan,
   // or an already-adopted PR can explicitly retain its original receipt.
   if(root.external.prHead){
-   const earlier=store.runs.findLast(x=>x.scope?.worker?.generation<scope.worker.generation&&equal(x.scope.target,run.scope.target)&&equal(x.scope.members,run.scope.members)&&equal(x.baseline,run.baseline)&&equal(x.members,run.members));
+   const earlier=store.runs.findLast(x=>x.scope?.worker?.generation<scope.worker.generation&&equal(x.scope.target,run.scope.target)&&equal(x.scope.members,run.scope.members)&&equal(x.baseline,run.baseline)&&equal(x.members,run.members)&&sameWavePlan(x.execution,run.execution));
    const a=root.adoption,old=a?.external,receiptAt=old?.receipt?.observedAt;
    if(earlier)run.inheritedFrom={worker:structuredClone(earlier.scope.worker),planRecordedAt:earlier.recordedAt};
    else if(root.approval.receiptOnly===true&&old?.prHead===root.external.prHead&&old.prUrl===root.external.prUrl&&time(receiptAt)&&Date.parse(receiptAt)<=Date.parse(p.worker.startedAt))
@@ -182,10 +186,18 @@ export function practiceReport(s,p,root,input,now,grant){
   store.runs.push(run);
  }else if(input.phase==="test"){
   if(!run||!runMatches(run,scope))fail("A recorded exact approved implementation plan is required before test evidence");
-  proof=testRecord(store,run,input,now,late);run.proofs.push(proof);
+  let waveAttribution=null;
+  if(run.execution){const matching=run.execution.tasks.filter(t=>t.memberId===input.memberId&&t.testIds.includes(input.testId)&&t.status==="running"&&t.claim);const finalCandidate=input.stage==="candidate"&&run.execution.tasks.every(t=>t.status==="integrated")&&input.sourceCommit===run.execution.integratedCommit&&input.sourceTree===run.execution.integratedTree;
+   if(finalCandidate){if(input.taskId!==undefined)fail("Combined final candidate tests are not an individual task observation");waveAttribution={combined:true};}
+   else{const task=input.taskId===undefined&&matching.length===1?matching[0]:matching.find(t=>t.id===input.taskId);if(!task)fail("Wave test evidence requires an unambiguous exact claimed task before focused verification; supply the planned task ID for shared tests");waveAttribution={taskId:task.id};}}
+  proof=testRecord(store,run,input,now,late,waveAttribution);run.proofs.push(proof);
+ }else if(input.phase==="task"){
+  if(!run||!runMatches(run,scope)||!run.execution||p.worker.deliveryWaveVersion!==1)fail("Prospective exact constitution/specification/wave plan required before task execution evidence");
+  taskReceipt=waveTaskReport(run,input,now,(memberId,testId)=>forTest(store,run,memberId,testId));
  }else fail("Unsupported delivery practice phase",400);
  checkSize(store,run);root.deliveryPractice=store;
- return {event:{summary:proof?"Focused "+proof.stage+" test evidence: "+proof.outcome:"Exact approved implementation plan recorded before focused tests",context:{entityId:root.id,title:root.title,status:"recorded",evidenceUrl:proof?.evidenceUrl??run.baseline.evidenceUrl,deliveryPractice:{version:VERSION,phase:input.phase,runId:scope.worker.runId,generation:scope.worker.generation,...proof?{memberId:proof.memberId,testId:proof.testId,stage:proof.stage,outcome:proof.outcome}:{memberIds:scope.members.map(m=>m.binding.issueId)}}}},receipt:{issueId:root.id,phase:input.phase,deliveryPolicyVersion:p.worker.deliveryPolicyVersion??null,...proof?{memberId:proof.memberId,testId:proof.testId,outcome:proof.outcome}:{memberIds:scope.members.map(m=>m.binding.issueId)},executionPermit:false}};
+ const detail=proof?{memberId:proof.memberId,testId:proof.testId,stage:proof.stage,outcome:proof.outcome}:taskReceipt??{memberIds:scope.members.map(m=>m.binding.issueId),...run.execution?{waveCount:run.execution.waves.length,taskCount:run.execution.tasks.length}: {}};
+ return {event:{summary:proof?"Focused "+proof.stage+" test evidence: "+proof.outcome:taskReceipt?"Attributed execution task "+taskReceipt.op+": "+taskReceipt.status:"Exact approved implementation plan recorded before focused tests",context:{entityId:root.id,title:root.title,status:"recorded",evidenceUrl:proof?.evidenceUrl??taskReceipt?.evidenceUrl??run.baseline.evidenceUrl,deliveryPractice:{version:VERSION,phase:input.phase,runId:scope.worker.runId,generation:scope.worker.generation,...detail}}},receipt:{issueId:root.id,phase:input.phase,deliveryPolicyVersion:p.worker.deliveryPolicyVersion??null,...detail,executionPermit:false}};
 }
 
 export function requirePractice(s,p,root,candidate,candidateTree){
@@ -196,6 +208,7 @@ export function requirePractice(s,p,root,candidate,candidateTree){
  if(!run||!runMatches(run,scope))fail("Missing exact approved implementation plan for current worker");
  if(p.worker.phase!=="succeeded"||p.worker.terminal?.outcome!=="succeeded"||!Number.isSafeInteger(p.worker.lastSeq)||p.worker.terminal.seq!==p.worker.lastSeq||!time(p.worker.terminal.observedAt)||!time(p.worker.terminal.recordedAt))fail("Delivery qualification requires exact terminal worker success");
  checkSize(store,run);
+ const execution=p.worker.deliveryWaveVersion===1?requireWaves(run,p,candidate,candidateTree):null;
  const members=run.members.map(m=>{
   const exact=scope.members.find(a=>a.binding.issueId===m.issueId);
   // The immutable owner revision is the source of truth. Never duplicate the
@@ -205,14 +218,14 @@ export function requirePractice(s,p,root,candidate,candidateTree){
    const rows=forTest(store,run,m.issueId,t.id),baseline=lastBaseline(rows);
    if(!baseline)fail("Missing baseline evidence for "+m.issueId+" / "+t.id);
    if(!digest(baseline.testDigest)||baseline.sourceCommit!==run.baseline.commit||baseline.sourceTree!==run.baseline.tree||![...exceptions,"failed"].includes(baseline.outcome)||baseline.outcome==="not_applicable"&&t.mode!=="verification"||baseline.outcome==="failed"&&(t.mode!=="regression"||!Number.isSafeInteger(baseline.exitCode)||baseline.exitCode===0||!digest(baseline.logDigest))||exceptions.has(baseline.outcome)&&(baseline.exitCode!==undefined||baseline.logDigest!==undefined))fail("Retained baseline evidence does not have an honest exact result");
-   const green=rows.findLast(x=>x.stage==="candidate"&&x.sourceCommit===candidate&&x.sourceTree===candidateTree);
+   const green=rows.findLast(x=>x.stage==="candidate"&&x.sourceCommit===candidate&&x.sourceTree===candidateTree&&(!execution||x.combined===true));
    if(!green)fail("Missing exact candidate test evidence for "+m.issueId+" / "+t.id);
    if(green.outcome!=="passed"||green.exitCode!==0||!digest(green.logDigest))fail("Latest exact candidate test failed or has no passing result");
    if(green.testDigest!==baseline.testDigest||Date.parse(green.testedAt)<Date.parse(baseline.testedAt)||(!baseline.lateRecorded&&!baseline.inheritedFromWorker&&Date.parse(green.testedAt)<Date.parse(baseline.recordedAt))||Date.parse(green.testedAt)>Date.parse(p.worker.terminal.observedAt)||Date.parse(green.testedAt)>Date.parse(p.worker.terminal.recordedAt))fail("Exact candidate does not match current baseline digest or recorded test order");
    return {...t,baseline:structuredClone(baseline),candidate:structuredClone(green)};
   })};
  });
- const snapshot={version:VERSION,worker:scope.worker,source:scope.target,planRecordedAt:run.recordedAt,...run.inheritedFrom?{inheritedFrom:run.inheritedFrom}:{},...run.preExistingAdoptedPR?{preExistingAdoptedPR:run.preExistingAdoptedPR}:{},baseline:run.baseline,candidate,candidateTree,members,executionPermit:false};
- if(byteLength(snapshot)>MAX_RUN_BYTES)fail("Exact delivery snapshot exceeds bounded PM evidence budget");
+ const snapshot={version:VERSION,worker:scope.worker,source:scope.target,planRecordedAt:run.recordedAt,...run.inheritedFrom?{inheritedFrom:run.inheritedFrom}:{},...run.preExistingAdoptedPR?{preExistingAdoptedPR:run.preExistingAdoptedPR}:{},baseline:run.baseline,candidate,candidateTree,members,...execution?{execution}:{},executionPermit:false};
+ if(byteLength(snapshot)>(execution?24*1024:MAX_RUN_BYTES))fail("Exact delivery snapshot exceeds bounded PM evidence budget");
  return frozen(structuredClone(snapshot));
 }
