@@ -111,6 +111,7 @@ export class SqlStore {
    for(const [kind,id] of selectors)if(kind==="projectGuide"){const q=await stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?",id).first();if(q.bytes>3145728)throw new APIError("Guide archive exceeds bounded project reader",413)}
    const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="sessionWorkshop"?stmt(this.db,"SELECT kind,record FROM workbench_workshop_records WHERE json_extract(record,'$.sessionId')=? AND json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",...JSON.parse(id)):kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="captureReferences"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='intakes' AND json_extract(record,'$.source.channel')='capture' AND json_extract(record,'$.source.sourceId')=?",id):kind==="workstreamReferences"?stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE instr(record,?)>0",JSON.stringify(id)):kind==="projectWorkstreams"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? ORDER BY ordinal",id):kind==="projectPipeline"?
      stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
+     kind==="draftEvents"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='events' AND json_extract(record,'$.entityId')=?",id):
      kind==="manualRecoverySource"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.manualRecovery.decision.priorApproval.sourceId')=?",id):
      kind==="externalIdentity"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.external.provider')=? AND json_extract(record,'$.external.externalId')=?",...JSON.parse(id)):
      kind==="identity"?
@@ -147,12 +148,18 @@ export class SqlStore {
  async commit(previous,next,{uploadSetId=null,agentGrant=null}={}){
    if(next.revision!==previous.revision+1)fail("Invalid mutation revision");
    const old=new Map(rows(previous).map(r=>[JSON.stringify([r.kind,r.id]),r.record]));
-   const changed=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
+   const allChanged=rows(next).filter(r=>old.get(JSON.stringify([r.kind,r.id]))!==r.record);
+   const purgeRoots=(next.issues||[]).filter(i=>i.status==="purged"&&(previous.issues||[]).find(v=>v.id===i.id)?.status!=="purged");
+   const changed=allChanged.filter(r=>r.kind!=="events"||!purgeRoots.some(i=>JSON.parse(r.record).entityId===i.id&&JSON.parse(r.record).type==="issue.draft_purged_history"));
    if(changed.length>50)fail("Mutation too large");
    const grantGuard=agentGrant?" AND EXISTS(SELECT 1 FROM workbench_site_agent_grants WHERE project_id=? AND identity_key=? AND enabled=1)":"";const grantArgs=agentGrant?[agentGrant.projectId,agentGrant.identityKey]:[];const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"")+grantGuard;
    const plan=changed.map(r=>{const table=WORKSHOP_KINDS.includes(r.kind)?"workbench_workshop_records":GUIDE_KINDS.includes(r.kind)?"workbench_guide_records":PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
        SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
        ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind)||r.kind==="workshopMessages")?"":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs);});
+   for(const i of purgeRoots){
+     plan.push(stmt(this.db,`UPDATE workbench_records SET record=json_patch(json_object('id',id,'projectId',?,'entityId',?,'type','issue.draft_purged_history','summary','Discarded unapproved draft (content removed)','createdAt',json_extract(record,'$.createdAt'),'status','purged','draftPurged',json('true')),CASE WHEN json_type(record,'$.actionDigest')='text' THEN json_object('actionDigest',json_extract(record,'$.actionDigest')) ELSE '{}' END) WHERE kind='events' AND json_extract(record,'$.projectId')=? AND json_extract(record,'$.entityId')=? AND json_extract(record,'$.type')!='issue.delete_draft' AND ${guard}`,i.projectId,i.id,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
+     plan.push(stmt(this.db,`UPDATE workbench_review_ids SET title='' WHERE kind='issue_draft' AND project_id=? AND record_id=? AND ${guard}`,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
+   }
    plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}${grantGuard}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
    const result=await this.db.batch(plan);
    return result.at(-1).meta.changes===1;
@@ -164,7 +171,7 @@ export class SqlStore {
        !/^(?:-1|0|[1-9][0-9]*)$/.test(after)||!Number.isSafeInteger(Number(after))||
        !/^[1-9][0-9]{0,2}$/.test(limit)||Number(limit)>100 ||
        (revision!==null&&(!/^\d+$/.test(revision)||!Number.isSafeInteger(Number(revision)))) || (Number(after)>=0&&revision===null))throw new APIError("Invalid page cursor");
-   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_snapshot_v7 q WHERE q.kind IN ('reviews','pmReviews','questions') AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_snapshot_v7 r WHERE r.kind=? AND r.ordinal>? AND (r.kind!='workstreams' OR json_extract(r.record,'$.orphanRemoval') IS NULL) ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
+   const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT r.ordinal,r.record, CASE WHEN r.kind='projects' THEN EXISTS(SELECT 1 FROM workbench_snapshot_v7 q WHERE q.kind IN ('reviews','pmReviews','questions') AND json_extract(q.record,'$.projectId')=r.id AND json_extract(q.record,'$.status')='pending') ELSE 0 END AS pending FROM workbench_snapshot_v7 r WHERE r.kind=? AND r.ordinal>? AND (r.kind!='workstreams' OR json_extract(r.record,'$.orphanRemoval') IS NULL) AND (r.kind!='issues' OR json_extract(r.record,'$.status')!='purged') AND (r.kind!='intakes' OR COALESCE(json_extract(r.record,'$.purged'),0)!=1) ORDER BY r.ordinal LIMIT ?",kind,Number(after),Number(limit)+1)]);
    const meta=checkMeta(results(m)[0]);if(revision!==null&&Number(revision)!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:meta.revision});
    const all=results(r),page=all.slice(0,Number(limit)),now=new Date().toISOString();
    // The paginated surface uses the same scoped presentation context as the
@@ -195,6 +202,7 @@ function baseActionSelectors(action){
  }
  if(isPipelineAction(action?.type)){
   const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId],["projectWorkstreams",p.projectId]];
+  if(action.type==="issue.delete_draft")rows.push(["draftEvents",p.issueId]);
   if(action.type==="issue.reconcile_completed")rows.push(["manualRecoverySource",p.sourceId]);
   if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;

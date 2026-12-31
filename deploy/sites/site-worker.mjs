@@ -66,7 +66,7 @@ async function report(db,p){
 }
 async function intake(db,a){
  const g=await grant(db,a.projectId);const action={type:"intake.request",payload:{projectId:a.projectId,channel:"chat",sourceId:a.sourceId,text:a.text}};
- for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,intakes:(v.intakes||[]).filter(x=>x.source.sourceId===a.sourceId),issues:(v.issues||[]).filter(x=>x.requestId==="chat:"+a.sourceId)}}fail("Concurrent update; retry exact source ID",409);
+ for(let n=0;n<3;n++){const s=await g.store.readMutation(actionSelectors(action));if(!await access(db,s.projects.find(x=>x.id===a.projectId)))fail("Agent grant changed",403);const v=applyAction(s,{...action,revision:s.revision});if(v===s||await g.store.commit(s,v,{agentGrant:{projectId:a.projectId,identityKey:identityKey(g.p)}}))return {revision:v.revision,intakes:(v.intakes||[]).filter(x=>x.source.sourceId===a.sourceId&&!x.purged),issues:(v.issues||[]).filter(x=>x.requestId==="chat:"+a.sourceId&&x.status!=="purged")}}fail("Concurrent update; retry exact source ID",409);
 }
 async function invoke(db,name,a){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");

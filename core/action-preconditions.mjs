@@ -18,7 +18,7 @@ function records(s){
   out['guide:'+id]={source:src(p),guide:p.guide,guideLink:p.guideLink};
   out['adapter:'+id]={source:src(p),config:p.adapter?{kinds:p.adapter.kinds,intervalMinutes:p.adapter.intervalMinutes,deploymentEnvironments:p.adapter.deploymentEnvironments}:null};
  }
- for(const i of s.issues||[]){out['issue:'+i.id]={target:issueTarget(i),source:src(s.projects.find(p=>p.id===i.projectId))};const p=s.projects.find(p=>p.id===i.projectId);out['retirement:'+i.id]={target:issueTarget(i),source:src(p),queue:p?.queueControl,worker:worker(p?.worker)}}
+ for(const i of (s.issues||[]).filter(i=>i.status!=="purged")){out['issue:'+i.id]={target:issueTarget(i),source:src(s.projects.find(p=>p.id===i.projectId))};const p=s.projects.find(p=>p.id===i.projectId);out['retirement:'+i.id]={target:issueTarget(i),source:src(p),queue:p?.queueControl,worker:worker(p?.worker)}}
  for(const r of s.pmReviews||[]){const p=s.projects.find(p=>p.id===r.projectId),i=s.issues?.find(i=>i.id===r.issueId);out['pm:'+r.id]={review:r,target:issueTarget(i),source:src(p),...r.candidateType==="evidence_only"?{worker:worker(p?.worker)}:{},batch:p?.queueControl?.activeBatch,members:r.batchIssues?.map(m=>issueTarget(s.issues?.find(i=>i.id===m.issueId)))}}
  for(const w of s.workshopSessions||[])out["workshop:"+w.id]={session:w,source:src(s.projects.find(p=>p.id===w.projectId))};
  for(const c of s.captures||[])out['capture:'+c.id]=c;

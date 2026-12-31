@@ -1,3 +1,4 @@
+import {purgeDraft} from "./draft-purge.mjs";
 import {observeCompletedRecovery,confirmCompletedRecovery,recordTerminalAlert} from "./terminal-recovery.mjs";
 import {trackGuideCandidate} from "./delivery-guide.mjs";
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
@@ -178,7 +179,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -200,12 +201,12 @@ export function pipelineAction(s,type,payload,now,uuid){
   const channel=x.channel;if(!["chat","voice","workbench","capture"].includes(channel))fail("Invalid owner source channel");
   const id=channel+":"+key(x.sourceId,"source receipt ID"),raw=need(x.text,"request text",11000);
   if(channel==="capture"){const c=s.captures.find(c=>c.id===x.sourceId);if(!c||c.noteStatus==="deleted"||c.text!==raw||(c.projectId&&c.projectId!==p.id))fail("Capture source receipt does not match retained note",409)}
+  const previous=s.intakes.find(r=>r.id===id);if(previous?.input?.purgeFenced){if(previous.projectId!==p.id)fail("Source receipt already bound",409);return {duplicate:true}}
   const refs=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"request",sourceId:id},{legacy:true});
   const proposals=proposalList(raw,x.scopes);if(new TextEncoder().encode(JSON.stringify(proposals)).length>16000)fail("Draft scope set too large");
   const legacyMarker=x.legacyMarker??null;
   if(legacyMarker!==null&&(typeof legacyMarker!=="string"||!/^<!-- workbench-request:[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99} -->$/.test(legacyMarker)||proposals.length!==1||["local","site"].includes(p.identity.provider)))fail("Legacy reconciliation requires one exact provider marker and scope");
   const input={projectId:p.id,channel,sourceId:x.sourceId,text:raw,artifactIds:refs,proposals,...legacyMarker?{legacyMarker}:{}};
-  const previous=s.intakes.find(r=>r.id===id);
   if(previous){if(!same(previous.input,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
   const r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,createdAt:now};
   if(legacyMarker&&s.issues.some(i=>i.projectId===p.id&&marker(i)===legacyMarker))fail("Legacy issue marker already bound",409);
@@ -230,6 +231,13 @@ export function pipelineAction(s,type,payload,now,uuid){
  }
  const i=issue(s,x);
  if(type==="issue.retire")return requestRetirement(s,p,i,x,now,uuid);
+ if(type==="issue.delete_draft"){
+  allowed(x,["projectId","issueId","draftRevision","confirmDelete"]);draftExact(i,x);
+  if(x.confirmDelete!==true)fail("Confirm permanent deletion of this exact unapproved draft",409);
+  if(i.status==="purged")return {duplicate:true};
+  purgeDraft(s,p,i,now);
+  return record(p,i,"Deleted unapproved draft (content removed; replay identity retained)",{title:"Deleted Draft",status:"purged",draftPurged:true});
+ }
  if(type==="issue.reconcile_completed"){
   allowed(x,["projectId","issueId","queueRevision","draftRevision","candidate","sourceId","confirm"]);exactQueue(p,x.queueRevision);
   if(ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);
