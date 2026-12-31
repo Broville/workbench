@@ -37,21 +37,72 @@ struct CommandAttentionDetail:View{
 struct CommandStatusDetail:View{
     @ObservedObject var m:WorkbenchStore
     let key:String
-    var issues:[ManagedIssue]{(m.state.issues ?? []).filter{$0.batchRootId==nil && $0.plannedBatchId==nil && m.issueLabel($0)==m.statusLabel(key)}}
-    var body:some View{FlowScroll{
+
+    private struct PlannedRow:Identifiable{
+        let project:Project
+        let plan:PlannedBatch
+        var id:String{project.id+":"+plan.id}
+    }
+
+    var issues:[ManagedIssue]{
+        let label=m.statusLabel(key)
+        return (m.state.issues ?? []).filter{issue in
+            issue.batchRootId==nil && issue.plannedBatchId==nil && m.issueLabel(issue)==label
+        }
+    }
+
+    private var plannedRows:[PlannedRow]{
+        var result:[PlannedRow]=[]
+        for project in m.state.projects{
+            for plan in project.batchAvailability?.plannedBatches ?? []{
+                let status=plan.blockedReason==nil ? "queued":"blocked"
+                if status==key{result.append(PlannedRow(project:project,plan:plan))}
+            }
+        }
+        return result
+    }
+
+    var body:some View{
+        FlowScroll{content}
+    }
+
+    private var content:some View{
         VStack(alignment:.leading,spacing:12){
             Text(m.statusLabel(key)).font(.headline)
-            ForEach(issues){i in Card{HStack{
-                VStack(alignment:.leading,spacing:4){Text(i.title).font(.headline);Text(m.projectName(i.projectId)).small()}
-                Spacer();ButtonP(title:"Open Issue"){m.selectIssue(i.id,projectId:i.projectId)}.restoreDetailFocus(m,i.id)
-            }}}
-            ForEach(m.state.projects){p in
-                ForEach((p.batchAvailability?.plannedBatches ?? []).filter{($0.blockedReason==nil ? "queued":"blocked")==key}){plan in Card{HStack{
-                    VStack(alignment:.leading,spacing:4){Text("Planned Batch · "+String(plan.issueIds.count)+" Issues").font(.headline);Text(p.name).small()}
-                    Spacer();ButtonP(title:"Issue Library"){m.selectIssues(p.id)}.restoreDetailFocus(m,p.id)
-                }}}
-            }
-            if issues.isEmpty && !m.state.projects.contains(where:{p in (p.batchAvailability?.plannedBatches ?? []).contains(where:{($0.blockedReason==nil ? "queued":"blocked")==key})}){Text("No Current Issue Records").small()}
+            ForEach(issues){issue in issueRow(issue)}
+            ForEach(plannedRows){row in plannedRow(row)}
+            if issues.isEmpty && plannedRows.isEmpty{Text("No Current Issue Records").small()}
         }.padding(24)
-    }}
+    }
+
+    private func issueRow(_ issue:ManagedIssue)->some View{
+        let projectName=m.projectName(issue.projectId)
+        return Card{
+            HStack{
+                VStack(alignment:.leading,spacing:4){
+                    Text(issue.title).font(.headline)
+                    Text(projectName).small()
+                }
+                Spacer()
+                ButtonP(title:"Open Issue"){m.selectIssue(issue.id,projectId:issue.projectId)}
+                    .restoreDetailFocus(m,issue.id)
+            }
+        }
+    }
+
+    private func plannedRow(_ row:PlannedRow)->some View{
+        let project=row.project
+        let title="Planned Batch · "+String(row.plan.issueIds.count)+" Issues"
+        return Card{
+            HStack{
+                VStack(alignment:.leading,spacing:4){
+                    Text(title).font(.headline)
+                    Text(project.name).small()
+                }
+                Spacer()
+                ButtonP(title:"Issue Library"){m.selectIssues(project.id)}
+                    .restoreDetailFocus(m,project.id)
+            }
+        }
+    }
 }

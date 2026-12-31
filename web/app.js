@@ -644,7 +644,7 @@ async function mutate(type,payload,form,{key='',close=false}={}){
       try{const j=await r.json();if(typeof j.error==='string')message=j.error.slice(0,220);}catch{}
       setFormFeedback(form,message);return;
     }
-    data=validateState(await r.json());problem='';online=true;if(key)dclear(key);if(close)$('dialog').close();if(type==='issue.delete_draft'&&(selectedReview===payload.issueId||detailRoute?.id===payload.issueId)){closeDetail();}if(type==='review.workshop_save')page('workshops','workshop:'+payload.draftId);if(type==='workshop.create')page('workshops',payload.sessionId);if(type==='issue.revise'&&data.issues?.some(i=>i.id===payload.issueId&&i.status==='draft'&&i.draftRevision===payload.draftRevision+1))page('reviews',payload.issueId);render({quiet:true});if(!redirectResolvedReview()&&detailState&&$('detail-layer').open)drawDetail();toast(type==='review.decide'||type==='review.workshop_decide'?'Preference recorded.':'Saved.');return true;
+    const savedScroll=window.scrollY,savedFocus=document.activeElement;data=validateState(await r.json());problem='';online=true;if(key)dclear(key);if(close)$('dialog').close();if(type==='issue.delete_draft'&&(selectedReview===payload.issueId||detailRoute?.id===payload.issueId)){closeDetail();}if(type==='review.workshop_save')page('workshops','workshop:'+payload.draftId);if(type==='workshop.create')page('workshops',payload.sessionId);if(type==='issue.revise'&&data.issues?.some(i=>i.id===payload.issueId&&i.status==='draft'&&i.draftRevision===payload.draftRevision+1))page('reviews',payload.issueId);render();if(!redirectResolvedReview()&&detailState&&$('detail-layer').open)drawDetail();if(!detailState&&!$('dialog').open&&!detailRoute)requestAnimationFrame(()=>{window.scrollTo(0,savedScroll);if(savedFocus?.closest('#main'))restoreFocus(savedFocus);});toast(type==='review.decide'||type==='review.workshop_decide'?'Preference recorded.':'Saved.');return true;
   }catch(e){
     setProblem(e.message||'Connection interrupted.');
     setFormFeedback(form,'Save could not be confirmed. Refresh before retrying; check whether the change already arrived.');
@@ -664,9 +664,20 @@ function drawDetail(){const d=$('detail-layer');if(!detailState)return;
 function openDetail(title,content,options={}){
  if(!detailState){detailOrigin=document.activeElement;restoreScroll=window.scrollY;}layerScroll=0;detailState={title,content,...options};detailSuspended=false;drawDetail();
 }
+// After a confirmed write the current view is rebuilt to bind fresh action guards
+// and queue revisions. Restore the original control by stable record + label,
+ // never by the stale detached element or another tab.
+function restoreFocus(origin){
+ if(origin?.isConnected){origin.focus({preventScroll:true});return;}
+ const attrs=['data-project-id','data-issue-id','data-progress-id','data-target-id','data-history-id','data-workshop-id'];
+ const row=origin?.closest(attrs.map(a=>'['+a+']').join(','));let target=null;
+ if(row){const attr=attrs.find(a=>row.hasAttribute(a)),fresh=[...$('main').querySelectorAll('['+attr+']')].find(x=>x.getAttribute(attr)===row.getAttribute(attr));const label=origin.getAttribute('aria-label')||origin.textContent.trim();if(fresh)target=[...fresh.querySelectorAll('button,a,input,select')].find(x=>!x.disabled&&x.tagName===origin.tagName&&(x.getAttribute('aria-label')||x.textContent.trim())===label)||fresh.querySelector('button:not(:disabled),a');}
+ if(!target&&origin?.id)target=document.getElementById(origin.id);
+ (target||$('main')).focus({preventScroll:true});
+}
 function closeDetail({navigate=false}={}){const d=$('detail-layer');detailState=null;detailSuspended=false;if(d.open)d.close();$('detail-content').replaceChildren();
  if(!navigate){selectedReview='';selectedWorkshop='';selectedHistory='';detailRoute=null;history.replaceState(null,'',routeHref(current));
- requestAnimationFrame(()=>{window.scrollTo(0,restoreScroll);if(detailOrigin?.isConnected)detailOrigin.focus({preventScroll:true});else {const id=detailOrigin?.closest('[data-project-id]')?.dataset.projectId;const next=id?[...document.querySelectorAll('article.project-card')].find(el=>el.dataset.projectId===id)?.querySelector('.project-title-button'):null;(next||$('main')).focus({preventScroll:true});}});}
+ requestAnimationFrame(()=>{window.scrollTo(0,restoreScroll);restoreFocus(detailOrigin);});}
 }
 function suspendDetail(){const d=$('detail-layer');if(d.open&&detailState){layerScroll=$('detail-content').scrollTop;detailSuspended=true;d.close();}}
 $('detail-close').addEventListener('click',()=>closeDetail());
@@ -721,7 +732,7 @@ try{setAccent(localStorage.getItem('workbench-accent')||'violet');}catch{setAcce
 $('accent').addEventListener('change',e=>setAccent(e.target.value));
 
 $('close-dialog').append(icon('close'));$('close-dialog').addEventListener('click',()=>{if(!busy)$('dialog').close()});$('dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-window.addEventListener('hashchange',()=>{const prev=current,hadDetail=!!detailState,origin=detailOrigin,originScroll=restoreScroll;const priorScroll=window.scrollY;closeDetail({navigate:true});parseRoute();if(prev!==current){render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}else window.scrollTo(0,priorScroll);if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();if(prev===current&&hadDetail){detailOrigin=origin;restoreScroll=originScroll;if(!detailState)requestAnimationFrame(()=>{window.scrollTo(0,originScroll);if(origin?.isConnected)origin.focus({preventScroll:true});});}});
+window.addEventListener('hashchange',()=>{const prev=current,hadDetail=!!detailState,origin=detailOrigin,originScroll=restoreScroll;const priorScroll=window.scrollY;closeDetail({navigate:true});parseRoute();if(prev!==current){render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}else window.scrollTo(0,priorScroll);if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();if(prev===current&&hadDetail){detailOrigin=origin;restoreScroll=originScroll;if(!detailState)requestAnimationFrame(()=>{window.scrollTo(0,originScroll);restoreFocus(origin);});}});
 window.addEventListener('offline',()=>{setProblem('Network offline.');if(data&&!$('main').querySelector('.offline-banner'))$('main').prepend(offlineBanner());toast('Offline. Refresh when connected.',true);});
 parseRoute();nav();load({quiet:true}).then(()=>{if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();});
 setInterval(()=>{if(!document.hidden&&!busy)load({quiet:true});},8000);window.addEventListener('online',()=>load({quiet:true}));document.addEventListener('visibilitychange',()=>{if(!document.hidden)load({quiet:true})});
