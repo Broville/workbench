@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
 import {applyReport} from "../core/report.mjs";
-import {terminalDeliveryAttention} from "../core/terminal-recovery.mjs";
+import {terminalDeliveryAttention,recordTerminalAlert} from "../core/terminal-recovery.mjs";
 import {presentState} from "../core/status.mjs";
 import {actionGuards,guardedAction} from "../core/action-preconditions.mjs";
 const now="2026-06-01T00:05:00.000Z",prior="2026-06-01T00:01:00.000Z",base="https://github.com/example/atlas",head="a".repeat(40),tree="b".repeat(40),merged="c".repeat(40),parent="d".repeat(40),guide="https://guide.example.test";
@@ -58,4 +58,17 @@ test("verified release suppresses stale worker summary in current progress and r
  const progress=presentState(s,now).commandDeck.progress[0];
  assert.equal(progress.summary,"");assert.equal(progress.historicalWorkerSummary,p.worker.lastSummary);assert.equal(progress.reason,"Verified Release · Matching Production Guide Required");
  i.guideDelivery.status="production_verified";const next=presentState(s,now).commandDeck.progress[0];assert.equal(next.reason,"Approved Delivery · Provider Closure Verification Required");assert.equal(next.summary,"");
+});
+
+test("same typed release blocker is quiet; distinct verified category on same worker/head is actionable",async()=>{
+ let s=await setup(),p=s.projects[0],i=s.issues[0];
+ i.pm={id:"pm:fixture",candidate:head,status:"approved"};s.pmReviews=[{id:"pm:fixture",status:"approved",releasePlan:{policy:"current-main-after-pm"}}];
+ i.release={phase:"blocked",blocker:{kind:"platform_contract",reason:"Fictional contract missing",evidenceUrl:base+"/pull/2"}};
+ const a=terminalDeliveryAttention(s,p);recordTerminalAlert(s,p,now);
+ i.release.blocker.reason="Same category, changed explanatory wording";recordTerminalAlert(s,p,now);
+ assert.equal(terminalDeliveryAttention(s,p).key,a.key);assert.equal(s.events.filter(e=>e.deliveryAlertKey===a.key).length,1);
+ i.release.blocker={kind:"verification",reason:"Fictional live verification failed",evidenceUrl:base+"/pull/2/checks"};
+ const b=terminalDeliveryAttention(s,p);recordTerminalAlert(s,p,now);
+ assert.notEqual(b.key,a.key);assert.equal(b.evidenceUrl,base+"/pull/2/checks");assert.equal(s.events.filter(e=>e.deliveryAlertKey===b.key).length,1);
+ recordTerminalAlert(s,p,now);assert.equal(s.events.filter(e=>e.deliveryAlertKey===b.key).length,1);
 });

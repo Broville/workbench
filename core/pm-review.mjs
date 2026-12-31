@@ -27,18 +27,44 @@ const batchCurrent=(s,p,r,closure=false)=>{
 };
 // Explicit owner-approved read-only modes. The narrow legacy generated intake is
 // supported without rewriting its already approved provider issue or marker.
+function legacyGeneratedAudit(title,body){
+ const m=/^## Requested Scope\n([^\n]+)\n\n## Acceptance Criteria\n- \[ \] Verify the requested behavior and preserve unrelated behavior\.\n- \[ \] Provide test evidence before PM Testing\.$/.exec(body);
+ if(!m||title!==m[1].slice(0,160).trim())return false;
+ const parts=m[1].split(/(?<=\.) /);
+ if(parts.shift()!=="Run a complete analysis and audit of the app.")return false;
+ // Product names are bounded noun slots, never a free-form instruction.
+ const product="[A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*){0,3}";
+ const pattern=x=>new RegExp("^"+x+"$");
+ const optional=x=>{if(x.test(parts[0]??""))parts.shift()};
+ optional(/^It was diverted to being a web app and no longer a Mac app\.$/);
+ optional(/^With that in mind, it'll be hosted on the homelab\.$/);
+ optional(pattern("Initially it will be private ingress(?:, same as "+product+" and "+product+")?\\."));
+ optional(/^It'll need a canary build and production build\.$/);
+ if(!pattern("After running full analysis and audit, then run deep research and gather all the features(?:, capabilities, and functionalities of "+product+" software)?\\.").test(parts.shift()??""))return false;
+ if(!pattern("Then do deep research to locate (?:open source API|any open source API, graphql, etc that is open to the public, no authentication to fulfill the needs to get "+product+" just as capable as "+product+" software)\\.").test(parts.shift()??""))return false;
+ optional(/^Keep in mind that we've done some of the work already\.$/);
+ if((parts[0]??"").startsWith("I need to be able to ")){
+  // Only non-code activities, expressed as contextual desired capabilities;
+  // never arbitrary verbs, code objects or additional imperatives.
+  const capability=parts.shift().slice("I need to be able to ".length);
+  const clauses=capability.replace(/, and so much more\.$|\.$/,"").split(" and ");
+  const safe=/^(?:build (?:sermons|lessons|reports)|(?:Bible studies|study notes|reports)|research (?:commentaries|references|sources)|read\/study (?:the Bible|source texts|reference materials))$/;
+  if(!capability.endsWith(".")||!clauses.length||clauses.some(c=>!safe.test(c)))return false;
+ }
+ optional(/^Whatever sources we use must be credible and reliable\.$/);
+ return parts.length===0;
+}
 export function evidenceOnlyScope(i){
  const a=i.approval;if(!a||a.authority!=="authenticated-instance-owner"||a.draftRevision!==i.draftRevision||a.title!==i.title||a.body!==i.body||!equal(a.target,i.target))return false;
  const title=a.title.trim(),body=a.body.trim();
  const legacy=title==="Analyze the current state."&&body==="## Requested Scope\nAnalyze the current state.\n\n## Acceptance\n- Verify the requested behavior and preserve existing unrelated behavior.\n- Provide evidence before PM Testing.";
  const lines=body.split(/\r?\n/),mutating=/^(?:[-*] |\d+\. )?(?:\*\*)?(?:implement|fix|modify|change|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push)\b/i;
  const explicit=/^(Audit|Analyze|Assess|Investigate|Inspect|Review)\b/i.test(title)&&!/\b(?:implement|fix|modify|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push)\b/i.test(title)&&lines.includes("Work Mode: Evidence Only (No Repository Changes)")&&!lines.some(line=>mutating.test(line.trim()));
- // Earlier generated audit intake could truncate the title, while the full
- // approved scope explicitly requests analysis/research and uses a generic
- // template. Never interpret implementation commands as evidence-only.
- const auditTemplate=/^## Requested Scope\n([^\n]+)\n\n## Acceptance Criteria\n- \[ \] Verify the requested behavior and preserve unrelated behavior\.\n- \[ \] Provide test evidence before PM Testing\.$/.exec(body);
- const scope=auditTemplate?.[1]??"";
- const legacyAudit=scope.startsWith("Run a complete analysis and audit of the app.")&&scope.startsWith(title)&&title.length<=160&&/After running full analysis and audit, then run deep research\b/i.test(scope)&&!/(?:^|[.!?;]\s*|\bthen\s+)(?:please\s+)?(?:implement|fix|modify|change|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push|build|provision|install)\b/i.test(scope);
+ // Older generated requests had no mode field. Admit only the bounded
+ // historical audit form: recognized contextual sentences, two exact research
+ // commands, and optional non-code user capabilities. Unknown clauses fail
+ // closed. The generated title must bind the complete owner-approved text.
+ const legacyAudit=legacyGeneratedAudit(title,body);
  return legacy||explicit||legacyAudit;
 }
 // Verified external report only: start/end source must match; no PR or check

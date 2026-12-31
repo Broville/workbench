@@ -40,13 +40,13 @@ export function terminalDeliveryAttention(s,p){
  const i=(s.issues||[]).find(x=>x.id===p.queueControl?.activeIssueId&&x.projectId===p.id);
  if(!i||p.status==="shelved"||i.status!=="open"||i.external?.provider!=="github"||!terminal(p,i))return null;
  const w=p.worker,r=(s.pmReviews||[]).find(x=>x.id===i.pm?.id);
- let kind,reason,next;
+ let kind,reason,next,category,evidenceUrl;
  if(i.manualRecovery?.status==="awaiting_reconciliation"){kind="manual_reconciliation";reason="Already Delivered · Prior PM Reconciliation Required";next="Record the exact prior owner decision; do not repeat merge or deployment."}
  else if(r?.status==="pending"||r?.status==="changes_requested"||r?.status==="superseded")return null;
  else if(r?.status==="approved"){
   if(i.release?.phase==="verified"&&i.guideDelivery?.status!=="production_verified"&&i.guideDelivery){kind="production_guide";reason="Verified Release · Matching Production Guide Required";next="Verify and link the exact current Production Guide before closure."}
   else if(!r.releasePlan&&r.candidateType!=="evidence_only"){kind="release_target";reason="Approved PM · Release Target Evidence Required";next="Verify the exact normal delivery target; never repeat an observed completed release."}
-  else if(i.release?.phase==="blocked"){kind="release_blocked";reason=i.release.blocker?.reason||"Actual release blocker";next="Surface the one actual blocker, then resume only with verified next-stage evidence."}
+  else if(i.release?.phase==="blocked"){kind="release_blocked";category=["platform_confirmation","platform_contract","provider","verification"].includes(i.release.blocker?.kind)?i.release.blocker.kind:"unclassified";evidenceUrl=i.release.blocker?.evidenceUrl;reason=i.release.blocker?.reason||"Actual release blocker";next="Surface the one actual blocker, then resume only with verified next-stage evidence."}
   else if(!r.releasePlan||i.release?.phase==="verified"){kind="provider_closure";reason="Approved Delivery · Provider Closure Verification Required";next="Independently verify the exact provider and submit closure receipt."}
   else return null;
  }else if(i.external?.prHead){
@@ -54,7 +54,7 @@ export function terminalDeliveryAttention(s,p){
   else if(i.guideDelivery&&i.guideDelivery.status!=="candidate_verified"){kind="candidate_guide";reason="Qualified Worker · Matching Candidate Guide Required";next="Verify the exact candidate Guide and publish the PM Showcase."}
   else{kind="missing_pm";reason="Qualified Worker · PM Showcase Not Published";next="Publish exact PM Showcase or record the concrete qualification blocker."}
  }else{kind="evidence_scope";reason="Qualified Worker · Evidence-Only Scope And PM Required";next="Verify exact approved read-only scope and unchanged source; publish evidence-only PM, with no fabricated PR."}
- return {key:[p.id,i.id,w.generation,i.external?.prHead??"no-code",kind].join(":"),kind,projectId:p.id,issueId:i.id,reason,nextStep:next,evidenceUrl:w.terminal?.evidenceUrl??i.external?.url,ownerAction:kind==="manual_reconciliation"};
+ return {key:[p.id,i.id,w.generation,i.external?.prHead??"no-code",kind,...category?[category]:[]].join(":"),kind,...category?{category}:{},projectId:p.id,issueId:i.id,reason,nextStep:next,evidenceUrl:evidenceUrl??w.terminal?.evidenceUrl??i.external?.url,ownerAction:kind==="manual_reconciliation"};
 }
 
 export function recordTerminalAlert(s,p,now){

@@ -120,3 +120,21 @@ test("pre-merge platform handoff denial retains exact owner PM and one blocker, 
  assert.equal(presentState(f.state()).commandDeck.progress[0].releaseLabel,"Post-Merge Checks");
  await assert.rejects(f.close(),/verified live delivery/);
 });
+
+test("verified release progression emits one actionable alert per structured blocker category",async()=>{
+ const f=fixture();await f.start();await f.publish();f.decision();
+ const a={kind:"platform_contract",reason:"Fictional contract mismatch",evidenceUrl:e};
+ await f.observe("blocked","blocker",a);
+ const first=presentState(f.state()).commandDeck.deliveryAlerts.find(x=>x.kind==="release_blocked");
+ assert.equal(first.category,a.kind);assert.equal(f.state().events.filter(x=>x.deliveryAlertKey===first.key).length,1);
+ await assert.rejects(f.observe("blocked","blocker",{...a,reason:"Different wording only"}),/retained/);
+ assert.equal(f.state().events.filter(x=>x.deliveryAlertKey===first.key).length,1);
+ await f.observe("merged","merge",merge);
+ const b={kind:"verification",reason:"Fictional qualification blocker",evidenceUrl:repo+"/pull/4/checks"};
+ await f.observe("blocked","blocker",b);
+ const second=presentState(f.state()).commandDeck.deliveryAlerts.find(x=>x.kind==="release_blocked");
+ assert.equal(second.category,b.kind);assert.notEqual(second.key,first.key);assert.equal(second.evidenceUrl,b.evidenceUrl);
+ assert.equal(f.state().events.filter(x=>x.deliveryAlertKey===first.key).length,1);assert.equal(f.state().events.filter(x=>x.deliveryAlertKey===second.key).length,1);
+ await assert.rejects(f.observe("blocked","blocker",{...b,reason:"Repeated observation"}),/retained/);
+ assert.equal(f.state().events.filter(x=>x.deliveryAlertKey===second.key).length,1);
+});
