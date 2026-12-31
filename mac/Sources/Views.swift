@@ -6,6 +6,9 @@ struct RootView:View {
     @ObservedObject var m:WorkbenchStore
     @Environment(\.proofRender) var proof
     @FocusState private var layerCloseFocused:String?
+    @State private var managersOffice=false
+    @State private var managerLastPoll=Date.distantPast
+    @State private var managerClock=Date()
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
     var detailPresented:Bool{m.detailPresented}
     var captureControl:some View{
@@ -17,13 +20,14 @@ struct RootView:View {
     var body:some View{
         ZStack{VStack(spacing:0){
             header
-            HStack(spacing:0){
+            if managersOffice{ManagerOfficeExperimental(m:m,now:managerClock)}
+            else{HStack(spacing:0){
                 Sidebar(m:m).frame(width:175)
                 Rectangle().fill(P.stroke).frame(width:1)
                 MiddlePane(m:m).frame(width:255)
                 Rectangle().fill(P.stroke).frame(width:1)
                 detail.frame(maxWidth:.infinity,maxHeight:.infinity)
-            }.frame(maxHeight:.infinity)
+            }.frame(maxHeight:.infinity)}
             footer
         }.disabled(detailPresented).accessibilityHidden(detailPresented)
         ForEach(m.detailStack){d in
@@ -38,13 +42,14 @@ struct RootView:View {
         .sheet(isPresented:$m.captureOpen){CapturePanel(m:m)}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
-        .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){_ in Task{await m.quietRefresh()}}
+        .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){now in if managersOffice{managerClock=now;if now.timeIntervalSince(managerLastPoll)<60{return}};managerLastPoll=now;Task{await m.quietRefresh()}}
     }
     var header:some View{
         HStack(spacing:14){
             HStack(spacing:8){WorkbenchBrandMark(accent:P.accentColor(selectedAccent),size:38);Text("Workbench").font(.system(size:16,weight:.semibold)).tracking(0.1)}
             
             Spacer()
+            ButtonP(title:managersOffice ? "Advanced workspace":"Manager’s Office (experimental)"){managerClock=Date();managersOffice.toggle()}
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
             if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
