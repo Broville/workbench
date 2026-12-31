@@ -101,7 +101,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   if(isChatReport(p.type)||isGuideReport(p.type)||isAdapterReport(p.type))normalizeWhen(p.observedAt,now);
   const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
-  if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId));
+  if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   const eventId=uuid();state.events.push({id:eventId,projectId,type:"agent."+p.type,summary:reporterLabel+" reported: "+a.event.summary,createdAt:now,evidenceUrl:"",observedAt:p.observedAt,reporterId,reporterLabel,...a.event.context});
   state.reportReceipts=[...(state.reportReceipts||[]),{reportId,reporterId,digest,eventId,createdAt:now}];state.revision++;
@@ -145,7 +145,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   if(p.op==="hold_ready")for(const q of state.questions||[])if(q.projectId===project.id&&q.status==="pending"&&q.scope?.runId===project.worker.runId&&q.scope?.generation===project.worker.generation&&q.scope?.checkpointId===p.checkpointId&&q.reporterId===reporterId){
    q.status="obsolete";q.resolution={reason:"Previously missing hold condition was satisfied before owner response",evidenceUrl:p.evidenceUrl,createdAt:now,authority:"scoped-reporter-observation"};
   }
-  reconcileQuestions(state,project,now);
+  refreshPipelineSummary(state,project,now);reconcileQuestions(state,project,now);
  }
  if(p.type==="review.request"){
   context={entityId:"review:"+eventId,title:p.title,status:"pending",nextStep:"Review options"};

@@ -111,6 +111,7 @@ export class SqlStore {
    for(const [kind,id] of selectors)if(kind==="projectGuide"){const q=await stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?",id).first();if(q.bytes>3145728)throw new APIError("Guide archive exceeds bounded project reader",413)}
    const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="sessionWorkshop"?stmt(this.db,"SELECT kind,record FROM workbench_workshop_records WHERE json_extract(record,'$.sessionId')=? AND json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",...JSON.parse(id)):kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="captureReferences"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='intakes' AND json_extract(record,'$.source.channel')='capture' AND json_extract(record,'$.source.sourceId')=?",id):kind==="workstreamReferences"?stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE instr(record,?)>0",JSON.stringify(id)):kind==="projectWorkstreams"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? ORDER BY ordinal",id):kind==="projectPipeline"?
      stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
+     kind==="manualRecoverySource"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.manualRecovery.decision.priorApproval.sourceId')=?",id):
      kind==="externalIdentity"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.external.provider')=? AND json_extract(record,'$.external.externalId')=?",...JSON.parse(id)):
      kind==="identity"?
      stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND json_extract(record,'$.identity.provider')=? AND json_extract(record,'$.identity.externalId')=?",...JSON.parse(id)):
@@ -194,6 +195,7 @@ function baseActionSelectors(action){
  }
  if(isPipelineAction(action?.type)){
   const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId],["projectWorkstreams",p.projectId]];
+  if(action.type==="issue.reconcile_completed")rows.push(["manualRecoverySource",p.sourceId]);
   if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;
  }

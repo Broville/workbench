@@ -6,7 +6,7 @@ const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fro
 async function digest(x){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(x))))),v=>v.toString(16).padStart(2,'0')).join('')}
 const src=p=>p?{id:p.id,identity:p.identity,sourceUrl:p.sourceUrl,shelved:p.status==='shelved',shelfRequested:p.shelfRequested??false}:null;
 const worker=w=>w?{taskId:w.taskId,runId:w.runId,generation:w.generation,phase:w.phase,control:w.control,checkpoint:w.checkpoint,terminal:w.terminal}:null;
-const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,ownerSummary:i.ownerSummary,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,retirement:i.retirement,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId,plannedBatchId:i.plannedBatchId}:null;
+const issueTarget=i=>i?{id:i.id,projectId:i.projectId,target:i.target,draftRevision:i.draftRevision,title:i.title,body:i.body,ownerSummary:i.ownerSummary,status:i.status,approval:i.approval,feedback:i.feedback,adoption:i.adoption,pm:i.pm,retirement:i.retirement,manualRecovery:i.manualRecovery,external:i.external?{...i.external,receipt:{...i.external.receipt,observedAt:null}}:null,batchRootId:i.batchRootId,plannedBatchId:i.plannedBatchId}:null;
 function records(s){
  const out={create:true,unassigned:true};
  for(const p of s.projects||[]){

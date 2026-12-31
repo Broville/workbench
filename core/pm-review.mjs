@@ -33,7 +33,13 @@ export function evidenceOnlyScope(i){
  const legacy=title==="Analyze the current state."&&body==="## Requested Scope\nAnalyze the current state.\n\n## Acceptance\n- Verify the requested behavior and preserve existing unrelated behavior.\n- Provide evidence before PM Testing.";
  const lines=body.split(/\r?\n/),mutating=/^(?:[-*] |\d+\. )?(?:\*\*)?(?:implement|fix|modify|change|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push)\b/i;
  const explicit=/^(Audit|Analyze|Assess|Investigate|Inspect|Review)\b/i.test(title)&&!/\b(?:implement|fix|modify|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push)\b/i.test(title)&&lines.includes("Work Mode: Evidence Only (No Repository Changes)")&&!lines.some(line=>mutating.test(line.trim()));
- return legacy||explicit;
+ // Earlier generated audit intake could truncate the title, while the full
+ // approved scope explicitly requests analysis/research and uses a generic
+ // template. Never interpret implementation commands as evidence-only.
+ const auditTemplate=/^## Requested Scope\n([^\n]+)\n\n## Acceptance Criteria\n- \[ \] Verify the requested behavior and preserve unrelated behavior\.\n- \[ \] Provide test evidence before PM Testing\.$/.exec(body);
+ const scope=auditTemplate?.[1]??"";
+ const legacyAudit=scope.startsWith("Run a complete analysis and audit of the app.")&&scope.startsWith(title)&&title.length<=160&&/After running full analysis and audit, then run deep research\b/i.test(scope)&&!/(?:^|[.!?;]\s*|\bthen\s+)(?:please\s+)?(?:implement|fix|modify|change|update|add|remove|deploy|merge|patch|refactor|rewrite|edit|create|delete|replace|commit|push|build|provision|install)\b/i.test(scope);
+ return legacy||explicit||legacyAudit;
 }
 // Verified external report only: start/end source must match; no PR or check
 // identity can coexist with a no-code qualification. This is an attestation

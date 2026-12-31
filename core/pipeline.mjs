@@ -1,8 +1,9 @@
+import {observeCompletedRecovery,confirmCompletedRecovery,recordTerminalAlert} from "./terminal-recovery.mjs";
 import {trackGuideCandidate} from "./delivery-guide.mjs";
 import {invalidatePMForSource,requirePMClosure,qualifiedNoCodeReceipt,evidenceOnlyScope} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
 import {boundArtifacts} from "./workshop.mjs";
-import {ciReport} from "./ci-monitor.mjs";
+import {ciReport,ciSelected} from "./ci-monitor.mjs";
 import {draftSummary} from "./owner-summary.mjs";
 import {ownsRun,controlWorker} from "./lifecycle.mjs";
 const fail=(message,status=400)=>{throw new APIError(message,status)};
@@ -177,7 +178,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -229,6 +230,14 @@ export function pipelineAction(s,type,payload,now,uuid){
  }
  const i=issue(s,x);
  if(type==="issue.retire")return requestRetirement(s,p,i,x,now,uuid);
+ if(type==="issue.reconcile_completed"){
+  allowed(x,["projectId","issueId","queueRevision","draftRevision","candidate","sourceId","confirm"]);exactQueue(p,x.queueRevision);
+  if(ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);
+  if((s.issues||[]).some(v=>v.id!==i.id&&v.manualRecovery?.decision?.priorApproval?.sourceId===x.sourceId))fail("Prior owner decision source is already bound",409);
+  const ext=confirmCompletedRecovery(p,i,x,now);i.external=ext;i.status="closed";i.closedAt=ext.receipt.observedAt;i.updatedAt=now;i.queued=false;delete i.queuePending;
+  queue(p).activeIssueId=null;delete queue(p).activeWorkstreamId;delete queue(p).selectedRelease;bump(p);fillPending(s,p);autoSelect(s,p,now);
+  return record(p,i,"Authenticated reconciliation of prior manual PM and verified already-completed delivery; no merge or release repeated",{status:"closed",evidenceUrl:ext.receipt.evidenceUrl,manualRecovery:structuredClone(i.manualRecovery.decision)});
+ }
  if(type==="queue.prioritize_adopted"){allowed(x,["projectId","issueId","queueRevision","evidenceUrl","confirmUntouched"]);return prioritizeAdoption(s,p,i,x,now)}
  if(type==="issue.local_close"){
   allowed(x,["projectId","issueId","queueRevision"]);exactQueue(p,x.queueRevision);
@@ -414,6 +423,12 @@ export function pipelineReport(s,payload,grant,now,uuid){
  const i=issue(s,payload);
  if(!scopeCurrent(p,i))fail("Project source changed; reconciliation required",409);
  if(payload.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(payload.op))return retirementReport(s,p,i,payload,grant,now,uuid);
+ if(payload.type==="issue.adapter"&&payload.op==="recover_observe"){
+  allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","receipt","recovery"]);fresh(payload.observedAt,now);if(i.approval?.draftRevision!==payload.draftRevision)fail("Exact approved draft required",403);
+  if(ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);
+  const ext=externalIdentity(p,i,payload.receipt,now),rec=observeCompletedRecovery(p,i,ext,payload.recovery,now,grant.id);
+  return {event:record(p,i,"Exact already-completed delivery evidence retained; owner prior PM reconciliation only",{status:"waiting",evidenceUrl:ext.receipt.evidenceUrl}),receipt:{recovery:rec,executionPermit:false,mergeAuthorized:false,productionAuthorized:false}};
+ }
  if(payload.type==="issue.adopt"){
   allowed(payload,["type","projectId","issueId","reportId","observedAt","receipt","priorWork","priorReview","priorChecks"]);fresh(payload.observedAt,now);if(!i.adoption||!["adoption_pending","draft","changes_requested"].includes(i.status)||i.approval)fail("No unapproved receipt-only adoption request",409);
   const a=i.adoption,received=actualAdoption(s,p,i,payload.receipt,payload.priorWork,payload.priorReview,payload.priorChecks,now);
@@ -501,4 +516,4 @@ export function pipelineReport(s,payload,grant,now,uuid){
  return {event:record(p,i,"Verified provider issue "+external.state+"; canonical identity retained"),receipt:{issueId:i.id,status:i.status,externalId:external.externalId}};
 }
 
-export function refreshPipelineSummary(s,p){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if((r?.releasePlan||r?.normalDelivery&&r?.source?.provider==="github")&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:r.decision?.promotionRestricted&&selected.release?.phase!=="verified"?"restricted":selected.release?.phase??(r.releasePlan?"awaiting_merge":"target_unverified"),reason:r.decision?.promotionRestricted?r.decision.notes:!r.releasePlan?"Actual normal delivery target or source-only policy must be verified; no owner action or destination inferred":selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;}
+export function refreshPipelineSummary(s,p,now=new Date().toISOString()){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if((r?.releasePlan||r?.normalDelivery&&r?.source?.provider==="github")&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:r.decision?.promotionRestricted&&selected.release?.phase!=="verified"?"restricted":selected.release?.phase??(r.releasePlan?"awaiting_merge":"target_unverified"),reason:r.decision?.promotionRestricted?r.decision.notes:!r.releasePlan?"Actual normal delivery target or source-only policy must be verified; no owner action or destination inferred":selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;recordTerminalAlert(s,p,now);}

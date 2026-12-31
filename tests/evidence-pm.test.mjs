@@ -61,3 +61,10 @@ test("exact previously approved legacy read-only intake remains supported withou
  let s=await selected("Analyze the current state.","## Requested Scope\nAnalyze the current state.\n\n## Acceptance\n- Verify the requested behavior and preserve existing unrelated behavior.\n- Provide evidence before PM Testing.");
  s=(await lookup(s)).state;s=act(s,"pm.publish",pub(s));assert.equal(s.pmReviews[0].candidateType,"evidence_only");
 });
+
+test("generated legacy analysis and research audit obtains evidence-only PM without changing approved body; mutation commands remain rejected",async()=>{
+ const paragraph="Run a complete analysis and audit of the app. It was diverted to being a web app and no longer a Mac app. With that in mind, it'll be hosted on the homelab. Initially it will be private ingress. It'll need a canary build and production build. After running full analysis and audit, then run deep research and gather all the features. Then do deep research to locate open source API.";
+ const body="## Requested Scope\n"+paragraph+"\n\n## Acceptance Criteria\n- [ ] Verify the requested behavior and preserve unrelated behavior.\n- [ ] Provide test evidence before PM Testing.";
+ let s=await selected(paragraph.slice(0,151),body);s=(await lookup(s)).state;s=act(s,"pm.publish",pub(s));assert.equal(s.pmReviews[0].candidateType,"evidence_only");assert.equal(s.issues[0].approval.body,body);
+ s=await selected(paragraph.slice(0,151),body.replace("Then do deep research","Then implement the web app. Then do deep research"));await assert.rejects(lookup(s),/read-only scope/);
+});
