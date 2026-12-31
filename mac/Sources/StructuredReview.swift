@@ -20,7 +20,8 @@ struct PMWaveSpecification:Codable,Equatable {let requirements:[PMWaveRequiremen
 struct PMWaveIntegration:Codable,Equatable {let evidenceUrl:String}
 struct PMWaveTask:Codable,Equatable,Identifiable {let id:String;let memberId:String;let owner:String;let worktree:String;let status:String;let dependsOn:[String];let integration:PMWaveIntegration?}
 struct PMWaveExecution:Codable,Equatable {let constitution:PMWaveConstitution;let specification:PMWaveSpecification;let tasks:[PMWaveTask];let waves:[[String]];let integratedCommit:String;let integratedTree:String}
-struct PMDeliveryPractice:Codable,Equatable {let execution:PMWaveExecution?}
+struct PMMaintenanceCompatibility:Codable,Equatable {let mainCommit:String;let mainTree:String;let candidate:String;let candidateTree:String;let evidenceUrl:String}
+struct PMDeliveryPractice:Codable,Equatable {let execution:PMWaveExecution?;var compatibility:PMMaintenanceCompatibility?=nil}
 struct PMReview:Codable,Identifiable,Equatable{
     let id:String;let projectId:String;let issueId:String;let revision:Int;let candidate:String;let status:String;let title:String;let description:String;let changes:[String];let whatToTest:[String];let checks:[PMCheck];let limitations:[String];let appUrl:String;let guideUrl:String;let evidenceUrl:String;let artifactIds:[String];let source:PMSource;let mergeAfterPM:Bool;let previousId:String?;let reporterLabel:String;let decision:PMDecision?;var batchIssues:[BatchPMIssue]?=nil;var displayId:String?=nil;var candidateType:String?=nil;var evidenceManifest:EvidenceManifest?=nil;var releasePlan:PMReleasePlan?=nil;var ownerSummary:OwnerSummary?=nil;var deliveryEvidenceText:String?=nil;var deliveryPractice:PMDeliveryPractice?=nil
     var evidenceOnly:Bool{candidateType=="evidence_only"}
@@ -178,7 +179,7 @@ struct PMReviewDetail:View{
             if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").caption()}
         }.frame(maxWidth:.infinity,alignment:.leading)}
         if let a=r.releasePlan{PMReleasePlanCard(m:m,plan:a)}
-        if let waves=r.deliveryPractice?.execution{PMWaveDetails(m:m,e:waves)}
+        if let waves=r.deliveryPractice?.execution{PMWaveDetails(m:m,e:waves,compatibility:r.deliveryPractice?.compatibility)}
         if let evidence=r.deliveryEvidenceText{Text("Exact Delivery Qualification Evidence").font(.system(size:17,weight:.semibold));Text("Agent-owned plan, scoped constitution/specification and task evidence when applicable, before/after test trace and matching Guide proof.").caption();Text(readableDeliveryEvidence(evidence)).font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}
         if let members=r.batchIssues,!members.isEmpty{Text("Combined Approved Scope").font(.system(size:17,weight:.semibold));ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("Issue #"+String(x.issueNumber)+" · "+x.title).small();NativeMarkdown(raw:x.acceptance);link("Issue",x.issueUrl);link("Evidence",x.evidenceUrl)}}}}
         Text("Changes").font(.system(size:17,weight:.semibold));NativeMarkdown(raw:r.changes.map{"- "+$0}.joined(separator:"\n"))
@@ -235,6 +236,7 @@ struct QuestionDetail:View{
 struct PMWaveDetails:View {
     @ObservedObject var m:WorkbenchStore
     let e:PMWaveExecution
+    var compatibility:PMMaintenanceCompatibility?=nil
     var body:some View{VStack(alignment:.leading,spacing:9){
         Text("Constitution, Specification And Execution Waves").font(.system(size:17,weight:.semibold))
         Text("One integrated candidate · \(e.specification.requirements.count) approved requirements · \(e.tasks.count) tasks · \(e.waves.count) execution waves. Agent-owned plan; no extra owner approval.").caption()
@@ -242,6 +244,7 @@ struct PMWaveDetails:View {
         Text(e.constitution.sourceCommit+" · Tree "+e.constitution.sourceTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
         ForEach(Array(e.constitution.documents.enumerated()),id:\.offset){_,d in PMEvidenceLink(m:m,title:d.path,value:d.evidenceUrl)}
         ForEach(Array(e.waves.enumerated()),id:\.offset){n,w in VStack(alignment:.leading,spacing:6){Text("Wave "+String(n+1)).font(.headline);ForEach(w,id:\.self){id in if let t=e.tasks.first(where:{$0.id==id}){Text(t.id+" · "+(t.status=="integrated" ? "Integrated":t.status)).small();Text(t.memberId+" · "+t.owner+" · "+t.worktree).caption();if !t.dependsOn.isEmpty{Text("Depends On: "+t.dependsOn.joined(separator:", ")).caption()};if let ev=t.integration{PMEvidenceLink(m:m,title:"Task Evidence",value:ev.evidenceUrl)}}}}}
-        Text("Integrated Candidate: "+e.integratedCommit+" · Tree "+e.integratedTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+        Text((compatibility == nil ? "Integrated Candidate: " : "Prior Integrated Candidate: ")+e.integratedCommit+" · Tree "+e.integratedTree).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+        if let c=compatibility{Text("Exact Maintenance Requalification").font(.headline);Text("Original wave evidence retained; fresh combined candidate tests required.").small();Text("Maintenance Main: "+c.mainCommit+" · Tree "+c.mainTree).small().textSelection(.enabled);Text("Current Candidate: "+c.candidate+" · Tree "+c.candidateTree).small().textSelection(.enabled);PMEvidenceLink(m:m,title:"Maintenance Evidence",value:c.evidenceUrl)}
     }}
 }
