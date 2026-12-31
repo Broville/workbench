@@ -70,7 +70,7 @@ try{
    await page.getByRole("button",{name:"Copy Markdown",exact:true}).waitFor();assert.ok(await page.locator(".review-detail .markdown-body").count()>0);await page.getByRole("button",{name:"Record preference",exact:true}).scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(output,name+"-review.png")});
    await page.getByRole("button",{name:"Record preference",exact:true}).click();
-   await page.locator("#detail-layer").getByText("Grade: A+",{exact:true}).first().waitFor();assert.ok(page.url().includes("#activity/"));
+   await page.locator("#detail-layer").waitFor({state:"hidden"});assert.equal(new URL(page.url()).hash,"#reviews");await page.goto(base+"/#activity/style");await page.locator("#detail-layer").getByText("Grade: A+",{exact:true}).first().waitFor();
    await page.goto(base+"/#reviews/external-fixture");await page.locator("#detail-layer").getByRole("heading",{name:"External Fixture",exact:true}).waitFor();
    await page.getByRole("link",{name:"Open External Preview",exact:true}).waitFor();
    assert.equal(remote.length,0);

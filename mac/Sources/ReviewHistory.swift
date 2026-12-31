@@ -39,7 +39,7 @@ struct HistoricalReviewDetailView:View {
             Text("Historical Record · Read Only. No approval or execution authority is granted here.").caption()
             if let record{content(record)}else{Text(error.isEmpty ? "Loading Exact Retained Evidence…":error).small()}
         }.frame(maxWidth:.infinity,alignment:.leading).padding(24)}
-        .task(id:entry.id){record=nil;error="";do{record=try await m.client().history(entry.id)}catch{self.error=error.localizedDescription}}
+        .task(id:entry.id+":"+entry.snapshot+":"+entry.outcome+":"+(entry.recordedAt ?? "")){record=nil;error="";do{record=try await m.client().history(entry.id)}catch{self.error=error.localizedDescription}}
         .sheet(isPresented:$showTechnical){if let record{SheetShell(title:"Technical Details",help:"Exact Retained Record And Audit Evidence"){Text(record.technical).font(.system(.body,design:.monospaced)).textSelection(.enabled);CopyMarkdown(value:record.technical)}}}
         .sheet(item:$continuation){WorkshopCreateSheet(m:m,previous:$0)}
     }
@@ -51,7 +51,7 @@ struct HistoricalReviewDetailView:View {
         ForEach(h.options){o in Card{VStack(alignment:.leading,spacing:5){Text(o.label).font(.headline);Text(o.id+(o.selected ? " · Selected":"")+(o.grade.isEmpty ? "":" · Grade "+o.grade)).caption();NativeMarkdown(raw:o.description);NativeMarkdown(raw:o.notes);if let id=o.artifactId{PrivateAttachmentList(m:m,ids:[id])}else if let u=o.mediaUrl{Text(u).caption().textSelection(.enabled)}}}}
         PrivateAttachmentList(m:m,ids:h.artifactIds)
         ForEach(Array(h.links.enumerated()),id:\.offset){_,link in ButtonP(title:link.label){m.openReviewURL(link.url)}}
-        ForEach(Array(h.contextLinks.enumerated()),id:\.offset){_,link in ButtonP(title:link.label){if link.id.hasPrefix("continue:"){continuation=m.state.reviews.first{$0.id==String(link.id.dropFirst(9)) && $0.status=="decided" && $0.nextReviewId==nil}}else if link.route=="workshops"{m.selectWorkshop(link.id)}else{m.selectReview(link.id)}}}
+        ForEach(Array(h.contextLinks.enumerated()),id:\.offset){_,link in ButtonP(title:link.label){if link.id.hasPrefix("continue:"){continuation=m.state.reviews.first{$0.id==String(link.id.dropFirst(9)) && $0.status=="decided" && $0.nextReviewId==nil}}else if link.route=="workshops"{m.selectWorkshop(link.id)}else{m.selectReview(link.id)}}.restoreDetailFocus(m,link.id)}
         Text("Related Activity Across Retained Revisions").font(.headline)
         ForEach(h.timeline){event in Card{VStack(alignment:.leading,spacing:6){Text(Stamp.display(event.createdAt)+" · "+event.type).caption();Text(event.summary).small();if !event.nextStep.isEmpty{NativeMarkdown(raw:event.nextStep)};if !event.evidenceUrl.isEmpty{ButtonP(title:"Evidence"){m.openReviewURL(event.evidenceUrl)}};PrivateAttachmentList(m:m,ids:event.artifactIds)}}}
         ButtonP(title:"Technical Details"){showTechnical=true}

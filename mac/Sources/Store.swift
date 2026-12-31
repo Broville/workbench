@@ -8,6 +8,12 @@ enum Section:String,CaseIterable,Identifiable {case today="Command Deck",project
     static var allCases:[Section]{[.today,.projects,.issues,.reviews,.workshops,.activity]}
     var navAsset:String{switch self{case .today:return "nav-command-deck";case .projects:return "nav-projects";case .issues:return "nav-issues";case .reviews:return "nav-review";case .workshops:return "nav-workshops";case .activity:return "nav-activity";case .capture:return ""}}
 }
+enum WorkbenchDetail:Equatable,Identifiable {
+    case project(String), issueLibrary(String), issue(String), review(String), workshop(String), history(String), milestone(String), attention, status(String)
+    var recordID:String{switch self{case .project(let id),.issueLibrary(let id),.issue(let id),.review(let id),.workshop(let id),.history(let id),.milestone(let id),.status(let id):return id;case .attention:return "attention"}}
+    var id:String{switch self{case .project:return "project:"+recordID;case .issueLibrary:return "library:"+recordID;case .issue:return "issue:"+recordID;case .review:return "review:"+recordID;case .workshop:return "workshop:"+recordID;case .history:return "history:"+recordID;case .milestone:return "milestone:"+recordID;case .attention:return "attention";case .status:return "status:"+recordID}}
+    var title:String{switch self{case .project:return "Project Details And Controls";case .issueLibrary:return "Issue Library";case .issue:return "Issue Details";case .review:return "Review Details";case .workshop:return "Workshop";case .history:return "Historical Review";case .milestone:return "Activity Details";case .attention:return "Needs Review";case .status:return "Issue Status"}}
+}
 enum LinkState {case disconnected,connecting,connected,failed}
 @MainActor final class WorkbenchStore:ObservableObject {
     @Published var state:WorkbenchState = .empty
@@ -18,8 +24,13 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var token=""
     @Published var section:Section = .today
     @Published var selected:String?
-    @Published var projectLayerOpen=false
-    @Published var reviewLayerOpen=false
+    @Published private(set) var detailStack:[WorkbenchDetail]=[]
+    @Published private(set) var focusReturnVersion=0
+    private(set) var focusReturnDetail:WorkbenchDetail?
+    private(set) var focusReturnOrigin:String?
+    var currentDetail:WorkbenchDetail?{detailStack.last}
+    var detailOrigin:String{currentDetail?.id ?? "tab:"+section.rawValue}
+    var detailPresented:Bool{!detailStack.isEmpty}
     @Published var lastSynced:Date?
     @Published var settingsOpen=false
     @Published var captureOpen=false
@@ -32,7 +43,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     @Published var historyKind=""
     var reviewHistoryEntries:[ReviewHistoryEntry]{(state.reviewHistory ?? []).filter{h in (historyProject.isEmpty || h.projectId==historyProject) && (historyKind.isEmpty || h.kind==historyKind) && (activityQuery.isEmpty || [h.title,h.displayId ?? "",h.recordId,h.kindLabel,h.outcome,projectName(h.projectId)].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery))}}
     func historicalReference(_ id:String)->ReviewHistoryEntry?{let rows=state.reviewHistory ?? [];return rows.first{$0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame} ?? rows.first{$0.recordId==id && $0.snapshot=="current"}}
-    func selectHistory(_ id:String){guard let row=historicalReference(id) else{return};projectLayerOpen=false;reviewLayerOpen=true;section = .activity;selected=row.id}
+    func selectHistory(_ id:String){guard let row=historicalReference(id) else{return};openDetail(.history(row.id))}
     var activityMilestones:[ActivityMilestone]{ActivityProjection.groups(state,raw:activityRaw).filter{g in activityQuery.isEmpty || g.events.contains{e in [e.event.summary,e.event.evidenceUrl,e.title,e.project,e.status].joined(separator:" ").localizedCaseInsensitiveContains(activityQuery)}}}
 
     private var sessionDrafts:[String:[String:String]]=[:]
@@ -82,13 +93,36 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func openCapture(){captureOpen=true}
-    func changeSection(_ s:Section){if s == .capture{openCapture();return};projectLayerOpen=false;reviewLayerOpen=false;section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop"})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
+    func closeAllDetails(){detailStack=[]}
+    func openDetail(_ next:WorkbenchDetail){
+        if currentDetail==next{return}
+        if let earlier=detailStack.firstIndex(of:next){detailStack=Array(detailStack.prefix(earlier+1));return}
+        detailStack.append(next)
     }
-    func selectReview(_ id:String){if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){projectLayerOpen=false;reviewLayerOpen=true;section = .reviews;selected=a.targetId;return};if let r=state.reviews.first(where:{($0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame) && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selectWorkshop(r.id);return};if historicalReference(id) != nil{selectHistory(id)}}
-    func selectWorkshop(_ id:String){if historicalReference(id) != nil && !(state.workshopSessions ?? []).contains(where:{$0.id==id}){selectHistory(id);return};projectLayerOpen=false;reviewLayerOpen=true;section = .workshops;selected=id}
-    func selectProject(_ id:String){reviewLayerOpen=false;section = .projects;selected=id;projectLayerOpen=true}
-    func selectIssues(_ id:String){projectLayerOpen=false;reviewLayerOpen=false;section = .issues;selected=id}
+    func closeDetail(){
+        guard let previous=detailStack.popLast() else{return}
+        focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+    }
+    func changeSection(_ s:Section){if s == .capture{openCapture();return};closeAllDetails();section=s;selected=nil
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=state.workshopSessions?.first?.id ?? state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)})?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
+    }
+    func selectReview(_ id:String){
+        if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){openDetail(.review(a.targetId));return}
+        if let r=state.reviews.first(where:{($0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame) && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selectWorkshop(r.id);return}
+        if historicalReference(id) != nil{selectHistory(id)}
+    }
+    func selectWorkshop(_ id:String){
+        if (state.workshopSessions ?? []).contains(where:{$0.id==id}) || state.reviews.contains(where:{$0.id==id && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){openDetail(.workshop(id));return}
+        if historicalReference(id) != nil{selectHistory(id)}
+    }
+    func selectProject(_ id:String){guard state.projects.contains(where:{$0.id==id}) else{return};openDetail(.project(id))}
+    func selectIssues(_ id:String){guard state.projects.contains(where:{$0.id==id && $0.identity != nil}) else{return};openDetail(.issueLibrary(id))}
+    func selectIssue(_ id:String,projectId:String){
+        if (state.issues ?? []).contains(where:{$0.id==id && $0.projectId==projectId}){openDetail(.issue(id))}
+        else{selectIssues(projectId)}
+    }
+    func selectMilestone(_ id:String){guard milestone(id) != nil else{return};openDetail(.milestone(id))}
+    func milestone(_ id:String)->ActivityMilestone?{let groups=ActivityProjection.groups(state,raw:activityRaw);return groups.first{$0.id==id || $0.events.contains(where:{$0.event.id==id})}}
     func reopenCurrentDraft(_ id:String,previousRevision:Int){
         guard state.issues?.contains(where:{$0.id==id && $0.status=="draft" && $0.draftRevision==previousRevision+1})==true else{return}
         selectReview(id)
@@ -97,11 +131,11 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{let ep=try APIEndpoint(base);if ep.isManagedChatGPTSite{
-            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;projectLayerOpen=false;reviewLayerOpen=false;sessionDrafts.removeAll();pendingMutationIDs.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
+            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;closeAllDetails();sessionDrafts.removeAll();pendingMutationIDs.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
         };guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
         if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;projectLayerOpen=false;reviewLayerOpen=false
+        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }
@@ -161,22 +195,61 @@ enum LinkState {case disconnected,connecting,connected,failed}
         do{let c=try client(),result=try await draft.seal(c,scope);guard generation==g else{return nil};if !result.isEmpty{state=try await c.fetch();lastSynced=Date();repairSelection()};return result}
         catch{if generation==g{message=error.localizedDescription};return nil}
     }
-    func repairSelection(){
-        switch section{
-            case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
-            case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
-            case .reviews:if !reviewAttention.contains(where:{$0.targetId==selected}){if reviewLayerOpen,let id=selected,historicalReference(id) != nil{selectHistory(id)}else{selected=firstReviewId;reviewLayerOpen=false}}
-            case .workshops:if reviewLayerOpen,let id=selected,historicalReference(id) != nil{selectHistory(id);break};if !(state.workshopSessions ?? []).contains(where:{$0.id==selected}) && !state.reviews.contains(where:{$0.id==selected && $0.mode=="workshop"}){selected=nil;reviewLayerOpen=false}
-            case .activity:if reviewLayerOpen,let id=selected,historicalReference(id) != nil{break};if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
-            case .capture,.today:break
+    func validDetail(_ d:WorkbenchDetail)->Bool{
+        switch d{
+        case .project(let id):return state.projects.contains{$0.id==id}
+        case .issueLibrary(let id):return state.projects.contains{$0.id==id && $0.identity != nil}
+        case .issue(let id):return (state.issues ?? []).contains{$0.id==id}
+        case .review(let id):return reviewAttention.contains{$0.targetId==id}
+        case .workshop(let id):return (state.workshopSessions ?? []).contains{$0.id==id} || state.reviews.contains{$0.id==id && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}
+        case .history(let id):return (state.reviewHistory ?? []).contains{$0.id==id}
+        case .milestone(let id):return milestone(id) != nil
+        case .attention,.status:return true
         }
     }
+    func repairSelection(){
+        // A successful review action removes that now-resolved actionable
+        // layer, not the originating tab. Historical details are explicit
+        // read-only layers and are never auto-opened as a completion redirect.
+        if let index=detailStack.firstIndex(where:{!validDetail($0)}){
+            let removed=detailStack[index];detailStack=Array(detailStack.prefix(index))
+            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+        }
+        switch section{
+        case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
+        case .issues:if !state.projects.contains(where:{$0.id==selected && $0.identity != nil}){selected=state.projects.first{$0.identity != nil}?.id}
+        case .reviews:if !reviewAttention.contains(where:{$0.targetId==selected}){selected=firstReviewId}
+        case .workshops:if !(state.workshopSessions ?? []).contains(where:{$0.id==selected}) && !state.reviews.contains(where:{$0.id==selected && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selected=nil}
+        case .activity:if !activityMilestones.contains(where:{$0.id==selected}){selected=activityMilestones.first(where:{$0.events.contains(where:{$0.event.id==selected})})?.id ?? activityMilestones.first?.id}
+        case .capture,.today:break
+        }
+    }
+    // Recognize both legacy and origin-bearing Workbench links only for the
+    // exact configured service, never for other projects or Canary origins.
+    func openInternalDetailURL(_ url:URL)->Bool{
+        guard url.user==nil,url.password==nil,let base=try? APIEndpoint(baseURL),base.sameOrigin(url),
+              url.path.trimmingCharacters(in:CharacterSet(charactersIn:"/"))==base.url.path.trimmingCharacters(in:CharacterSet(charactersIn:"/")),
+              url.query==nil,let fragment=URLComponents(url:url,resolvingAgainstBaseURL:false)?.percentEncodedFragment else{return false}
+        let parts=fragment.split(separator:"/",omittingEmptySubsequences:false).map(String.init)
+        if parts==["capture"]{openCapture();return true}
+        let detailParts=parts.count==4 && parts[1]=="detail" ? Array(parts.suffix(2)):parts
+        guard detailParts.count==2,let id=detailParts[1].removingPercentEncoding,!id.isEmpty else{return false}
+        switch detailParts[0]{
+        case "projects":selectProject(id)
+        case "issues":if let i=state.issues?.first(where:{$0.id==id}){selectIssue(i.id,projectId:i.projectId)}else{selectIssues(id)}
+        case "reviews":selectReview(id)
+        case "workshops":selectWorkshop(id)
+        case "activity":if historicalReference(id) != nil{selectHistory(id)}else{selectMilestone(id)}
+        default:return false
+        }
+        return true
+    }
     func openReviewURL(_ raw:String){
-        guard let u=URL(string:raw),let host=u.host?.lowercased(),u.user==nil,u.password==nil,u.scheme=="https" || (u.scheme=="http" && ["localhost","127.0.0.1","::1","[::1]"].contains(host)) else{return};NSWorkspace.shared.open(u)
+        guard let u=URL(string:raw),let host=u.host?.lowercased(),u.user==nil,u.password==nil,u.scheme=="https" || (u.scheme=="http" && ["localhost","127.0.0.1","::1","[::1]"].contains(host)) else{return};if !openInternalDetailURL(u){NSWorkspace.shared.open(u)}
     }
     func openURL(_ raw:String){
         guard let url=URL(string:raw),url.host != nil,url.user==nil,url.password==nil,(url.scheme?.lowercased()=="https" || ((try? APIEndpoint(baseURL).sameOrigin(url)) == true)) else{return}
-        NSWorkspace.shared.open(url)
+        if !openInternalDetailURL(url){NSWorkspace.shared.open(url)}
     }
 }
 enum Fixtures {

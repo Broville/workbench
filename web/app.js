@@ -23,7 +23,7 @@ const routes = [{id:'today',name:'Command Deck',mobile:'Command Deck'},{id:'proj
 const states = ['queued','running','waiting','blocked','verified','paused'];
 const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
 let legacyCapture=false,showArchivedNotes=false;
-let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', selectedHistory = '', selectedWorkshop = '', issueRoute = '', requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
+let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', selectedHistory = '', selectedWorkshop = '', detailRoute = null, requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
 const drafts = new Map();
 const draftStorageKey=k=>'workbench.session.draft.'+k;
 const dget=(key,fallback={})=>{if(drafts.has(key))return drafts.get(key);try{const v=JSON.parse(sessionStorage.getItem(draftStorageKey(key))||'null');if(v&&typeof v==='object'){drafts.set(key,v);return v;}}catch{}return fallback;};
@@ -91,9 +91,9 @@ function issueBadge(i){const p=project(i.projectId),k=i.presentationStatus?.key|
 function progressBadge(w){return statusBadge(w.presentationStatus?.key==="working"&&!activeWorker(project(w.projectId))?"verifying":w.presentationStatus?.key||projectLane(project(w.projectId)));}
 function sorted(list,field='createdAt'){return [...list].reverse().sort((a,b)=>(Date.parse(b[field])||0)-(Date.parse(a[field])||0));}
 function prioritizedWork(list){const priority={blocked:0,running:1,stale:2,waiting:3,queued:4};return sorted(list,'updatedAt').sort((a,b)=>(priority[wsStatus(a)]??5)-(priority[wsStatus(b)]??5));}
-function routeHref(name,id=''){return '#'+name+(id?'/'+encodeURIComponent(id):'');}
-function page(name,id=''){location.hash=routeHref(name,id);}
-function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');legacyCapture=r==='capture';current=routes.some(x=>x.id===r)?r:'today';try{selectedHistory=current==='activity'?decodeURIComponent(rest.join('/')):'';selectedReview=current==='reviews'?decodeURIComponent(rest.join('/')):'';issueRoute=current==='issues'?decodeURIComponent(rest.join('/')):'';selectedWorkshop=current==='workshops'?decodeURIComponent(rest.join('/')):'';}catch{selectedReview='';selectedHistory='';selectedWorkshop='';issueRoute='';}}
+function routeHref(name,id=''){return '#'+(id&&name!==current?current+'/detail/'+name:name)+(id?'/'+encodeURIComponent(id):'');}
+function page(name,id=''){const href=routeHref(name,id);if(location.hash===href&&id){openReviewRoute();return;}location.hash=href;}
+function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/');legacyCapture=r==='capture';current=routes.some(x=>x.id===r)?r:'today';selectedReview='';selectedHistory='';selectedWorkshop='';detailRoute=null;try{const kind=rest[0]==='detail'?rest[1]:current;const id=decodeURIComponent((rest[0]==='detail'?rest.slice(2):rest).join('/'));if(id&&routes.some(x=>x.id===kind)){detailRoute={kind,id};if(kind==='reviews')selectedReview=id;if(kind==='activity')selectedHistory=id;if(kind==='workshops')selectedWorkshop=id;}}catch{}}
 const navRaster={today:'command-deck',projects:'projects',issues:'issues',reviews:'review',workshops:'workshops',activity:'activity'};
 function navigationGlyph(id){return el('img',{class:'navigation-raster',src:'/assets/nav-'+navRaster[id]+'.png',width:28,height:28,alt:'','aria-hidden':'true'});}
 function nav(){
@@ -204,7 +204,7 @@ function projectCard(p){
  el("p",{class:"row-meta",text:projectReason(p)}),ciStatusPanel(p),projectLane(p)==="on_hold"&&p.worker?.hold?el("p",{class:"row-meta",text:"Resume Condition: "+p.worker.hold.resumeCondition}):null,next?.nextAction?el('div',{class:'project-next'},el('div',{},el('span',{class:'row-meta',text:'Next Action'}),el('strong',{text:next.nextAction.title})),button(next.nextAction.actionLabel,()=>attentionAction(next.nextAction),{kind:'primary'})):next?.activeIssueTitle?el('div',{class:'project-next'},el('span',{text:next.activeIssueTitle})):null,next?.sourceIssue||next?.sourcePR||next?.sourceChecks?el('div',{class:'project-actions'},next.sourceIssue?link('GitHub Issue',next.sourceIssue,'button-link'):null,next.sourcePR?link('GitHub PR',next.sourcePR,'button-link'):null,next.sourceChecks?link('GitHub Checks',next.sourceChecks,'button-link'):null):null,null,
  p.shelfRequested?el("p",{class:"row-meta",text:"Shelf requested; waiting for worker acknowledgement."}):null,
 
- el('div',{class:'project-actions'},p.identity?button('Issue Library',()=>{issueProject=p.id;page('issues')},{kind:'text-button'}):null,p.identity?button('Request Issue',()=>requestIssueDialog(p.id),{kind:'text-button',disabled:!online}):null));
+ el('div',{class:'project-actions'},p.identity?button('Issue Library',()=>page('issues',p.id),{kind:'text-button'}):null,p.identity?button('Request Issue',()=>requestIssueDialog(p.id),{kind:'text-button',disabled:!online}):null));
  card.addEventListener('click',e=>{if(!e.target.closest('button,a,input,select,textarea,label')&&!window.getSelection()?.toString()){card.querySelector('.project-title-button').focus({preventScroll:true});openProject(p.id)}});return card;
 }
 function guideControl(p){
@@ -216,9 +216,10 @@ function guideControl(p){
  if(g?.state==='absent'){const form=el('div',{class:'guide-control'},feedback());form.prepend(button('Create Field Guide',()=>mutate('guide.request',{projectId:p.id},form),{disabled:!online}));return form;}
  return el('div',{class:'guide-control'},button(g?.state==='pending'?'Field Guide Requested':g?.state==='stale'?'Development Field Guide':'Create Field Guide',()=>{}, {disabled:true}),move,el('span',{class:'row-meta',text:g?.reason||'Existing Guide identity and access require reconciliation before creation.'}));
 }
-function openProject(id){openDetail('Project Details And Controls',()=>{const p=project(id);if(!p)return el('p',{text:'Project Unavailable'});const next=data.commandDeck?.projectActions?.find(x=>x.projectId===p.id);const ws=data.workstreams.filter(w=>w.projectId===p.id),rs=[...data.reviews,...structuredReviews()].filter(r=>r.projectId===p.id&&r.mode!=='workshop');
+function openProject(id){page('projects',id);}
+function projectDetail(id){openDetail('Project Details And Controls',()=>{const p=project(id);if(!p)return el('p',{text:'Project Unavailable'});const next=data.commandDeck?.projectActions?.find(x=>x.projectId===p.id);const ws=data.workstreams.filter(w=>w.projectId===p.id),rs=[...data.reviews,...structuredReviews()].filter(r=>r.projectId===p.id&&r.mode!=='workshop');
  return el('div',{class:'project-layer','data-project-id':p.id},el('header',{class:'project-layer-heading'},el('h3',{text:p.name}),projectBadge(p)),el('p',{class:'row-meta',text:projectReason(p)}),ciStatusPanel(p,true),next?.nextAction?el('div',{class:'project-next'},el('strong',{text:next.nextAction.title}),button(next.nextAction.actionLabel,()=>attentionAction(next.nextAction),{kind:'primary'})):next?.activeIssueTitle?el('p',{text:next.activeIssueTitle}):null,
- el('div',{class:'project-actions'},p.identity?button('Issue Library',()=>{issueProject=p.id;page('issues')}):null,p.identity?button('Request Issue',()=>requestIssueDialog(p.id),{disabled:!online}):null,next?.sourceIssue?link('GitHub Issue',next.sourceIssue,'button-link'):null,next?.sourcePR?link('GitHub PR',next.sourcePR,'button-link'):null,next?.sourceChecks?link('GitHub Checks',next.sourceChecks,'button-link'):null,guideControl(p)),p.objective?el('div',{class:'objective'},el('strong',{text:'Objective'}),p.objective):null,
+ el('div',{class:'project-actions'},p.identity?button('Issue Library',()=>page('issues',p.id)):null,p.identity?button('Request Issue',()=>requestIssueDialog(p.id),{disabled:!online}):null,next?.sourceIssue?link('GitHub Issue',next.sourceIssue,'button-link'):null,next?.sourcePR?link('GitHub PR',next.sourcePR,'button-link'):null,next?.sourceChecks?link('GitHub Checks',next.sourceChecks,'button-link'):null,guideControl(p)),p.objective?el('div',{class:'objective'},el('strong',{text:'Objective'}),p.objective):null,
  el("div",{class:"row-meta",text:p.identity?p.identity.provider+" · "+p.identity.externalId:"Provider identity not registered"}),
  p.sourceReceipt?el("p",{class:"row-meta"},"Owner-Attested Source · ",link("Evidence",p.sourceReceipt.evidenceUrl)):p.sourceUrl?el("p",{class:"row-meta",text:"Source link supplied; identity not independently verified."}):null,
  el('div',{class:'project-actions'},link('Source ↗',p.sourceUrl),button('Edit Project',()=>projectDialog(p),{kind:'text-button',disabled:!online}),button(p.shelfRequested?"Withdraw Shelf Request":p.status==="shelved"?"Unshelve Project":"Shelve Project",()=>projectControl(p,p.status==="shelved"||p.shelfRequested?"unshelf":"shelf",p.status==="shelved"?"Unshelve Project":p.shelfRequested?"Withdraw Shelf Request":"Shelve Project"),{kind:'text-button',disabled:!online})),
@@ -247,27 +248,37 @@ function historyReference(id){
  const rows=data?.reviewHistory||[];return rows.find(h=>h.id===id||h.displayId?.toUpperCase()===id.toUpperCase())||rows.find(h=>h.recordId===id&&h.snapshot==='current');
 }
 function activeReviewReference(id){return pendingReviewEntries(data).find(a=>a.targetId===id||a.displayId?.toUpperCase()===id.toUpperCase());}
+// Review history remains in Activity, but a resolved reference is a read-only
+// detail over the current tab. A decision closes the active review in place.
 function redirectResolvedReview(){
- if(!data)return false;
- const selected=current==='reviews'?selectedReview:current==='workshops'?selectedWorkshop:'';
- if(!selected)return false;
- if(current==='reviews'&&activeReviewReference(selected))return false;
- if(current==='workshops'&&(data.workshopSessions||[]).some(w=>w.id===selected))return false;
- if(current==='workshops'&&data.reviews.some(r=>r.id===selected&&r.mode==='workshop'&&['pending','draft'].includes(r.status)))return false;
- const h=historyReference(selected);if(h){page('activity',h.id);return true;}return false;
+ if(!data||!detailState?.actionable)return false;
+ const id=detailState.actionable;
+ const pending=activeReviewReference(id)||data.reviews.some(r=>r.id===id&&r.mode==='workshop'&&['pending','draft'].includes(r.status));
+ if(pending)return false;
+ if(historyReference(id)){closeDetail();return true;}
+ return false;
 }
 function openReviewRoute(){
- if(!data)return;
- if(redirectResolvedReview())return;
- if(current==='reviews'&&selectedReview){
-  const id=selectedReview,active=activeReviewReference(id);const visual=data.reviews.find(r=>r.mode==='workshop'&&['pending','draft'].includes(r.status)&&(r.id===id||r.displayId===id));
-  if(visual){page('workshops',visual.id);return;}
-  if(active){selectedReview=active.targetId;openDetail('Review Details',()=>reviewContent(active.targetId),{review:true});}
-  else openDetail('Review Unavailable',()=>empty('Review Unavailable','No currently actionable or retained historical record matches this reference.'),{review:true});
+ if(!data||!detailRoute)return;
+ const {kind,id}=detailRoute;const h=historyReference(id),active=activeReviewReference(id);
+ if(kind==='reviews'||kind==='workshops'){
+  if(kind==='workshops'&&id.startsWith('continue:')){const previous=data.reviews.find(r=>r.id===id.slice(9)&&r.mode==='workshop'&&r.status==='decided'&&!r.nextReviewId);history.replaceState(null,'',routeHref(current));detailRoute=null;selectedWorkshop='';if(previous)newWorkshopDialog(previous);return;}
+  const session=(data.workshopSessions||[]).find(w=>w.id===id);
+  const visual=data.reviews.find(r=>r.mode==='workshop'&&['pending','draft'].includes(r.status)&&(r.id===id||r.displayId===id));
+  if(session&&kind==='workshops'){selectedWorkshop=session.id;openDetail('Workshop',()=>{const w=(data.workshopSessions||[]).find(x=>x.id===session.id);return w?workshopChat(w):empty('Workshop Unavailable','No current conversation matches this reference.');},{workshop:true});return;}
+  if(visual){selectedWorkshop=visual.id;selectedReview=visual.id;openDetail('Workshop',()=>reviewContent(visual.id),{review:true,workshop:true,actionable:visual.id});return;}
+  if(active){selectedReview=active.targetId;openDetail('Review Details',()=>reviewContent(active.targetId),{review:true,actionable:active.targetId});return;}
+  if(h){selectedHistory=h.id;openDetail('Historical Review',()=>{const row=historyReference(h.id);return row?historyDetailView(row):empty('History Unavailable','No retained historical review matches this reference.');},{history:true});return;}
+  openDetail('Review Unavailable',()=>empty('Review Unavailable','No currently actionable or retained historical record matches this reference.'),{review:true});return;
  }
- if(current==='workshops'&&selectedWorkshop){const id=selectedWorkshop;if(id.startsWith('continue:')){const previous=data.reviews.find(r=>r.id===id.slice(9)&&r.mode==='workshop'&&r.status==='decided'&&!r.nextReviewId);history.replaceState(null,'',routeHref('workshops'));selectedWorkshop='';if(previous)newWorkshopDialog(previous);return;}
- openDetail('Workshop',()=>{const w=(data.workshopSessions||[]).find(x=>x.id===id);return w?workshopChat(w):data.reviews.some(r=>r.id===id&&r.mode==='workshop'&&['pending','draft'].includes(r.status))?reviewContent(id):empty('Workshop Unavailable','No current conversation or visual workshop matches this reference.');},{workshop:true});}
- if(current==='activity'&&selectedHistory){const row=historyReference(selectedHistory);openDetail('Historical Review',()=>row?historyDetailView(row):empty('History Unavailable','No retained historical review matches this reference.'),{history:true});}
+ if(kind==='activity'){openDetail('Historical Review',()=>{const row=historyReference(id);return row?historyDetailView(row):empty('History Unavailable','No retained historical review matches this reference.');},{history:true});return;}
+ if(kind==='projects'){projectDetail(id);return;}
+ if(kind==='issues'){
+  const target=(data.issues||[]).find(i=>i.id===id);
+  if(target){openDetail('Issue Details',()=>{const i=(data.issues||[]).find(x=>x.id===id),p=i&&project(i.projectId);return p&&i?issueCard(p,i):empty('Issue Unavailable','No current issue matches this reference.');});return;}
+  if(project(id)){openDetail('Project Issue Library',()=>el('div',{},issues(id)));return;}
+  openDetail('Issue Unavailable',()=>empty('Issue Unavailable','No current issue matches this reference.'));
+ }
 }
 function reviewDetail(r){
   const key='decision:'+r.id, d=dget(key), resolved=r.status==='decided';
@@ -486,15 +497,15 @@ function plannedCard(p,plan,all,form,rows,move){
  el("div",{class:"project-actions"},button("Edit Planned Batch",()=>planDialog(p,all,plan),{disabled:!online||plan.eligibleIssueIds.length<2}),button("Split Planned Batch",()=>dialog("Split Planned Batch",[el("p",{text:"Return these planned members to individual queue items. Existing approval and active work remain unchanged."})],"queue.plan_split",()=>({projectId:p.id,queueRevision:p.queueControl.revision,planId:plan.id}),"Split Planned Batch"),{disabled:!online}),
  button("Move Up",()=>move(first,first-1),{disabled:!online||first<=0}),button("Move Down",()=>move(first,end+1),{disabled:!online||first<0||end>=rows.length-1}),!p.queueControl.activeIssueId&&first===0?button("Start Planned Batch",()=>dialog("Start Planned Batch",[el("p",{text:"Select all members together as one worker and PM."})],"queue.start",()=>({projectId:p.id,issueId:plan.issueIds[0],queueRevision:p.queueControl.revision}),"Start"),{disabled:!online||!!plan.blockedReason}):null));
 }
-function issues(){
- const eligible=data.projects.filter(p=>p.identity);if(issueRoute){const target=(data.issues||[]).find(i=>i.id===issueRoute);issueProject=target?.projectId||issueRoute;issueRoute='';}if(!eligible.some(p=>p.id===issueProject))issueProject=eligible[0]?.id||'';
- const p=project(issueProject),q=p?.queueControl||{revision:0,autoImplementation:false,autoOrder:false},all=(data.issues||[]).filter(i=>i.projectId===issueProject),rows=all.filter(i=>i.queued&&i.status==='open').sort((a,b)=>a.position-b.position);
- const select=el('select',{'aria-label':'Issue Project',onChange:e=>{issueProject=e.target.value;render()}},eligible.map(x=>el('option',{value:x.id,text:x.name,selected:x.id===issueProject})));
+function issues(forProject=''){
+ const eligible=data.projects.filter(p=>p.identity);if(!eligible.some(p=>p.id===issueProject))issueProject=eligible[0]?.id||'';const chosen=forProject||issueProject;
+ const p=project(chosen),q=p?.queueControl||{revision:0,autoImplementation:false,autoOrder:false},all=(data.issues||[]).filter(i=>i.projectId===chosen),rows=all.filter(i=>i.queued&&i.status==='open').sort((a,b)=>a.position-b.position);
+ const select=el('select',{'aria-label':'Issue Project',onChange:e=>{if(forProject)page('issues',e.target.value);else{issueProject=e.target.value;render()}}},eligible.map(x=>el('option',{value:x.id,text:x.name,selected:x.id===chosen})));
  const form=el('form',{class:'queue-controls'},feedback());
  const plans=p?.batchAvailability?.plannedBatches||[];
  const unit=i=>i.plannedBatchId?rows.filter(x=>x.plannedBatchId===i.plannedBatchId).map(x=>x.id):[i.id];
  const move=(a,b)=>{if(a===b||a<0||b<0||b>=rows.length)return;const source=unit(rows[a]),target=unit(rows[b]);if(source.includes(rows[b].id))return;const ids=rows.map(x=>x.id).filter(id=>!source.includes(id));const at=ids.indexOf(target[0])+(b>a?target.length:0);ids.splice(at,0,...source);mutate('queue.order',{projectId:p.id,queueRevision:q.revision,issueIds:ids},form)};
- return [head('Issue Library','',button('Request Issue',()=>requestIssueDialog(issueProject),{kind:'primary',disabled:!online||!eligible.length})),
+ return [head('Issue Library','',button('Request Issue',()=>requestIssueDialog(chosen),{kind:'primary',disabled:!online||!eligible.length})),
  p?el('div',{class:'controls-bar'},select,p.identity?.provider==='github'?button('Adopt Existing Issue',()=>adoptIssueDialog(p),{disabled:!online||p.status==='shelved'||!!p.shelfRequested}):null,p.identity.provider==='github'&&!q.activeBatch&&p.batchAvailability?.available?button('Group Related Issues',()=>batchDialog(p,all,false),{disabled:!online}):null,p.batchAvailability?.plannedAvailable?button('Plan Related Issues',()=>planDialog(p,all),{disabled:!online}):null,p.identity.provider==='github'&&!p.batchAvailability?.available&&!p.batchAvailability?.plannedAvailable&&!q.activeBatch?el('span',{class:'row-meta',text:p.batchAvailability?.reason||'Batching Is Unavailable'}):null):empty('No Registered Projects','Register a stable project identity to request issues.',el('a',{href:'#projects'},'Projects')),
  p?el('div',{class:'summary-strip'},el('span',{class:'status '+(q.autoImplementation?'active':'waiting'),text:'Auto-Implementation: '+(q.autoImplementation?'On':'Off')}),el('span',{class:'status '+(q.autoOrder?'active':'waiting'),text:'Auto-Order: '+(q.autoOrder?'On':'Off')})):null,
  p&&all.some(i=>['draft','changes_requested'].includes(i.status))?section('Issue Draft Approval',all.filter(i=>['draft','changes_requested'].includes(i.status)).map(i=>issueCard(p,i))):null,
@@ -633,7 +644,7 @@ async function mutate(type,payload,form,{key='',close=false}={}){
       try{const j=await r.json();if(typeof j.error==='string')message=j.error.slice(0,220);}catch{}
       setFormFeedback(form,message);return;
     }
-    data=validateState(await r.json());problem='';online=true;if(key)dclear(key);if(close)$('dialog').close();if(type==='issue.delete_draft'&&selectedReview===payload.issueId){closeDetail();selectedReview='';history.replaceState(null,'',routeHref('reviews'));}if(type==='review.workshop_save')page('workshops','workshop:'+payload.draftId);if(type==='workshop.create')page('workshops',payload.sessionId);if(type==='issue.revise'&&current==='issues'&&data.issues?.some(i=>i.id===payload.issueId&&i.status==='draft'&&i.draftRevision===payload.draftRevision+1))page('reviews',payload.issueId);render();if(!redirectResolvedReview()&&detailState&&$('detail-layer').open)drawDetail();toast(type==='review.decide'||type==='review.workshop_decide'?'Preference recorded.':'Saved.');return true;
+    data=validateState(await r.json());problem='';online=true;if(key)dclear(key);if(close)$('dialog').close();if(type==='issue.delete_draft'&&(selectedReview===payload.issueId||detailRoute?.id===payload.issueId)){closeDetail();}if(type==='review.workshop_save')page('workshops','workshop:'+payload.draftId);if(type==='workshop.create')page('workshops',payload.sessionId);if(type==='issue.revise'&&data.issues?.some(i=>i.id===payload.issueId&&i.status==='draft'&&i.draftRevision===payload.draftRevision+1))page('reviews',payload.issueId);render({quiet:true});if(!redirectResolvedReview()&&detailState&&$('detail-layer').open)drawDetail();toast(type==='review.decide'||type==='review.workshop_decide'?'Preference recorded.':'Saved.');return true;
   }catch(e){
     setProblem(e.message||'Connection interrupted.');
     setFormFeedback(form,'Save could not be confirmed. Refresh before retrying; check whether the change already arrived.');
@@ -651,11 +662,11 @@ function drawDetail(){const d=$('detail-layer');if(!detailState)return;
  if(!d.open)d.showModal();$('detail-content').scrollTop=layerScroll;$('detail-close').focus({preventScroll:true});
 }
 function openDetail(title,content,options={}){
- detailOrigin=document.activeElement;restoreScroll=window.scrollY;layerScroll=0;detailState={title,content,...options};detailSuspended=false;drawDetail();
+ if(!detailState){detailOrigin=document.activeElement;restoreScroll=window.scrollY;}layerScroll=0;detailState={title,content,...options};detailSuspended=false;drawDetail();
 }
-function closeDetail({navigate=false}={}){const d=$('detail-layer'),review=detailState?.review,workshop=detailState?.workshop,historyLayer=detailState?.history;detailState=null;detailSuspended=false;if(d.open)d.close();$('detail-content').replaceChildren();
- if(review&&!navigate){selectedReview='';history.replaceState(null,'',routeHref('reviews'));}if(workshop&&!navigate){selectedWorkshop='';history.replaceState(null,'',routeHref('workshops'));}if(historyLayer&&!navigate){selectedHistory='';history.replaceState(null,'',routeHref('activity'));}
- if(!navigate){requestAnimationFrame(()=>{window.scrollTo(0,restoreScroll);if(detailOrigin?.isConnected)detailOrigin.focus({preventScroll:true});else {const id=detailOrigin?.closest('[data-project-id]')?.dataset.projectId;const next=id?[...document.querySelectorAll('article.project-card')].find(el=>el.dataset.projectId===id)?.querySelector('.project-title-button'):null;(next||$('main')).focus({preventScroll:true});}});}
+function closeDetail({navigate=false}={}){const d=$('detail-layer');detailState=null;detailSuspended=false;if(d.open)d.close();$('detail-content').replaceChildren();
+ if(!navigate){selectedReview='';selectedWorkshop='';selectedHistory='';detailRoute=null;history.replaceState(null,'',routeHref(current));
+ requestAnimationFrame(()=>{window.scrollTo(0,restoreScroll);if(detailOrigin?.isConnected)detailOrigin.focus({preventScroll:true});else {const id=detailOrigin?.closest('[data-project-id]')?.dataset.projectId;const next=id?[...document.querySelectorAll('article.project-card')].find(el=>el.dataset.projectId===id)?.querySelector('.project-title-button'):null;(next||$('main')).focus({preventScroll:true});}});}
 }
 function suspendDetail(){const d=$('detail-layer');if(d.open&&detailState){layerScroll=$('detail-content').scrollTop;detailSuspended=true;d.close();}}
 $('detail-close').addEventListener('click',()=>closeDetail());
@@ -710,7 +721,7 @@ try{setAccent(localStorage.getItem('workbench-accent')||'violet');}catch{setAcce
 $('accent').addEventListener('change',e=>setAccent(e.target.value));
 
 $('close-dialog').append(icon('close'));$('close-dialog').addEventListener('click',()=>{if(!busy)$('dialog').close()});$('dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-window.addEventListener('hashchange',()=>{const prev=current,wasReview=detailState?.review;const priorScroll=window.scrollY;closeDetail({navigate:true});parseRoute();if(prev!==current||!wasReview&&!selectedReview)render();if(prev!==current){window.scrollTo(0,0);$('main').focus({preventScroll:true});}else window.scrollTo(0,priorScroll);if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();});
+window.addEventListener('hashchange',()=>{const prev=current,hadDetail=!!detailState,origin=detailOrigin,originScroll=restoreScroll;const priorScroll=window.scrollY;closeDetail({navigate:true});parseRoute();if(prev!==current){render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}else window.scrollTo(0,priorScroll);if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();if(prev===current&&hadDetail){detailOrigin=origin;restoreScroll=originScroll;if(!detailState)requestAnimationFrame(()=>{window.scrollTo(0,originScroll);if(origin?.isConnected)origin.focus({preventScroll:true});});}});
 window.addEventListener('offline',()=>{setProblem('Network offline.');if(data&&!$('main').querySelector('.offline-banner'))$('main').prepend(offlineBanner());toast('Offline. Refresh when connected.',true);});
 parseRoute();nav();load({quiet:true}).then(()=>{if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();});
 setInterval(()=>{if(!document.hidden&&!busy)load({quiet:true});},8000);window.addEventListener('online',()=>load({quiet:true}));document.addEventListener('visibilitychange',()=>{if(!document.hidden)load({quiet:true})});

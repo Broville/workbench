@@ -8,6 +8,7 @@ struct DraftText:View{let bodyText:String;var body:some View{VStack(alignment:.l
 struct IssueLibraryDetail:View{
     @ObservedObject var m:WorkbenchStore
     let p:Project
+    var focusedIssueId:String?=nil
     @State var request=false
     @State var adopt=false
     @State var settings=false
@@ -24,6 +25,11 @@ struct IssueLibraryDetail:View{
     var canStart:Bool{p.queueControl?.activeIssueId==nil && p.status != "shelved" && p.shelfRequested != true && (p.worker==nil || ["succeeded","failed","cancelled"].contains(p.worker!.phase))}
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:16){
+            if let focusedIssueId{
+                if let issue=all.first(where:{$0.id==focusedIssueId}){
+                    Text(p.name).small();card(issue,index:rows.firstIndex(where:{$0.id==issue.id}))
+                }else{Text("Issue no longer available.").small()}
+            }else{
             HStack{VStack(alignment:.leading,spacing:4){Text("Issue Library").font(.system(size:27,weight:.semibold));Text(p.name).small()};Spacer();ButtonP(title:"Request Issue",icon:"plus",prominent:true,disabled:!m.writable){request=true}}
             if p.identity?.provider=="github"{ButtonP(title:"Adopt Existing Issue",disabled:!m.writable || p.status=="shelved" || p.shelfRequested==true){adopt=true}}
             HStack{Badge(value:"Auto-Implementation: "+((p.queueControl?.autoImplementation ?? false) ? "On":"Off"));Badge(value:"Auto-Order: "+((p.queueControl?.autoOrder ?? false) ? "On":"Off"));Spacer()}
@@ -47,6 +53,7 @@ struct IssueLibraryDetail:View{
             }
             ForEach(planned.filter{plan in !rows.contains{$0.plannedBatchId==plan.id}}){plan in planCard(plan)}
             if !rest.isEmpty{Text("Issue Records").font(.system(size:19,weight:.semibold));ForEach(rest){i in card(i)}}
+            }
         }.padding(24)
     }.sheet(isPresented:$request){IssueRequestSheet(m:m,projectId:p.id)}
      .sheet(isPresented:$adopt){AdoptIssueSheet(m:m,p:p)}
@@ -67,19 +74,19 @@ struct IssueLibraryDetail:View{
     func op(_ i:ManagedIssue,_ mode:String){operation=IssueOperation(id:i.id+"-"+mode,issue:i,mode:mode)}
     func card(_ i:ManagedIssue,index:Int?=nil)->some View{Card{VStack(alignment:.leading,spacing:10){
         HStack(alignment:.top){Text((index.map{String($0+1)+". "} ?? "")+i.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true);Spacer();Badge(value:m.issueLabel(i),tint:i.presentationStatus?.key=="blocked" ? P.red:i.presentationStatus?.key=="working" || i.status=="closed" ? P.green:P.accentText)}
-        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Text(w.working && !working ? m.projectReason(p):w.reason).small()};if let ci=w.ciLabel{Text(ci).caption()};if !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}}}
+        if let w=m.state.commandDeck?.progress?.first(where:{$0.id==i.id}){let working=w.working && m.projectActive(p);HStack{Text(w.working && !working ? m.projectReason(p):w.reason).small()};if let ci=w.ciLabel{Text(ci).caption()};if !w.summary.isEmpty && w.summary != w.reason{Text(w.summary).caption()};if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}.restoreDetailFocus(m,r)}}
         Text("Draft Revision "+String(i.draftRevision)).caption()
         if let r=m.state.intakes?.first(where:{$0.id==i.requestId}){Text(r.source.channel.capitalized+" · "+r.source.sourceId).caption()}
         if let r=i.retirement{Text("Retirement: "+r.reason).small();if let replacement=r.replacement{if let url=replacement.url{ButtonP(title:"Replacement: "+replacement.title){m.openURL(url)}}else{Text("Replacement: "+replacement.title).small()}};Text(i.status=="retired" ? "Not Planned · history retained":"Awaiting actual worker stop and provider verification; no new dispatch.").caption()}
         if i.adoption != nil{Text("Existing Issue · Receipt Only").caption()}
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
-        if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)};if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
+        if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)}.restoreDetailFocus(m,pm.id);if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
         if i.draftDeleteEligible==true{ButtonP(title:"Delete Draft",disabled:!m.writable){op(i,"delete-draft")}}
-        if i.status=="draft"{ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}}
+        if i.status=="draft"{ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}.restoreDetailFocus(m,i.id)}
         else if i.status=="changes_requested"{HStack{
             if i.adoption==nil{ButtonP(title:"Revise Draft",prominent:true,disabled:!m.writable){op(i,"revise")}}
-            ButtonP(title:"View Draft History"){m.selectHistory(i.id)}
+            ButtonP(title:"View Draft History"){m.selectHistory(i.id)}.restoreDetailFocus(m,i.id)
         }}
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
@@ -243,7 +250,7 @@ struct IssueRequestSheet:View{
         LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil).accessibilityLabel("Issue Request")
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{let channel=capture==nil ? "workbench":"capture";guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};if await m.write("intake.request",["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":files.map(\.id)]){m.selectIssues(projectId);dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{let channel=capture==nil ? "workbench":"capture";guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};if await m.write("intake.request",["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":files.map(\.id)]){dismiss()}}}}
     }}
 }
 struct QueueSettingsSheet:View{

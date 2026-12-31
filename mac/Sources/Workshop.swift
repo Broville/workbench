@@ -48,7 +48,7 @@ struct WorkshopDetail:View{
         LabelCaps(value:m.projectName(r.projectId)+" / Workshop")
         HStack{Text(r.title).font(.system(size:27,weight:.semibold));Spacer();Badge(value:r.status)}
         Text("Iteration "+String(r.iteration ?? 1)).caption();CopyMarkdown(value:visualMarkdown(r))
-        HStack{if let id=r.previousReviewId{ButtonP(title:"Previous Iteration"){m.selectReview(id)}};if let id=r.nextReviewId{ButtonP(title:"Next Iteration"){m.selectReview(id)}}else if ["pending","decided"].contains(r.status){ButtonP(title:"New Iteration",disabled: !m.writable){iteration=true}}}
+        HStack{if let id=r.previousReviewId{ButtonP(title:"Previous Iteration"){m.selectReview(id)}.restoreDetailFocus(m,id)};if let id=r.nextReviewId{ButtonP(title:"Next Iteration"){m.selectReview(id)}.restoreDetailFocus(m,id)}else if ["pending","decided"].contains(r.status){ButtonP(title:"New Iteration",disabled: !m.writable){iteration=true}}}
         if r.status=="draft"{draftEditor}
         else{
             NativeMarkdown(raw:r.description)
@@ -112,6 +112,7 @@ struct WorkshopChatDetail:View{
  @ObservedObject var m:WorkbenchStore
  let sessionId:String
  @State private var text=""
+ @State private var showNativeGuide=false
  @State private var agreed=false
  @State private var revisesIssue=""
  @State private var messageId=UUID().uuidString
@@ -125,15 +126,15 @@ struct WorkshopChatDetail:View{
     Text(m.projectName(w.projectId)+" · "+w.responseStatus).small()
     if let p=m.state.projects.first(where:{$0.id==w.projectId}){
       if p.guideAccess?.state=="external",let url=p.guideAccess?.url{ButtonP(title:"Development Field Guide"){m.openReviewURL(url)};Text((p.guideAccess?.coverage ?? []).map{$0.environment+" · "+$0.release+" ("+$0.status+")"}.joined(separator:" · ")).caption()}
-      else if p.guideAccess?.state=="native",let base=try? APIEndpoint(m.baseURL){ButtonP(title:"Development Field Guide"){if let u=URL(string:"/field-guide/index.html?project="+p.id,relativeTo:base.url){m.openURL(u.absoluteURL.absoluteString)}}}
+      else if p.guideAccess?.state=="native"{ButtonP(title:"Development Field Guide"){showNativeGuide=true}}
       else{Text(p.guideAccess?.reason ?? "Field Guide availability not verified.").caption()}
     }
     HStack{ButtonP(title:"Generate Issues",disabled:!m.writable || !w.available || w.generation != nil || w.newDecisions==0){Task{if await m.write("workshop.generate",["projectId":w.projectId,"sessionId":w.id,"expectedRevision":w.revision,"generationId":generationId]){generationId=UUID().uuidString}}};if w.generation != nil{Text("Awaiting Agent Draft Generation").caption()}}
     if let question=w.generationHistory.last?.clarification,!question.isEmpty{Text("Clarification Needed: "+question).small()}
-    ForEach(w.generated){g in ButtonP(title:"Open Issue Draft · "+(m.state.issues?.first(where:{$0.id==g.issueId})?.title ?? g.issueId)){m.selectReview(g.issueId)}}
+    ForEach(w.generated){g in ButtonP(title:"Open Issue Draft · "+(m.state.issues?.first(where:{$0.id==g.issueId})?.title ?? g.issueId)){m.selectReview(g.issueId)}.restoreDetailFocus(m,g.issueId)}
     ScrollView{VStack(alignment:.leading,spacing:12){ForEach(messages){msg in HStack{
        if msg.role=="owner"{Spacer(minLength:30)}
-       Card{VStack(alignment:.leading,spacing:8){Text((msg.role=="owner" ? "You":(msg.reporterLabel ?? "Agent"))+" · "+Stamp.display(msg.createdAt)).caption();NativeMarkdown(raw:msg.text);if msg.agreed==true{Text("Agreed Decision").caption()};PrivateAttachmentList(m:m,ids:msg.artifactIds);if let id=msg.reviewId{ButtonP(title:"Compare Visual Options"){m.selectWorkshop(id)}}}}
+       Card{VStack(alignment:.leading,spacing:8){Text((msg.role=="owner" ? "You":(msg.reporterLabel ?? "Agent"))+" · "+Stamp.display(msg.createdAt)).caption();NativeMarkdown(raw:msg.text);if msg.agreed==true{Text("Agreed Decision").caption()};PrivateAttachmentList(m:m,ids:msg.artifactIds);if let id=msg.reviewId{ButtonP(title:"Compare Visual Options"){m.selectWorkshop(id)}.restoreDetailFocus(m,id)}}}
        if msg.role != "owner"{Spacer(minLength:30)}
     }}}}.accessibilityLabel("Workshop Conversation")
     if w.available{
@@ -145,7 +146,7 @@ struct WorkshopChatDetail:View{
     }else{Text("Project source changed; the transcript is read-only.").caption()}
     Text(m.message).caption()
    }else{Text("Workshop unavailable")}
- }.padding(18)}
+ }.padding(18).sheet(isPresented:$showNativeGuide){if let w=session,let p=m.state.projects.first(where:{$0.id==w.projectId}){FieldGuideSheet(m:m,p:p)}}}
  func send(_ w:WorkshopSession)async{
     guard let attached=await m.upload(files,scope:UploadScope(projectId:w.projectId,kind:"workshop_message",sourceId:w.id+":"+messageId)),let latest=session else{return}
     var payload:[String:Any]=["projectId":latest.projectId,"sessionId":latest.id,"expectedRevision":latest.revision,"messageId":messageId,"text":text,"agreed":agreed,"artifactIds":attached.map(\.id)]
