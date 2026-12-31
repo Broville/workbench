@@ -31,6 +31,14 @@ test('batch split before execution requeues only requested members; changed memb
  s=act(s,'pm.publish',pm(s));let other='b'.repeat(40);s=(await lookup(s,s.issues[1],2,'changed-member',{prHead:other,checksHead:other})).state;assert.equal(s.pmReviews[0].status,'superseded');assert.throws(()=>act(s,'pm.decide',{projectId,issueId:a.id,id:s.pmReviews[0].id,revision:1,candidate:head,outcome:'approved'}));
 });
 
+test('ordinary multi-member source iteration retains first historic supersession and owner decision',async()=>{
+ let s=await fixture(),[a,b,c]=s.issues;s=(await report(s,batch(s,[a.id,b.id,c.id]))).state;s=act(s,'pm.publish',pm(s));const pmId=s.pmReviews[0].id;
+ s=act(s,'pm.decide',{projectId,issueId:a.id,id:pmId,revision:1,candidate:head,outcome:'approved'});const decision=structuredClone(s.pmReviews[0].decision),first='b'.repeat(40),later='c'.repeat(40);
+ for(const [idx,n] of [1,2,0].entries())s=(await lookup(s,s.issues[n],n+1,'first-changed-'+idx,{prHead:first,checksHead:first})).state;
+ assert.equal(s.pmReviews[0].priorStatus,'approved');assert.equal(s.pmReviews[0].supersededByHead,first);assert.deepEqual(s.pmReviews[0].decision,decision);
+ for(const [idx,n] of [0,1,2].entries())s=(await lookup(s,s.issues[n],n+1,'ordinary-later-'+idx,{prHead:later,checksHead:later})).state;
+ assert.ok(s.issues.every(i=>i.external.prHead===later));assert.equal(s.pmReviews[0].priorStatus,'approved');assert.equal(s.pmReviews[0].supersededByHead,first);assert.deepEqual(s.pmReviews[0].decision,decision);
+});
 test('authoritative eligibility excludes reviewed, stale, adopted, evidence-only and previously started scopes; explicit owner selection requeues untouched current root',async()=>{
  let s=await fixture(),[a,b,c]=s.issues;
  const availability=x=>presentState(x,now).projects.find(p=>p.id===projectId).batchAvailability;

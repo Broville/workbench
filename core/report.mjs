@@ -112,7 +112,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
     archiveContext={eventId:uuid(),digest:await hash(priorRecovery),previousVerified};
    }
   }
-  const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery,archiveContext}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid);
+  const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery,archiveContext}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
   if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);

@@ -425,7 +425,7 @@ function retirementReport(s,p,i,x,grant,now,uuid){
 }
 
 export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","ci.due","ci.health","ci.observe"].includes(type)}
-export function pipelineReport(s,payload,grant,now,uuid){
+export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=null}={}){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
  if(payload.type.startsWith("ci."))return ciReport(s,p,payload,grant,now,uuid);
@@ -510,7 +510,12 @@ export function pipelineReport(s,payload,grant,now,uuid){
  if(i.external?.receipt?.observedAt&&Date.parse(external.receipt.observedAt)<Date.parse(i.external.receipt.observedAt))fail("Stale provider receipt",409);
  if(i.status==="closed"&&external.state==="open")fail("Closed root cannot reopen through replay; new explicit request required",409);
  const b=queue(p).activeBatch,rootIssue=b?.issueIds.includes(i.id)&&s.issues.find(a=>a.id===b.rootIssueId);
- if(rootIssue&&rootIssue.id!==i.id&&rootIssue.pm){const r=s.pmReviews?.find(v=>v.id===rootIssue.pm.id),member=r?.batchIssues?.find(v=>v.issueId===i.id);if(!member||external.prUrl!==r.source.prUrl)fail("Batch member must retain designated PR",409);if(external.prHead!==r.candidate){r.priorStatus=r.status;r.status="superseded";r.supersededByHead=external.prHead;rootIssue.pm.status="superseded";}}
+ const selectedReview=s.pmReviews?.find(v=>v.id===(rootIssue??i).pm?.id);
+ // An exact configured maintenance attempt must not observe a different
+ // reconciliation or a rollback after supersession. Ordinary iteration may
+ // continue observing genuine provider heads without rewriting old history.
+ if(maintenanceRecovery?.projectId===p.id&&maintenanceRecovery.sourceUrl===p.sourceUrl&&queue(p).activeIssueId===(rootIssue??i).id&&selectedReview?.source?.provider==="github"&&selectedReview.source.prUrl===maintenanceRecovery.prUrl&&selectedReview.candidate===maintenanceRecovery.priorCandidate&&external.prHead!==maintenanceRecovery.candidate&&(external.prHead!==selectedReview.candidate||selectedReview.status==="superseded"))fail("Conflicting superseded PM source head; reconcile exact maintenance lineage",409);
+ if(rootIssue&&rootIssue.id!==i.id&&rootIssue.pm){const r=s.pmReviews?.find(v=>v.id===rootIssue.pm.id),member=r?.batchIssues?.find(v=>v.issueId===i.id);if(!member||external.prUrl!==r.source.prUrl)fail("Batch member must retain designated PR",409);invalidatePMForSource(s,rootIssue,external);}
  invalidatePMForSource(s,i,external);
  const first=!i.external;i.external=external;i.updatedAt=now;if(i.attempt)i.attempt.outcome="verified";
  i.status=external.state;
