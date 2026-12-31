@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 import AppKit
 
-enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",workshops="Workshops",activity="Activity",capture="Capture"
+enum Section:String,CaseIterable,Identifiable {case today="Command Deck",projects="Projects",issues="Issue Library",reviews="Review Studio",workshops="Workshop",activity="Activity",capture="Capture"
     var id:String{rawValue}
     // Capture remains a legacy route alias, never a navigation destination.
     static var allCases:[Section]{[.today,.projects,.issues,.reviews,.workshops,.activity]}

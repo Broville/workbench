@@ -62,6 +62,7 @@ import UniformTypeIdentifiers
 @MainActor func coreTests(){
     nativeUpdateCoreTests()
     verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
+    verify(Section.workshops.rawValue=="Workshop","Native singular Workshop navigation")
     for name in Section.allCases.map(\.navAsset)+["action-save","action-edit","action-archive","action-restore","action-request-issue","action-delete","action-notes","action-download","action-paperclip"]{
         guard let url=Bundle.main.url(forResource:name,withExtension:"png"),let data=try? Data(contentsOf:url),let bitmap=NSBitmapImageRep(data:data),let mark=NavigationRaster.asset(name) else{fatalError("Missing native navigation raster "+name)}
         verify(!mark.isTemplate,"Native navigation raster is not accent-tinted: "+name)
@@ -479,6 +480,8 @@ import UniformTypeIdentifiers
             verify(standalone?.projectId==p.id && standalone?.status=="Awaiting Visual Direction" && standalone?.isConversation==false && m.workshopRows.first?.id==n.id,"Native unified workshop list retains newest legitimate standalone visual session")
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
             verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
+            verify(m.state.workshopProvider?.configured == false && m.state.workshopProvider?.liveAvailable == false,"native unconfigured Workshop provider has no Live mode")
+            if let req=try? m.client().workshopRequest(["live"],payload:["requestId":"fictional"]){verify(req.value(forHTTPHeaderField:"Origin")==m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/")),"native Live request binds exact owner origin")}else{verify(false,"native Live request origin")}
             verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
             m.changeSection(.workshops);m.selectReview(review.id)
             if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .workshops && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native decided visual history opens exact read-only detail over Workshops")}else{verify(false,"native historical detail available")}

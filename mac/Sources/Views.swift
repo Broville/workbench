@@ -63,7 +63,7 @@ struct RootView:View {
         case .today:TodayDetail(m:m)
         case .projects:EmptyPanel(icon:"folder",title:"Choose A Project",detail:"Select a project to open its details and controls.")
         case .reviews:EmptyPanel(icon:"rectangle.on.rectangle",title:"Review Studio",detail:"Select a review to open its exact details and decisions.")
-        case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshops",detail:"Select a project conversation to open its transcript.")
+        case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshop",detail:"Select a project conversation to open its transcript.")
         case .activity:EmptyPanel(icon:"waveform.path.ecg",title:"Activity",detail:"Select a history record or activity event to open its retained details.")
         case .capture:TodayDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
@@ -621,6 +621,11 @@ struct WorkbenchSettingsSheet:View{
             Picker("Accent",selection:$selectedAccent){ForEach(["violet","blue","sage","amber"],id:\.self){Text($0.capitalized).tag($0)}}
             ButtonP(title:"Connection",icon:"gearshape"){connection=true}
             if let u=URL(string:m.baseURL),u.host?.hasSuffix(".chatgpt.site")==true{ButtonP(title:"Agent Access"){m.openURL(m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+"/site-agent-access.html")}}
+            Text("Workshop Provider").font(.headline)
+            Text(m.state.workshopProvider?.configured == true ? "Ollama Cloud Configured" : "No Live Provider Configured").small()
+            if let provider=m.state.workshopProvider,provider.configured{Text("Configured Model: "+(provider.model ?? "Unavailable")).caption()}
+            Text("Configure or revoke WORKSHOP_OLLAMA_API_KEY through authorized secure host settings and WORKSHOP_OLLAMA_MODEL as the model. Never paste credentials into chat.").caption()
+            Text("Codex unavailable: "+(m.state.workshopProvider?.codex.reason ?? "No verified eligible authorization path is connected.")).caption()
             Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}
             if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder)
                 ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder])}}

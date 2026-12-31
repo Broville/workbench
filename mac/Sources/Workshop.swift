@@ -102,10 +102,12 @@ struct WorkshopSessionCreate:View{
  @State private var project=""
  @State private var title=""
  @State private var sessionId=UUID().uuidString
+ @State private var mode="inbox"
  var body:some View{SheetShell(title:"New Workshop",help:"Choose the project for this persistent conversation. No issue is created."){
     Picker("Project",selection:$project){Text("Choose A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){Text($0.name).tag($0.id)}}
     TextField("Title",text:$title)
-    HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Start Workshop",prominent:true,disabled:!m.writable || title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || project.isEmpty){Task{if await m.write("workshop.create",["projectId":project,"sessionId":sessionId,"title":title]){m.selectWorkshop(sessionId);dismiss()}}}}
+    if m.state.workshopProvider?.configured == true{Picker("Workshop Mode",selection:$mode){Text("Inbox").tag("inbox");Text("Live").tag("live")};Text("Live sends necessary conversation text to Ollama Cloud. Private attachment bytes are not sent.").caption()}
+    HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Start Workshop",prominent:true,disabled:!m.writable || title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || project.isEmpty){Task{var payload:[String:Any]=["projectId":project,"sessionId":sessionId,"title":title];if m.state.workshopProvider?.configured == true{payload["mode"]=mode};if await m.write("workshop.create",payload){m.selectWorkshop(sessionId);dismiss()}}}}
  }}
 }
 struct WorkshopChatDetail:View{
@@ -117,6 +119,10 @@ struct WorkshopChatDetail:View{
  @State private var revisesIssue=""
  @State private var messageId=UUID().uuidString
  @State private var generationId=UUID().uuidString
+ @State private var liveRequest:String?=nil
+ @State private var liveText=""
+ @State private var liveNotice=""
+ @State private var liveStarted=false
  @StateObject private var files=NativeAttachmentDraft()
  var session:WorkshopSession?{m.state.workshopSessions?.first{$0.id==sessionId}}
  var messages:[WorkshopMessage]{(m.state.workshopMessages ?? []).filter{$0.sessionId==sessionId && $0.projectId==session?.projectId}.sorted{$0.sequence<$1.sequence}}
@@ -124,6 +130,7 @@ struct WorkshopChatDetail:View{
    if let w=session{
     Text(w.title).font(.title2.bold())
     Text(m.projectName(w.projectId)+" · "+w.responseStatus).small()
+    liveControls(w)
     if let p=m.state.projects.first(where:{$0.id==w.projectId}){
       if p.guideAccess?.state=="external",let url=p.guideAccess?.url{ButtonP(title:"Development Field Guide"){m.openReviewURL(url)};Text((p.guideAccess?.coverage ?? []).map{$0.environment+" · "+$0.release+" ("+$0.status+")"}.joined(separator:" · ")).caption()}
       else if p.guideAccess?.state=="native"{ButtonP(title:"Development Field Guide"){showNativeGuide=true}}
@@ -136,22 +143,43 @@ struct WorkshopChatDetail:View{
        if msg.role=="owner"{Spacer(minLength:30)}
        Card{VStack(alignment:.leading,spacing:8){Text((msg.role=="owner" ? "You":(msg.reporterLabel ?? "Agent"))+" · "+Stamp.display(msg.createdAt)).caption();NativeMarkdown(raw:msg.text);if msg.agreed==true{Text("Agreed Decision").caption()};PrivateAttachmentList(m:m,ids:msg.artifactIds);if let id=msg.reviewId{ButtonP(title:"Compare Visual Options"){m.selectWorkshop(id)}.restoreDetailFocus(m,id)}}}
        if msg.role != "owner"{Spacer(minLength:30)}
-    }}}}.accessibilityLabel("Workshop Conversation")
+    }};if !liveText.isEmpty{Card{VStack(alignment:.leading){Text("Ollama · Streaming").caption();Text(liveText).small()}}}}}.accessibilityLabel("Workshop Conversation")
     if w.available{
       TextEditor(text:$text).frame(minHeight:80,maxHeight:130).accessibilityLabel("Message")
       Toggle("This Message Records An Agreed Decision",isOn:$agreed)
       if !w.generated.isEmpty{Picker("Related Prior Draft (Optional)",selection:$revisesIssue){Text("New Decision").tag("");ForEach(Array(Set(w.generated.map(\.issueId))).sorted(),id:\.self){i in Text(m.state.issues?.first(where:{$0.id==i})?.title ?? i).tag(i)}}}
       NativeAttachmentPicker(m:m,draft:files,title:"Private Attachments (Optional)")
-      HStack{Spacer();Button{Task{await send(w)}}label:{HStack{if let image=WorkbenchBrandMark.asset("workshop-send"){Image(nsImage:image).resizable().frame(width:18,height:18)};Text("Send")}}.buttonStyle(.borderedProminent).accessibilityLabel("Send Message").disabled(!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
+      HStack{Spacer();Button{Task{await send(w)}}label:{HStack{if let image=WorkbenchBrandMark.asset("workshop-send"){Image(nsImage:image).resizable().frame(width:18,height:18)};Text("Send")}}.buttonStyle(.borderedProminent).accessibilityLabel("Send Message").disabled(!m.writable || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (w.mode == "live" && (liveRequest != nil || w.liveResponse?.status == "streaming" || m.state.workshopProvider?.liveAvailable != true)))}
     }else{Text("Project source changed; the transcript is read-only.").caption()}
     Text(m.message).caption()
    }else{Text("Workshop unavailable")}
  }.padding(18).sheet(isPresented:$showNativeGuide){if let w=session,let p=m.state.projects.first(where:{$0.id==w.projectId}){FieldGuideSheet(m:m,p:p)}}}
+ @ViewBuilder func liveControls(_ w:WorkshopSession)->some View{
+    if w.mode == "live"{
+      Text(m.state.workshopProvider?.liveAvailable == true ? "Live · "+(m.state.workshopProvider?.model ?? "Ollama Cloud") : "Live Provider Disconnected · Configure The Workshop Provider In Settings").caption()
+      if liveRequest != nil || w.liveResponse?.status == "streaming"{Text("Waiting For Live Reply…").caption()}
+      if liveStarted || w.liveResponse?.status == "streaming"{ButtonP(title:"Stop Live Reply"){Task{await stopLive(w)}}}
+      if liveRequest == nil && w.liveResponse?.status != "streaming" && m.state.workshopProvider?.liveAvailable == true,let last=messages.last(where:{$0.role=="owner" && $0.sequence>(w.repliedThrough ?? 0)}){ButtonP(title:"Retry Live Reply"){Task{await startLive(w,messageId:String(last.id.dropFirst(w.id.count+1)))}}}
+      if !liveNotice.isEmpty{Text(liveNotice).caption()}else if let reason=w.liveResponse?.reason{Text(reason).caption()}
+    }
+ }
  func send(_ w:WorkshopSession)async{
     guard let attached=await m.upload(files,scope:UploadScope(projectId:w.projectId,kind:"workshop_message",sourceId:w.id+":"+messageId)),let latest=session else{return}
     var payload:[String:Any]=["projectId":latest.projectId,"sessionId":latest.id,"expectedRevision":latest.revision,"messageId":messageId,"text":text,"agreed":agreed,"artifactIds":attached.map(\.id)]
     if !revisesIssue.isEmpty{payload["revisesIssueId"]=revisesIssue}
-    if await m.write("workshop.message",payload){text="";agreed=false;revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave()}
+    if await m.write("workshop.message",payload){let sent=messageId;text="";agreed=false;revisesIssue="";messageId=UUID().uuidString;files.resetAfterSave();if latest.mode=="live",let fresh=session{await startLive(fresh,messageId:sent)}}
+ }
+ @MainActor func startLive(_ w:WorkshopSession,messageId:String)async{
+    guard liveRequest==nil,w.liveResponse?.status != "streaming",m.state.workshopProvider?.liveAvailable == true else{return}
+    let request=UUID().uuidString;liveRequest=request;liveText="";liveNotice="";liveStarted=false
+    do{try await m.client().workshopLive(["projectId":w.projectId,"sessionId":w.id,"expectedRevision":w.revision,"requestId":request,"messageId":messageId]){event in
+       if event.type=="started"{liveStarted=true};if event.type=="delta"{liveText+=event.text ?? ""};if event.type=="error"{liveNotice=event.message ?? "Live reply unavailable."}
+    }}catch{liveNotice=error.localizedDescription}
+    liveRequest=nil;liveStarted=false;liveText="";await m.refresh()
+ }
+ @MainActor func stopLive(_ w:WorkshopSession)async{
+    guard let request=liveRequest ?? w.liveResponse?.requestId else{return}
+    do{try await m.client().workshopCancel(["projectId":w.projectId,"sessionId":w.id,"requestId":request]);liveNotice="Live reply interrupted. No partial assistant message retained.";await m.refresh()}catch{liveNotice=error.localizedDescription}
  }
 }
 
