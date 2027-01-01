@@ -23,20 +23,20 @@ function fixture(){
  let lastRepo='1234';
  const fetcher=async(url,init)=>{
   const u=new URL(url),path=u.pathname,auth=new Headers(init.headers).get('authorization'),method=init.method;
-  assert.equal(u.origin,'https://api.github.com');assert.equal(init.redirect,'error');calls.push({path,method,authenticated:!!auth,token:auth?.startsWith('Bearer fixture_token_')?auth:null});
+  assert.equal(u.origin,'https://api.github.com');assert.equal(init.redirect,'error');calls.push({path,method,authenticated:!!auth,token:auth?.startsWith('Bearer ghs_fixture_token_')?auth:null});
   if(path.startsWith('/app-manifests/')){assert.equal(method,'POST');assert.equal(auth,null);const a=apps.get(path.split('/')[2]);return a?j(a,201):j({},404)}
   if(path==='/app'||path.startsWith('/app/installations/')||path.endsWith('/installation')){
    if(!auth?.startsWith('Bearer '))return j({},401);
    const bits=auth.slice(7).split('.');assert.equal(bits.length,3);assert.ok(verify('RSA-SHA256',Buffer.from(bits.slice(0,2).join('.')),kp.publicKey,Buffer.from(bits[2],'base64url')));
    const data=JSON.parse(Buffer.from(bits[1],'base64url'));const a=[...apps.values()].find(a=>String(a.id)===data.iss);assert.ok(a);
    if(path==='/app')return j(a);
-   if(path.endsWith('/access_tokens')){assert.equal(method,'POST');assert.deepEqual(JSON.parse(init.body).permissions,githubPermissions);assert.equal(JSON.parse(init.body).repository_ids.length,1);const id=JSON.parse(init.body).repository_ids[0];tokenNumber++;return j({token:'fixture_token_'+String(tokenNumber).padStart(16,'0'),expires_at:new Date(t+3600000).toISOString(),permissions:githubPermissions,repositories:[{id}]},201)}
+   if(path.endsWith('/access_tokens')){assert.equal(method,'POST');assert.deepEqual(JSON.parse(init.body).permissions,githubPermissions);assert.equal(JSON.parse(init.body).repository_ids.length,1);const id=JSON.parse(init.body).repository_ids[0];tokenNumber++;return j({token:'ghs_fixture_token_'+String(tokenNumber).padStart(16,'0')+(tokenNumber%2===0?'.'+('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_-'.repeat(20))+'.fictional_signature':''),expires_at:new Date(t+3600000).toISOString(),permissions:githubPermissions,repositories:[{id}]},201)}
    if(a.owner.login==='beta'&&pendingBeta||a.owner.login==='alpha'&&denyAlpha)return j({},404);
    return j(inst(a,a.owner.login==='alpha'?'all':'selected'));
   }
   const m=path.match(/^\/repos\/([^/]+)\/([^/]+)(.*)$/);assert.ok(m);const [,owner,repo,suffix]=m;
   const id=repo==='future'?'2345':owner==='public'?'3456':'1234';lastRepo=id;
-  if(owner==='alpha')assert.ok(auth?.startsWith('Bearer fixture_token_'),'configured repo must never downgrade');
+  if(owner==='alpha')assert.ok(auth?.startsWith('Bearer ghs_fixture_token_'),'configured repo must never downgrade');
   if(owner==='public')assert.ok(auth===null||auth==='Bearer legacy-fictional','legacy explicit auth or anonymous');
   if(failRead&&failRead.path===suffix){const x=failRead;failRead=null;return j({},x.status,x.headers??{})}
   const {raw,blob}=records(id);if(!suffix)return j({id:Number(id)});

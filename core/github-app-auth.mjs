@@ -58,7 +58,7 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   const jwt=await appJWT(app,clock()),v=installation(await api('/repos/'+repo.owner+'/'+repo.repo+'/installation',{jwt}),app);
   if(v.id!==app.installationId)fail('Repository outside the connected GitHub installation',403);
   const r=await api('/app/installations/'+v.id+'/access_tokens',{jwt,method:'POST',body:{repository_ids:[repo.id],permissions:allowed}}),expires=Date.parse(r.expires_at);
-  if(typeof r.token!=='string'||r.token.length<20||r.token.length>512||!/^[A-Za-z0-9_]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
+  if(typeof r.token!=='string'||r.token.length<20||r.token.length>8192||!/^ghs_[A-Za-z0-9_.-]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
   return {token:r.token,expires};
  }
  return {conversion,verifyInstall,verifyAccountInstall,token};
