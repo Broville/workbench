@@ -1,3 +1,4 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import test from "node:test";import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";import {applyReport} from "../core/report.mjs";import {presentState} from "../core/status.mjs";
 import {prepareRelease} from "../scripts/release-preflight.mjs";
@@ -11,7 +12,7 @@ const publication={siteProjectId:site.projectId,canonicalReleaseSha:main,canonic
 const verification={siteProjectId:site.projectId,siteOrigin:site.origin,versionId:publication.versionId,deploymentId:publication.deploymentId,siteSourceSha:newSite,canonicalReleaseSha:main,canonicalTree:tree,healthy:true,ownerOnly:true,aclRevision:1,dataPreserved:true,rollbackVersionId:site.priorVersionId,evidenceUrl:e};
 function fixture(){
  let s=demoState(),seq=0;s.reviews=[];s.projects[0].identity={provider:"github",externalId:"101"};s.projects[0].sourceUrl=repo;
- const act=(type,payload)=>{s=applyAction(s,{revision:s.revision,type,payload},{now:at(++seq)});return s};
+ const act=(type,payload)=>{s=fixtureAction(s,{revision:s.revision,type,payload},{now:at(++seq)});return s};
  act("intake.request",{projectId:pid,channel:"chat",sourceId:"release-fixture",text:"Synthetic exact release"});let i=s.issues[0];
  act("issue.approve",{projectId:pid,issueId:i.id,draftRevision:1,title:i.title,body:i.body});i=s.issues[0];
  const marker="<!-- workbench-request:"+i.id+" -->",receipt={provider:"github",repositoryId:"101",externalId:"999",number:1,url:repo+"/issues/1",state:"open",title:i.approval.title,body:i.approval.body+"\n\n"+marker,marker,matches:1,evidenceUrl:e,prUrl:pr,prNumber:4,prHead:head,prIssueId:"999",checksUrl:pr+"/checks",checksHead:head};

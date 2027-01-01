@@ -1,3 +1,4 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
@@ -5,7 +6,7 @@ import {applyReport} from "../core/report.mjs";
 import {evidenceCandidate} from "../core/pm-review.mjs";
 import {commandDeck} from "../core/command-deck.mjs";
 const now="2026-06-01T00:00:00.000Z",source="https://github.com/example/atlas",head="a".repeat(40),proof="https://example.test/fictional-audit";
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now});
 const grant={id:"audit-fixture",label:"Fictional Auditor",projects:["atlas"],types:["issue.adapter","worker.lifecycle","pm.showcase","pm.observe","pm.merge_scope","pm.evidence_scope"],workstreams:[]};
 const send=async(s,p)=>applyReport(s,{observedAt:now,...p},grant,{now});
 const mode="Work Mode: Evidence Only (No Repository Changes)";

@@ -2,7 +2,7 @@ import {APIError} from "./state.mjs";
 const fail=m=>{throw new APIError(m,409)};
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function draftPurgeEligible(p,i,streams=[]){
- return !!p&&!!i&&i.projectId===p.id&&["draft","changes_requested"].includes(i.status)&&!i.approval&&!i.external&&!i.attempt&&!i.adoption&&!i.legacyReconcileOnly&&!i.queued&&!i.queuePending&&!i.selection&&!i.selectedAt&&!i.batchRootId&&!i.plannedBatchId&&!i.pm&&!i.release&&!i.retirement&&p.queueControl?.activeIssueId!==i.id&&!p.queueControl?.activeBatch?.issueIds?.includes(i.id)&&!p.queueControl?.plannedBatches?.some(v=>v.issueIds.includes(i.id))&&p.worker?.taskId!==i.id&&!streams.some(w=>w.id==="issue:"+i.id)&&eq(i.target,{identity:p.identity,sourceUrl:p.sourceUrl});
+ return !!p&&!!i&&i.projectId===p.id&&["draft","changes_requested","duplicate_pending","duplicate_match"].includes(i.status)&&!i.approval&&!i.external&&!i.attempt&&!i.adoption&&!i.legacyReconcileOnly&&!i.queued&&!i.queuePending&&!i.selection&&!i.selectedAt&&!i.batchRootId&&!i.plannedBatchId&&!i.pm&&!i.release&&!i.retirement&&p.queueControl?.activeIssueId!==i.id&&!p.queueControl?.activeBatch?.issueIds?.includes(i.id)&&!p.queueControl?.plannedBatches?.some(v=>v.issueIds.includes(i.id))&&p.worker?.taskId!==i.id&&!streams.some(w=>w.id==="issue:"+i.id)&&eq(i.target,{identity:p.identity,sourceUrl:p.sourceUrl});
 }
 // Keep only non-content exact replay/identity metadata. The owner is deleting a
 // draft, not a provider issue, attachment, note, independent workshop, or sibling.

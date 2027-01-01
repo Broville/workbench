@@ -1,3 +1,4 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import {SqlStore,actionSelectors,reportSelectors} from "../server/store.mjs";
 import {createWorker} from "../server/worker.mjs";
 const now="2026-12-29T17:00:00.000Z",source="https://github.com/example/retirement",pId="atlas",head="a".repeat(40);
 const grant={id:"fictional",label:"Synthetic only",projects:[pId],types:["issue.adapter","worker.lifecycle","pm.showcase","pm.merge_scope","issue.batch"],workstreams:[]};
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now});
 const report=(s,p)=>applyReport(s,{observedAt:now,projectId:pId,...p},grant,{now});
 const selected=s=>s.projects[0].queueControl.activeIssueId;
 const issue=(s,id)=>s.issues.find(x=>x.id===id);

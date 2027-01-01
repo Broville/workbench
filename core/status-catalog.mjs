@@ -71,6 +71,9 @@ export function issueStatus(s,i,now){
  const p=by(s.projects,i.projectId),q=p?.queueControl||{},root=i.batchRootId||i.id;
  if(i.status==="closed"){if(q.activeIssueId===i.id&&q.activeBatch&&(q.activeBatch.issueIds||[]).some(id=>by(s.issues,id)?.status!=="closed"))return selectedStatus(s,p,now)||view("verifying","Remaining batch member closure required");return view("closed","Required verified closure recorded");}
  if(i.status==="retired"||i.status==="superseded")return view("canceled","Ended without delivery; history retained");
+ if(i.status==="duplicate_pending")return view(i.duplicatePreflight?.draft?.outcome==="unavailable"||i.duplicatePreflight?.draft?.outcome==="ambiguous"?"blocked":"verifying",i.duplicatePreflight?.draft?.reason||"Repository duplicate check required before draft review");
+ if(i.status==="duplicate_match")return view("on_hold","Existing matching provider issue; use existing tracking or receipt-only Import Issue");
+ if(i.status==="approved"&&["match","ambiguous","unavailable"].includes(i.duplicatePreflight?.create?.outcome))return view("blocked",i.duplicatePreflight.create.reason);
  if(i.status==="draft")return view("needs_review","Issue Draft Approval");
  if(i.status==="adoption_pending"||i.status==="verification_pending")return view("verifying","Exact provider receipt required");
  if(i.status==="approved"||i.status==="changes_requested")return view("queued","Awaiting provider or draft revision");

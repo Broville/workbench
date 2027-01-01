@@ -1,3 +1,4 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +13,7 @@ import {AttachmentStore} from "../server/attachments.mjs";
 import {sha256} from "../core/attachment-validation.mjs";
 const now="2026-06-01T00:00:00.000Z",head="1".repeat(40),head2="2".repeat(40),head3="3".repeat(40);
 const grant={id:"fixture-agent",label:"Fictional Agent",projects:["atlas"],types:["pm.showcase","question.request","pm.merge_scope","pm.observe","question.observe","issue.adapter"],workstreams:[]};
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now});
 const base=()=>{const s=demoState();s.projects[0].identity={provider:"github",externalId:"101"};s.projects[0].sourceUrl="https://github.com/example/atlas";return s};
 function root(){let s=base();s=act(s,"intake.request",{projectId:"atlas",channel:"chat",sourceId:"fixture-intake",text:"Synthetic task"});const i=s.issues[0];s=act(s,"issue.approve",{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body:i.body});return s}
 const receipt=(i,h=head,pr=4,at=now)=>({provider:"github",repositoryId:"101",externalId:"999",number:1,url:"https://github.com/example/atlas/issues/1",state:"open",title:i.approval.title,body:i.approval.body+"\n\n<!-- workbench-request:"+i.id+" -->",marker:"<!-- workbench-request:"+i.id+" -->",observedAt:at,evidenceUrl:"https://github.com/example/atlas/issues/1",prUrl:"https://github.com/example/atlas/pull/"+pr,prNumber:pr,prHead:h,prIssueId:"999",checksUrl:"https://github.com/example/atlas/pull/"+pr+"/checks",checksHead:h,matches:1});
@@ -40,7 +41,7 @@ test("usable Showcase requires selected source, exact current head, verified evi
 test("scoped reporter publishes question and PM, never owner decision or reader leakage; duplicate report id and source attachment checks",async()=>{
  let s=await selected();const db=new LocalDatabase(":memory:");db.seedLegacy(base());const store=new SqlStore(db);await store.migrate();
  // Exercise actual structured storage and authenticated routes with initial project/source records.
- let legacy=await store.readSnapshot();const mutate=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=applyAction(before,{...a,revision:before.revision},{now});assert.ok(await store.commit(before,next));return store.readSnapshot()};
+ let legacy=await store.readSnapshot();const mutate=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=fixtureAction(before,{...a,revision:before.revision},{now});assert.ok(await store.commit(before,next));return store.readSnapshot()};
  legacy=await mutate("intake.request",{projectId:"atlas",channel:"chat",sourceId:"store-root",text:"Fixture"});let i=legacy.issues[0];legacy=await mutate("issue.approve",{projectId:"atlas",issueId:i.id,draftRevision:1,title:i.title,body:i.body});
  const reportAction=async(input)=>{const before=await store.readMutation(reportSelectors(input,grant)),a=await applyReport(before,input,grant,{now});if(a.state!==before)assert.ok(await store.commit(before,a.state));return a};
  await reportAction(lookup(legacy));legacy=await store.readSnapshot();legacy=await mutate("queue.start",{projectId:"atlas",issueId:i.id,queueRevision:legacy.projects[0].queueControl.revision});
@@ -101,7 +102,7 @@ test("new code-bearing worker cannot publish an owner PM card without its exact 
 
 test("5 MiB PM evidence aggregate counts actual sealed text and raster bytes across sets, survives SQLite and refuses extra feedback",async()=>{
  const limit=5*1024*1024,db=new LocalDatabase(":memory:");db.seedLegacy(base());const store=new SqlStore(db),attachments=new AttachmentStore(db);await store.migrate();
- const mutate=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=applyAction(before,{...a,revision:before.revision},{now});assert.ok(await store.commit(before,next));return store.readSnapshot()};
+ const mutate=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=fixtureAction(before,{...a,revision:before.revision},{now});assert.ok(await store.commit(before,next));return store.readSnapshot()};
  let s=await mutate("intake.request",{projectId:"atlas",channel:"chat",sourceId:"capacity-root",text:"Fixture"});const issue=s.issues[0];s=await mutate("issue.approve",{projectId:"atlas",issueId:issue.id,draftRevision:1,title:issue.title,body:issue.body});
  const input=lookup(s),state=await store.readMutation(reportSelectors(input,grant)),result=await applyReport(state,input,grant,{now});assert.ok(await store.commit(state,result.state));s=await store.readSnapshot();s=await mutate("queue.start",{projectId:"atlas",issueId:issue.id,queueRevision:s.projects[0].queueControl.revision});
  // Use a real known-good repository fixture JPEG instead of an invented manifest.
@@ -111,7 +112,7 @@ test("5 MiB PM evidence aggregate counts actual sealed text and raster bytes acr
  const img=await seal("pm-big-image","pm_showcase",image,"image/jpeg","actual.jpg"),raw=Buffer.alloc(limit-image.length,97),txt=await seal("pm-big-text","pm_showcase",raw,"text/plain","exact.txt"),extra=await seal("pm-extra","pm_showcase",Buffer.from("b"),"text/plain","extra.txt");
  const feedback=await seal("pm-extra-feedback","pm_feedback",Buffer.from("x"),"text/plain","feedback.txt");
  let full=await store.readSnapshot();assert.throws(()=>act(full,"pm.publish",payload(full,1,head,{artifactIds:[img,txt,extra]})),/5 MiB/);
- const action={type:"pm.publish",payload:payload(full,1,head,{artifactIds:[img,txt]})},before=await store.readMutation(actionSelectors(action)),after=applyAction(before,{...action,revision:before.revision},{now});assert.ok(await store.commit(before,after));
+ const action={type:"pm.publish",payload:payload(full,1,head,{artifactIds:[img,txt]})},before=await store.readMutation(actionSelectors(action)),after=fixtureAction(before,{...action,revision:before.revision},{now});assert.ok(await store.commit(before,after));
  full=await store.readSnapshot();const pm=full.pmReviews[0];assert.equal(pm.evidenceBudget.totalBytes,limit);assert.ok(Buffer.byteLength(JSON.stringify(pm))<65536);assert.deepEqual(Buffer.from((await attachments.readArtifact(txt)).bytes),raw);assert.deepEqual(Buffer.from((await attachments.readArtifact(img)).bytes),image);
  assert.throws(()=>decide(full,"changes_requested","","",{artifactIds:[feedback]}),/5 MiB/);assert.equal((await store.readSnapshot()).pmReviews[0].status,"pending");const approved=await mutate("pm.decide",{projectId:"atlas",issueId:issue.id,id:pm.id,revision:1,candidate:head,outcome:"approved",grade:"",notes:"",artifactIds:[]});assert.equal(approved.pmReviews[0].status,"approved");assert.equal(approved.pmReviews[0].evidenceBudget.totalBytes,limit);db.close();
 });

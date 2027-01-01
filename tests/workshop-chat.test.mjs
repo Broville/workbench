@@ -1,3 +1,4 @@
+import {duplicateFixtureReport} from './fixtures/duplicate-qualified.mjs';
 import test from "node:test";import assert from "node:assert/strict";
 import {emptyState,applyAction} from "../core/state.mjs";import {applyReport} from "../core/report.mjs";import {SqlStore,actionSelectors,reportSelectors} from "../server/store.mjs";import {LocalDatabase} from "../server/local-store.mjs";import {presentState} from "../core/status.mjs";import {actionGuards,guardedAction} from "../core/action-preconditions.mjs";
 const now="2026-01-01T00:00:00Z";
@@ -30,20 +31,21 @@ test("Actual SQLite persistent isolated Workshop chat, exact generation, ordinar
  await report("workshop.generation_claim","a","s1",{expectedRevision:5,generationId:"gen-one",claimId:"gen-claim"});
  const link={expectedRevision:6,generationId:"gen-one",claimId:"gen-claim",snapshotSequence:2,proposals:[{title:"Blue Layout",body,decisionIds:["s1:owner-a"]}]};
  await assert.rejects(report("workshop.generated","a","s1",{...link,proposals:[{...link.proposals[0],decisionIds:["s2:owner-b"]}]}),/new explicitly agreed/);
- const result=await report("workshop.generated","a","s1",link);assert.equal(result.createPermit,false);assert.equal(result.approval,false);let s=await read();assert.equal(s.issues.length,1);assert.equal(s.issues[0].status,"draft");assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.issues[0].workshop.sessionId,"s1");
+ const result=await report("workshop.generated","a","s1",link);assert.equal(result.createPermit,false);assert.equal(result.approval,false);let s=await read();assert.equal(s.issues.length,1);assert.equal(s.issues[0].status,"duplicate_pending");assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.issues[0].workshop.sessionId,"s1");
  const i=s.issues[0];assert.equal(i.external,undefined);assert.ok(i.body.includes("s1:owner-a"));
  await assert.rejects(act("workshop.generate",{projectId:"a",sessionId:"s1",expectedRevision:7,generationId:"gen-two"}),/No new explicitly agreed/);
  // A new linked decision may safely revise the eligible draft, but does not approve it.
  await act("workshop.message",{projectId:"a",sessionId:"s1",expectedRevision:7,messageId:"owner-change",text:"Agree larger blue buttons",agreed:true,revisesIssueId:i.id});
  await act("workshop.generate",{projectId:"a",sessionId:"s1",expectedRevision:8,generationId:"gen-two"});await report("workshop.generation_claim","a","s1",{expectedRevision:9,generationId:"gen-two",claimId:"gen-two-claim"});
  await report("workshop.generated","a","s1",{expectedRevision:10,generationId:"gen-two",claimId:"gen-two-claim",snapshotSequence:3,proposals:[{title:"Larger Blue Buttons",body,decisionIds:["s1:owner-change"],revisesIssueId:i.id,expectedDraftRevision:1}]});
- s=await read();assert.equal(s.issues.length,1);assert.equal(s.issues[0].draftRevision,2);assert.equal(s.issues[0].status,"draft");assert.ok(s.events.some(e=>e.type==="workshop.draft_revision"&&e.prior?.draftRevision===1));
+ s=await read();assert.equal(s.issues.length,1);assert.equal(s.issues[0].draftRevision,2);assert.equal(s.issues[0].status,"duplicate_pending");assert.ok(s.events.some(e=>e.type==="workshop.draft_revision"&&e.prior?.draftRevision===1));
+ const proof=duplicateFixtureReport(s.issues[0],"draft",now,"workshop-duplicate-proof"),dg={...grant,types:[...grant.types,"issue.duplicate_check"]},beforeProof=await store.readMutation(reportSelectors(proof,dg)),checked=await applyReport(beforeProof,proof,dg,{now});assert.ok(await store.commit(beforeProof,checked.state));
  await act("issue.approve",{projectId:"a",issueId:i.id,draftRevision:2,title:s.issues[0].title,body:s.issues[0].body});
  // Approved prior scope remains byte-identical; changed decision creates a separate draft.
  const approved=(await read()).issues[0];await act("workshop.message",{projectId:"a",sessionId:"s1",expectedRevision:11,messageId:"owner-third",text:"Agree changed spacing",agreed:true,revisesIssueId:i.id});
  await act("workshop.generate",{projectId:"a",sessionId:"s1",expectedRevision:12,generationId:"gen-three"});await report("workshop.generation_claim","a","s1",{expectedRevision:13,generationId:"gen-three",claimId:"gen-three-claim"});
  await report("workshop.generated","a","s1",{expectedRevision:14,generationId:"gen-three",claimId:"gen-three-claim",snapshotSequence:4,proposals:[{title:"Changed Spacing",body,decisionIds:["s1:owner-third"],revisesIssueId:i.id,expectedDraftRevision:2}]});
- s=await read();assert.deepEqual(s.issues.find(x=>x.id===i.id),approved);assert.ok(s.issues.find(x=>x.id!==i.id&&x.status==="draft"&&x.workshop.priorIssueId===i.id));assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.workstreams.length,0);
+ s=await read();assert.deepEqual(s.issues.find(x=>x.id===i.id),approved);assert.ok(s.issues.find(x=>x.id!==i.id&&x.status==="duplicate_pending"&&x.workshop.priorIssueId===i.id));assert.equal(s.projects[0].queueControl.activeIssueId,null);assert.equal(s.workstreams.length,0);
  const final=await ws("s1");assert.equal(final.generationHistory.length,3);assert.equal(final.generated.length,3);assert.equal((await ws("s2")).generated.length,0);
  }finally{db.close()}
 });

@@ -1,3 +1,4 @@
+import {duplicateFixtureReport} from './fixtures/duplicate-qualified.mjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -35,10 +36,12 @@ test("private hosted adapter owner identity pin, real scoped MCP lifecycle and a
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:true,confirmSeparate:true})).status,200);
   assert.equal((await mcp("get_project",{projectId:p},"anon")).isError,true);
   const receipt=await good("request_issue",{projectId:p,sourceId:"fixture-request",text:"Fictional request"});
-  assert.ok(receipt.issues.length);let i=(await get()).issues[0];assert.equal(i.status,"draft");
+  assert.ok(receipt.issues.length);let i=(await get()).issues[0];assert.equal(i.status,"duplicate_pending");
   const now=new Date().toISOString(),report={type:"issue.adapter",reportId:"reservation",projectId:p,issueId:i.id,draftRevision:i.draftRevision,observedAt:now,op:"reserve"};
   assert.equal((await mcp("report_project",{report})).isError,true);
+  await good("report_project",{report:duplicateFixtureReport(i,"draft",new Date().toISOString(),"site-draft-preflight")});
   await action("issue.approve",{projectId:p,issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});
+  await good("report_project",{report:duplicateFixtureReport(i,"create",new Date().toISOString(),"site-create-preflight")});report.observedAt=new Date().toISOString();
   const attempt=await good("report_project",{report});assert.equal(attempt.createPermit,true);
   assert.equal((await good("report_project",{report})).createPermit,false);
   const remote={provider:"github",repositoryId:"123456",externalId:"5001",number:1,url:"https://github.com/example/fixture/issues/1",state:"open",title:i.title,body:i.body+"\n\n<!-- workbench-request:"+i.id+" -->",marker:"<!-- workbench-request:"+i.id+" -->",matches:1,observedAt:now,evidenceUrl:"https://api.github.com/repos/example/fixture/issues/1"};
