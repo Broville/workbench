@@ -1,0 +1,76 @@
+// Opt-in independent REST credentials. Raw secrets are returned once; never
+// placed in workspace state, owner projections, URLs, logs or exports.
+import {APIError} from '../core/state.mjs';
+import {SqlStore} from './store.mjs';
+export const REST_SCOPES=Object.freeze(['projects:read','issues:read','queues:read','workstreams:read','reviews:read','notes:read','attachments:read','activity:read','settings:read','notes:write','reports:write','attachments:write']);
+const scopes=new Set(REST_SCOPES),idPattern=/^[0-9a-f]{32}$/,tokenPattern=/^wbk_([0-9a-f]{32})\.([A-Za-z0-9_-]{43})$/;
+const fail=(m,s=400)=>{throw new APIError(m,s)};
+const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
+const nowISO=()=>new Date().toISOString();
+const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(k=>keys.includes(k));
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+const randomId=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
+export async function tokenDigest(raw){return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))))}
+const rawToken=id=>'wbk_'+id+'.'+btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const safeEq=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let n=0;n<a.length;n++)v|=a.charCodeAt(n)^b.charCodeAt(n);return v===0};
+export const restEnabled=env=>env?.REST_API_ENABLED==='1';
+export const projectBinding=p=>JSON.stringify([p.id,p.identity?.provider??null,p.identity?.externalId??null,p.sourceUrl??null]);
+const credentialsSQL=`CREATE TABLE IF NOT EXISTS workbench_rest_credentials(
+ id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, principal_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('personal','service')), name TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64), projects TEXT NOT NULL CHECK(json_valid(projects)), scopes TEXT NOT NULL CHECK(json_valid(scopes)), created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, last_used_at TEXT, version INTEGER NOT NULL CHECK(version>=1)
+) STRICT`;
+const auditSQL=`CREATE TABLE IF NOT EXISTS workbench_rest_audit(
+ id TEXT PRIMARY KEY, credential_id TEXT, actor_id TEXT NOT NULL, action TEXT NOT NULL, outcome TEXT NOT NULL, created_at TEXT NOT NULL
+) STRICT`;
+const schemaCache=new WeakMap();
+export async function ensureRestSchema(db){
+ if(!schemaCache.has(db)){const work=(async()=>{await stmt(db,credentialsSQL).run();await stmt(db,auditSQL).run();await stmt(db,'CREATE INDEX IF NOT EXISTS workbench_rest_audit_actor ON workbench_rest_audit(actor_id,created_at)').run()})();schemaCache.set(db,work);work.catch(()=>schemaCache.delete(db));}
+ await schemaCache.get(db);
+}
+const auditStatement=(db,actor,id,action,outcome,at)=>stmt(db,'INSERT INTO workbench_rest_audit VALUES(?,?,?,?,?,?)',randomId(),id??null,actor,action,outcome,at);
+export const restAudit=async(db,actor,id,action,outcome,at=nowISO())=>{await ensureRestSchema(db);await auditStatement(db,actor,id,action,outcome,at).run()};
+function view(r){return {id:r.id,principalId:r.principal_id,kind:r.kind,name:r.name,projects:JSON.parse(r.projects).map(x=>x.id),scopes:JSON.parse(r.scopes),createdAt:r.created_at,expiresAt:r.expires_at,revokedAt:r.revoked_at,lastUsedAt:r.last_used_at,version:r.version}}
+function ownerIdentity(h){if(!h||!['cloudflare','local','site'].includes(h.provider)||typeof h.id!=='string'||!h.id||h.id.length>160)fail('Human owner authentication required',403);return h.id;}
+async function readCredential(db,id){return await stmt(db,'SELECT * FROM workbench_rest_credentials WHERE id=?',id).first()}
+function expires(value,now){const ms=Date.parse(value);if(typeof value!=='string'||!value.endsWith('Z')||!Number.isFinite(ms)||ms<=Date.parse(now)||ms>Date.parse(now)+366*86400000)fail('Expiry must be UTC in the next year');return new Date(ms).toISOString()}
+const unique=x=>new Set(x).size===x.length;
+function grant(input,state,now,allowedProjects){
+ if(!exact(input,['kind','name','projects','scopes','expiresAt'])||!['personal','service'].includes(input.kind)||typeof input.name!=='string'||!input.name.trim()||input.name.length>80||/[\u0000-\u001f\u007f]/.test(input.name)||!Array.isArray(input.projects)||!input.projects.length||input.projects.length>50||!unique(input.projects)||!Array.isArray(input.scopes)||!input.scopes.length||input.scopes.length>REST_SCOPES.length||!unique(input.scopes)||input.scopes.some(x=>!scopes.has(x)))fail('Invalid credential name, project or scope');
+ const projects=input.projects.map(id=>{const p=state.projects.find(x=>x.id===id);if(!p||typeof id!=='string'||(allowedProjects&&!allowedProjects.includes(id)))fail('Unknown or unauthorized project');return {id,key:projectBinding(p)}});
+ return {kind:input.kind,name:input.name.trim(),projects,scopes:[...input.scopes].sort(),expiresAt:expires(input.expiresAt,now)};
+}
+const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+export function isRestManagement(path){return path==='/api/v1/access'||path.startsWith('/api/v1/access/')}
+export async function decodeRestJSON(request){if(!(request.headers.get('content-type')||'').startsWith('application/json'))fail('Expected application/json',415);const reader=request.body?.getReader();if(!reader)fail('Missing body');let size=0,parts=[];for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>65536){await reader.cancel();fail('Request too large',413)}parts.push(value)}const out=new Uint8Array(size);let off=0;for(const x of parts){out.set(x,off);off+=x.length}try{return JSON.parse(new TextDecoder().decode(out))}catch{fail('Invalid JSON')}}
+export async function restManagement(request,db,{enabled,human,store=new SqlStore(db),now=nowISO}={}){
+ if(!enabled)return json({error:'Not found'},404);
+ const u=new URL(request.url),action=u.pathname==='/api/v1/access'?'list':'manage',actor=human?.id??'unauthenticated';
+ // An API bearer never acquires owner privilege, including when combined with a human cookie.
+ if(!human||/^Bearer\s/i.test(request.headers.get('authorization')||'')||request.headers.get('sec-fetch-site')==='cross-site'||request.headers.get('origin')&&request.headers.get('origin')!==u.origin||request.method!=='GET'&&request.headers.get('origin')!==u.origin){await restAudit(db,actor,null,action,'denied',now());return json({error:'Human owner authentication required'},403)}
+ const owner=ownerIdentity(human);await ensureRestSchema(db);const at=now();
+ try{
+  if(u.pathname==='/api/v1/access'&&request.method==='GET'){
+   const rows=(await stmt(db,'SELECT * FROM workbench_rest_credentials WHERE owner_id=? ORDER BY created_at DESC,id LIMIT 200',owner).all()).results;
+   const state=await store.readWorkspace();return json({provider:human.provider,credentials:rows.map(view),scopes:REST_SCOPES,projects:state.projects.filter(p=>!human.projects||human.projects.includes(p.id)).map(p=>({id:p.id,name:p.name}))});
+  }
+  if(u.pathname==='/api/v1/access/credentials'&&request.method==='POST'){
+   const input=await decodeRestJSON(request),state=await store.readWorkspace(),g=grant(input,state,at,human.projects),id=randomId(),token=rawToken(id),digest=await tokenDigest(token),principal=g.kind+':'+id;
+   // Bounded credential count; no unbounded key issuance or hidden eviction.
+   const r=await db.batch([stmt(db,`INSERT INTO workbench_rest_credentials(id,owner_id,principal_id,kind,name,digest,projects,scopes,created_at,expires_at,version) SELECT ?,?,?,?,?,?,?,?,?,?,1 WHERE (SELECT count(*) FROM workbench_rest_credentials WHERE owner_id=?)<200`,id,owner,principal,g.kind,g.name,digest,JSON.stringify(g.projects),JSON.stringify(g.scopes),at,g.expiresAt,owner),auditStatement(db,owner,id,'credential.issue','requested',at)]);
+   if(r[0].meta.changes!==1)fail('Credential limit reached',409);return json({credential:view(await readCredential(db,id)),token},201);
+  }
+  const match=u.pathname.match(/^\/api\/v1\/access\/credentials\/([0-9a-f]{32})\/(rotate|revoke)$/);
+  if(!match||request.method!=='POST')fail('Not found',404);
+  const [,id,op]=match,input=await decodeRestJSON(request);if(!exact(input,['version'])||!Number.isSafeInteger(input.version)||input.version<1)fail('Exact credential version required',409);
+  const current=await readCredential(db,id);if(!current||current.owner_id!==owner)fail('Credential outside owner scope',403);if(current.version!==input.version||current.revoked_at)fail('Credential changed; refresh',409);
+  let token;
+  const update=op==='rotate'?stmt(db,'UPDATE workbench_rest_credentials SET digest=?,version=version+1 WHERE id=? AND owner_id=? AND version=? AND revoked_at IS NULL AND expires_at>?',await tokenDigest(token=rawToken(id)),id,owner,input.version,at):stmt(db,'UPDATE workbench_rest_credentials SET revoked_at=?,version=version+1 WHERE id=? AND owner_id=? AND version=? AND revoked_at IS NULL',at,id,owner,input.version);
+  const result=await db.batch([update,auditStatement(db,owner,id,'credential.'+op,'requested',at)]);if(result[0].meta.changes!==1)fail('Credential changed or expired; refresh',409);
+  return json({credential:view(await readCredential(db,id)),...(token?{token}:{})});
+ }catch(e){if(e instanceof APIError){await restAudit(db,owner,null,action,'denied:'+e.status,at);return json({error:e.message},e.status)}throw e}
+}
+export async function authenticateRest(request,db,{now=nowISO}={}){
+ await ensureRestSchema(db);const bearer=request.headers.get('authorization')||'',match=bearer.match(/^Bearer (.+)$/i),parts=match?.[1]?.match(tokenPattern),at=now();
+ const record=parts?await readCredential(db,parts[1]):null;const digest=parts?await tokenDigest(match[1]):null;
+ if(!record||!safeEq(record.digest,digest)||record.revoked_at||record.expires_at<=at){await restAudit(db,'unauthenticated',null,'credential.authenticate','denied',at);return null}
+ return {id:record.id,ownerId:record.owner_id,principalId:record.principal_id,kind:record.kind,name:record.name,projects:JSON.parse(record.projects),scopes:JSON.parse(record.scopes),digest:record.digest,version:record.version,expiresAt:record.expires_at};
+}

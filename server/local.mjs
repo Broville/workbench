@@ -1,3 +1,5 @@
+import {createLocalHumanAuth} from './local-human-auth.mjs';
+import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
 import {reviewHistoryDetail} from "../core/review-history.mjs";
 import {reviewIdentifiers} from "./review-ids.mjs";
 import http from "node:http";
@@ -31,6 +33,7 @@ const store=localStore(data+".sqlite",JSON.parse(legacyRaw));
 await chmod(data+".sqlite",0o600);
 await store.migrate();
 const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
+const localAuth=createLocalHumanAuth();
 let chain=Promise.resolve();
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 function respond(res,status,body,contentType="application/json; charset=utf-8"){
@@ -50,6 +53,21 @@ const endpoint=http.createServer(async(req,res)=>{
     const origin=req.headers.origin;
     if(origin&&!["http://127.0.0.1:"+port,"http://localhost:"+port].includes(origin))return respond(res,403,{error:"Forbidden origin"});
     const u=new URL(req.url,"http://127.0.0.1:"+port);
+    if(localAuth&&await localAuth.route(req,res,u,respond))return;
+    const human=localAuth?.human(req)??null;
+    if(isRestManagement(u.pathname)){
+      await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
+      const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
+      if(body!==undefined)rawHeaders.delete('content-length');
+      const request=new Request('http://'+host+u.pathname,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
+      const r=await restManagement(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth,human,store});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
+    }
+    if(localAuth&&!human){
+      if(u.pathname.startsWith('/api/'))return respond(res,401,{error:'Local sign-in required'});
+      if(u.pathname==='/'){res.writeHead(303,{Location:'/login','Cache-Control':'no-store'});res.end();return}
+      return respond(res,401,{error:'Local sign-in required'});
+    }
+
     if(["/api/workshop/provider","/api/workshop/live","/api/workshop/live/cancel"].includes(u.pathname)){
       if(req.method==="POST"&&origin!=="http://"+host)return respond(res,403,{error:"Same-origin owner Live request required"});
       await verifyLegacy();const abort=new AbortController(),guardedStore={readMutation:async(...args)=>{await verifyLegacy();return store.readMutation(...args)},commit:async(...args)=>{await verifyLegacy();return store.commit(...args)}};
