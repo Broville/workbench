@@ -135,5 +135,5 @@ export async function restResource(request,db,{enabled,store=new SqlStore(db),no
   if(segments.length===3&&resource==='notes'&&request.method==='POST'){action='notes.create';const result=await noteWrite(request,db,store,g,p,at);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result.value,result.status)}
   if(segments.length===3&&resource==='reports'&&request.method==='POST'){action='reports.event';const result=await reportWrite(request,db,store,g,p,at);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result.value,result.status)}
   fail('REST operation unavailable; owner-only actions use the human interface',404);
- }catch(e){if(e instanceof APIError){await restAudit(db,g.actorId,g.id,action,'denied',at);return json({error:e.message},e.status)}throw e}
+ }catch(e){if(e instanceof APIError){await restAudit(db,g.actorId,g.id,action,'denied',at);const detail=e.details?.reason?.startsWith('github_')?Object.fromEntries(['reason','retryAt','retryable','ownerInputRequired'].filter(k=>e.details[k]!==undefined).map(k=>[k,e.details[k]])):{};return json({error:e.message,...detail},e.status)}throw e}
 }

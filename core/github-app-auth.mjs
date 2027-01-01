@@ -1,0 +1,65 @@
+// Server-owned GitHub App verification identity. No caller token, URL, or grant.
+import {APIError} from './state.mjs';
+const enc=new TextEncoder(), dec=new TextDecoder();
+const allowed=Object.freeze({metadata:'read',contents:'read',pull_requests:'read'});
+export const githubPermissions=allowed;
+export const accountName=x=>typeof x==='string'&&/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(x);
+export const providerId=x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
+const fail=(m,status=503,details={})=>{throw new APIError(m,status,details)};
+export const b64url=b=>btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+export function unb64(s){if(typeof s!=='string'||!s||! /^[A-Za-z0-9_-]+$/.test(s))throw Error('Invalid base64url');return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0))}
+export const randomState=()=>b64url(crypto.getRandomValues(new Uint8Array(32)));
+export async function sha256(v){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(v)))].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const seq=(tag,b)=>{const n=b.length,header=n<128?[tag,n]:n<256?[tag,129,n]:[tag,130,n>>8,n&255];return Uint8Array.from([...header,...b])};
+async function signingKey(pem){
+ if(typeof pem!=='string'||pem.length>16000)fail('GitHub App key invalid');
+ const m=pem.trim().match(/^-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----\s+([A-Za-z0-9+/=\r\n]+)\s+-----END \1-----$/);
+ if(!m)fail('GitHub App key invalid');let b;
+ try{b=Uint8Array.from(atob(m[2].replace(/\s/g,'')),c=>c.charCodeAt(0));if(m[1]==='RSA PRIVATE KEY')b=seq(48,Uint8Array.from([2,1,0,48,13,6,9,42,134,72,134,247,13,1,1,1,5,0,...seq(4,b)]));return await crypto.subtle.importKey('pkcs8',b,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign'])}catch{fail('GitHub App key invalid')}
+}
+export async function appJWT(app,now=Date.now()){
+ if(!providerId(app?.id))fail('GitHub App identity invalid');
+ const key=await signingKey(app.pem),t=Math.floor(now/1000),head=b64url(enc.encode(JSON.stringify({alg:'RS256',typ:'JWT'}))),body=b64url(enc.encode(JSON.stringify({iat:t-60,exp:t+540,iss:String(app.id)}))),raw=head+'.'+body;
+ return raw+'.'+b64url(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,enc.encode(raw))));
+}
+export function exactReadPermissions(p){return p&&typeof p==='object'&&!Array.isArray(p)&&Object.entries(p).every(([k,v])=>allowed[k]===v)&&Object.entries(allowed).every(([k,v])=>p[k]===v)}
+export function repositoryTarget(project){
+ let u;try{u=new URL(project.sourceUrl)}catch{fail('Exact registered GitHub source required',403)}
+ const m=u.pathname.match(/^\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/?$/),id=Number(project.identity?.externalId);
+ if(project.identity?.provider!=='github'||u.origin!=='https://github.com'||u.username||u.password||u.search||u.hash||!m||!accountName(m[1])||!providerId(id)||String(id)!==project.identity.externalId)fail('Exact registered GitHub source required',403);
+ return {owner:m[1].toLowerCase(),repo:m[2],id};
+}
+export function githubReadError(response,now=Date.now(),authenticated=false){
+ const status=response.status,retry=response.headers.get('retry-after'),remaining=response.headers.get('x-ratelimit-remaining'),reset=response.headers.get('x-ratelimit-reset');
+ let at=null;if(retry&&/^\d{1,6}$/.test(retry))at=now+Number(retry)*1000;else if(retry&&Number.isFinite(Date.parse(retry)))at=Date.parse(retry);else if(remaining==='0'&&reset&&/^\d{1,12}$/.test(reset))at=Number(reset)*1000;
+ if(status===429||status===403&&(remaining==='0'||retry)){
+  const retryAt=new Date(Math.min(now+86400000,Math.max(now+1000,at??now+60000))).toISOString();
+  return new APIError('GitHub verification throttled; retry after '+retryAt+' (no owner action needed)',503,{reason:'github_throttled',retryAt,retryable:true,ownerInputRequired:false});
+ }
+ if(status===401&&authenticated)return new APIError('GitHub verification authentication expired or rejected; check the configured connection',503,{reason:'github_authentication',retryable:true,ownerInputRequired:false});
+ if(status===403||status===404)return new APIError(authenticated?'GitHub verification access missing for the configured repository':'GitHub repository verification unavailable; public access or authorized connection required',503,{reason:'github_access',retryable:false,ownerInputRequired:false});
+ return new APIError('GitHub verification temporarily unavailable; retry the same uncompleted observation',503,{reason:'github_unavailable',retryable:true,ownerInputRequired:false});
+}
+async function bounded(response){const r=response.body?.getReader();if(!r)fail('GitHub response unavailable');let n=0,parts=[];for(;;){const {done,value}=await r.read();if(done)break;n+=value.length;if(n>512*1024){await r.cancel();fail('GitHub response exceeds bound')}parts.push(value)}const raw=new Uint8Array(n);let offset=0;for(const part of parts){raw.set(part,offset);offset+=part.length}try{return JSON.parse(dec.decode(raw))}catch{fail('Invalid GitHub response')}}
+export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()}={}){
+ async function api(path,{jwt,method='GET',body}={}){
+  // Private fixed provider endpoints; no caller-provided hostname or redirects.
+  if(!/^\/(?:app-manifests\/[A-Za-z0-9_-]{1,200}\/conversions|app|app\/installations\/\d+(?:\/access_tokens)?|repos\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/installation|(?:orgs|users)\/[A-Za-z0-9-]+\/installation)$/.test(path))fail('Invalid GitHub App endpoint');
+  let r;try{r=await fetcher('https://api.github.com'+path,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000),headers:{Accept:'application/vnd.github+json','User-Agent':'Workbench-Verification','X-GitHub-Api-Version':'2022-11-28',...jwt?{Authorization:'Bearer '+jwt}:{},...body?{'Content-Type':'application/json'}:{}},...body?{body:JSON.stringify(body)}:{}})}catch{fail('GitHub connection temporarily unavailable',503,{reason:'github_unavailable',retryable:true,ownerInputRequired:false})}
+  if(!r.ok)throw githubReadError(r,clock(),!!jwt);return bounded(r);
+ }
+ function appIdentity(a,owner,type){if(!providerId(a?.id)||!accountName(a.owner?.login)||a.owner.login.toLowerCase()!==owner||a.owner.type!==type||!providerId(a.owner.id)||!exactReadPermissions(a.permissions)||a.events?.length||a.public!==false||typeof a.slug!=='string'||! /^[a-z0-9-]{1,100}$/.test(a.slug))fail('GitHub App owner or read-only permissions do not match the requested connection',409);return {id:a.id,owner,ownerId:a.owner.id,type,slug:a.slug}}
+ async function conversion(code,owner,type){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=appIdentity(a,owner,type);await appJWT({...id,pem:a.pem},clock());return {...id,pem:a.pem}}
+ async function inspect(app){const jwt=await appJWT(app,clock()),a=appIdentity(await api('/app',{jwt}),app.owner,app.type);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug)fail('GitHub App identity changed',409);return jwt}
+ function installation(v,app){if(!providerId(v?.id)||v.app_id!==app.id||v.account?.id!==app.ownerId||v.account?.login?.toLowerCase()!==app.owner||v.account?.type!==app.type||v.suspended_at||!exactReadPermissions(v.permissions)||!['all','selected'].includes(v.repository_selection))fail('GitHub installation owner, status or permissions do not match',409);return {id:v.id,selection:v.repository_selection}}
+ async function verifyInstall(app,id){if(!providerId(id))fail('Invalid installation identity',400);const jwt=await inspect(app);return installation(await api('/app/installations/'+id,{jwt}),app)}
+ async function verifyAccountInstall(app){const jwt=await inspect(app);return installation(await api('/'+(app.type==='Organization'?'orgs':'users')+'/'+app.owner+'/installation',{jwt}),app)}
+ async function token(app,repo){
+  const jwt=await appJWT(app,clock()),v=installation(await api('/repos/'+repo.owner+'/'+repo.repo+'/installation',{jwt}),app);
+  if(v.id!==app.installationId)fail('Repository outside the connected GitHub installation',403);
+  const r=await api('/app/installations/'+v.id+'/access_tokens',{jwt,method:'POST',body:{repository_ids:[repo.id],permissions:allowed}}),expires=Date.parse(r.expires_at);
+  if(typeof r.token!=='string'||r.token.length<20||r.token.length>512||!/^[A-Za-z0-9_]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
+  return {token:r.token,expires};
+ }
+ return {conversion,verifyInstall,verifyAccountInstall,token};
+}
