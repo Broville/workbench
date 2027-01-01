@@ -19,10 +19,13 @@ enum ProjectLanes {
     static func label(_ lane:String)->String{fallback[legacy[lane] ?? lane] ?? "Verifying"}
 }
 struct QueueRecommendation:Codable,Equatable {let issueIds:[String];let reason:String;let queueRevision:Int}
-struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String}
-struct PlannedBatch:Codable,Identifiable,Equatable {let id:String;let issueIds:[String];let reason:String;var eligibleIssueIds:[String]?=nil;var blockedReason:String?=nil}
+struct RelatedBatch:Codable,Equatable {let id:String;let rootIssueId:String;let issueIds:[String];let reason:String;var autoBatchEvidence:AutoBatchEvidence?=nil}
+struct AutoBatchSource:Codable,Equatable {let repositoryId:String;let commit:String;let tree:String;let evidenceUrl:String}
+struct AutoBatchExcluded:Codable,Equatable {let issueId:String;let reason:String}
+struct AutoBatchEvidence:Codable,Equatable {let source:AutoBatchSource;let releasePath:String;let integratedTests:[String];let excluded:[AutoBatchExcluded];let observedAt:String}
+struct PlannedBatch:Codable,Identifiable,Equatable {let id:String;let issueIds:[String];let reason:String;var eligibleIssueIds:[String]?=nil;var blockedReason:String?=nil;var autoBatchEvidence:AutoBatchEvidence?=nil}
 struct BatchAvailability:Codable,Equatable {let queueRevision:Int;let eligibleIssueIds:[String];let available:Bool;let splitAvailable:Bool;let reason:String;var plannedEligibleIssueIds:[String]?=nil;var plannedAvailable:Bool?=nil;var plannedBatches:[PlannedBatch]?=nil;var groupEligibleIssueIds:[String]?=nil;var groupAvailable:Bool?=nil}
-struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil;var plannedBatches:[PlannedBatch]?=nil}
+struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil;var plannedBatches:[PlannedBatch]?=nil;var autoBatch:Bool?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
 struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}

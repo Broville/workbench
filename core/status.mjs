@@ -30,7 +30,7 @@ export function observation(workstream, now = new Date().toISOString()) {
 }
 export function presentRecord(kind, value, now, hasPendingReview=false, state=null) {
  const context=state||{projects:kind==="projects"?[value]:[],issues:[],pmReviews:[],questions:[]};
- if(kind==="projects")return {...value,deliveryAttention:terminalDeliveryAttention(context,value),guideAccess:guideLinkProjection(value,now),ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now),presentationStatus:projectStatus(context,value,now,hasPendingReview)};
+ if(kind==="projects")return {...value,...value.queueControl?{queueControl:{...value.queueControl,autoBatch:value.queueControl.autoBatch!==false}}:{},deliveryAttention:terminalDeliveryAttention(context,value),guideAccess:guideLinkProjection(value,now),ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now),presentationStatus:projectStatus(context,value,now,hasPendingReview)};
  if(kind==="workstreams"){const o=observation(value,now);return {...value,observation:o,presentationStatus:streamStatus(context,value,o,now)}}
  if(kind==="issues")return {...value,draftDeleteEligible:draftPurgeEligible(context.projects.find(p=>p.id===value.projectId),value,context.workstreams||[]),presentationStatus:issueStatus(context,value,now)};
  if(kind==="pmReviews"){const evidence=deliveryEvidenceProjection(value);return {...value,...evidence!==undefined?{deliveryEvidenceText:evidence}:{},presentationStatus:reviewStatus(value)}}

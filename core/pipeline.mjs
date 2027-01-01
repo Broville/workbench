@@ -1,3 +1,4 @@
+import {autoBatchEnabled,autoBatchProof} from "./auto-batch.mjs";
 import {markDuplicatePending,checkDuplicate,requireDuplicateDraft,requireDuplicateCreate,requireUniqueLocalScope} from "./duplicate-check.mjs";
 import {purgeDraft} from "./draft-purge.mjs";
 import {observeCompletedRecovery,confirmCompletedRecovery,recordTerminalAlert} from "./terminal-recovery.mjs";
@@ -20,7 +21,7 @@ const scopeCurrent=(p,i)=>same(target(p),i.target);
 const root=(s,p)=>{let x=s.projects.find(x=>x.id===p.projectId);if(!x)fail("Project not found",404);return x};
 const issue=(s,p)=>{let x=(s.issues||[]).find(x=>x.id===p.issueId&&x.projectId===p.projectId);if(!x)fail("Issue not found",404);return x};
 const draftExact=(i,p)=>{if(i.draftRevision!==p.draftRevision)fail("Draft revision changed",409)};
-const queue=p=>p.queueControl??=( {revision:0,autoImplementation:false,autoOrder:false,activeIssueId:null} );
+const queue=p=>p.queueControl??=( {revision:0,autoImplementation:false,autoOrder:false,autoBatch:true,activeIssueId:null} );
 const bump=p=>{queue(p).revision++;delete queue(p).recommendation};
 export const ordered=(s,p)=>(s.issues||[]).filter(i=>i.projectId===p.id&&i.status==="open"&&i.queued).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));
 const exactQueue=(p,v)=>{if(queue(p).revision!==v)fail("Queue revision changed",409)};
@@ -76,7 +77,7 @@ export function batchAvailability(s,p){
 }
 // A future plan is only queue intent. It grants no worker/provider execution.
 // All original approvals and exact external identities are retained.
-function editPlan(s,p,x,now,uuid,source){
+function editPlan(s,p,x,now,uuid,source,autoBatchEvidence=null){
  const q=queue(p);exactQueue(p,x.queueRevision);
  if(p.identity?.provider!=="github"||p.status==="shelved"||p.shelfRequested||q.retiringIssueId)fail("Planned batching unavailable for this project",409);
  const existing=x.planId?planLookup(p,x.planId):null;if(x.planId&&!existing)fail("Planned batch changed or no longer exists",409);
@@ -87,7 +88,7 @@ function editPlan(s,p,x,now,uuid,source){
  const original=all.map(i=>({issueId:i.id,position:i.position,draftRevision:i.draftRevision,providerIssueId:i.external.externalId}));
  for(const i of s.issues)if(i.projectId===p.id&&i.plannedBatchId===id)delete i.plannedBatchId;
  for(const i of all)i.plannedBatchId=id;
- const plan={id,issueIds:[...ids],original,reason,target:target(p),source,createdAt:existing?.createdAt??now,updatedAt:now};
+ const plan={id,issueIds:[...ids],original,reason,target:target(p),source,...autoBatchEvidence?{autoBatchEvidence}:{},createdAt:existing?.createdAt??now,updatedAt:now};
  q.plannedBatches=[...(q.plannedBatches||[]).filter(b=>b.id!==id),plan];
  // Compact group is indivisible in ordering; unrelated relative order is unchanged.
  const rows=ordered(s,p),at=rows.findIndex(i=>ids.includes(i.id)),before=rows.slice(0,at).filter(i=>!ids.includes(i.id)),after=rows.slice(at).filter(i=>!ids.includes(i.id));
@@ -125,7 +126,7 @@ function selectQueued(s,p,i,now,source){
  for(const member of all)delete member.plannedBatchId;
  select(s,p,i,now,source+" planned batch");
  for(const member of all.slice(1)){member.queued=false;member.batchRootId=i.id;member.updatedAt=now}
- q.activeBatch={id:i.id,rootIssueId:i.id,issueIds:[...plan.issueIds],original:plan.original,reason:plan.reason,source:plan.source,selectedAt:now,plannedBatchId:plan.id,plannedAt:plan.createdAt};
+ q.activeBatch={id:i.id,rootIssueId:i.id,issueIds:[...plan.issueIds],original:plan.original,reason:plan.reason,source:plan.source,...plan.autoBatchEvidence?{autoBatchEvidence:plan.autoBatchEvidence}:{},selectedAt:now,plannedBatchId:plan.id,plannedAt:plan.createdAt};
  bump(p);fillPending(s,p);
 }
 function selectBatch(s,p,x,now,source){
@@ -232,10 +233,10 @@ export function pipelineAction(s,type,payload,now,uuid){
  if(type==="queue.plan_save"){allowed(x,["projectId","queueRevision","planId","issueIds","reason"]);return editPlan(s,p,x,now,uuid,"owner").event}
  if(type==="queue.plan_split"){allowed(x,["projectId","queueRevision","planId"]);return splitPlan(s,p,x,now)}
  if(type==="queue.settings"){
-  allowed(x,["projectId","queueRevision","autoImplementation","autoOrder"]);exactQueue(p,x.queueRevision);
-  if(typeof x.autoImplementation!=="boolean"||typeof x.autoOrder!=="boolean")fail("Both independent automation flags required");
-  let q=queue(p);if(q.autoImplementation===x.autoImplementation&&q.autoOrder===x.autoOrder)return {duplicate:true};
-  q.autoImplementation=x.autoImplementation;q.autoOrder=x.autoOrder;bump(p);autoSelect(s,p,now);return record(p,null,"Queue automation settings updated");
+  allowed(x,["projectId","queueRevision","autoImplementation","autoOrder","autoBatch"]);exactQueue(p,x.queueRevision);
+  if(typeof x.autoImplementation!=="boolean"||typeof x.autoOrder!=="boolean"||x.autoBatch!==undefined&&typeof x.autoBatch!=="boolean")fail("Valid independent automation flags required");
+  let q=queue(p),batch=x.autoBatch??autoBatchEnabled(q);if(q.autoImplementation===x.autoImplementation&&q.autoOrder===x.autoOrder&&autoBatchEnabled(q)===batch)return {duplicate:true};
+  q.autoImplementation=x.autoImplementation;q.autoOrder=x.autoOrder;q.autoBatch=batch;bump(p);autoSelect(s,p,now);return record(p,null,"Queue automation settings updated");
  }
  if(type==="queue.order"){
   allowed(x,["projectId","queueRevision","issueIds"]);exactQueue(p,x.queueRevision);if(!reorder(s,p,x.issueIds))return {duplicate:true};return record(p,null,"Owner changed queue order");
@@ -425,13 +426,14 @@ function retirementReport(s,p,i,x,grant,now,uuid){
  return finalizeRetirement(s,p,i,r,ext,now);
 }
 
-export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","issue.duplicate_check","ci.due","ci.health","ci.observe"].includes(type)}
+export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","issue.auto_batch","issue.duplicate_check","ci.due","ci.health","ci.observe"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=null}={}){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
  if(payload.type.startsWith("ci."))return ciReport(s,p,payload,grant,now,uuid);
- if(payload.type==="issue.batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const event=selectBatch(s,p,payload,now,"agent");return {event,receipt:{batch:structuredClone(queue(p).activeBatch),executionPermit:false}};}
- if(payload.type==="issue.plan"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","planId","issueIds","reason"]);fresh(payload.observedAt,now);if(!queue(p).autoOrder)fail("Auto-Order is disabled",403);const result=editPlan(s,p,payload,now,uuid,"agent");return {event:result.event,receipt:{plan:result.plan,executionPermit:false}};}
+ if(payload.type==="issue.auto_batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","source","members","excluded","reason","releasePath","integratedTests"]);fresh(payload.observedAt,now);const proof=autoBatchProof(p,ordered(s,p),planEligibility(s,p),payload,now);const result=editPlan(s,p,{queueRevision:payload.queueRevision,issueIds:proof.members.map(x=>x.issueId),reason:proof.reason},now,uuid,"auto",proof);return {event:result.event,receipt:{plan:result.plan,executionPermit:false}};}
+ if(payload.type==="issue.batch"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason"]);fresh(payload.observedAt,now);if(!autoBatchEnabled(queue(p)))fail("Auto-Batch is disabled",403);fail("Automatic grouping requires exact issue.auto_batch compatibility proof; use owner Batch Issues for manual grouping",409);}
+ if(payload.type==="issue.plan"){allowed(payload,["type","projectId","reportId","observedAt","queueRevision","planId","issueIds","reason"]);fresh(payload.observedAt,now);if(!autoBatchEnabled(queue(p)))fail("Auto-Batch is disabled",403);fail("Automatic planning requires exact issue.auto_batch compatibility proof; use owner Batch Issues for manual grouping",409);}
  if(payload.type==="issue.order"){
   allowed(payload,["type","projectId","reportId","observedAt","queueRevision","issueIds","reason","recommendOnly"]);fresh(payload.observedAt,now);
   if(payload.recommendOnly!==undefined&&typeof payload.recommendOnly!=="boolean")fail("Invalid recommendation mode");

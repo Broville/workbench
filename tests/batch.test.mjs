@@ -11,8 +11,8 @@ async function fixture(count=3){let s=demoState();s.projects[0].identity={provid
 const batch=(s,ids=s.issues.slice(0,2).map(i=>i.id))=>({type:'issue.batch',projectId,observedAt:now,reportId:'batch-selection',queueRevision:q(s).revision,issueIds:ids,reason:'Related source and tests; preserve queue order.'});
 const pm=(s,ids=q(s).activeBatch.issueIds)=>({projectId,issueId:q(s).activeIssueId,revision:1,candidate:head,title:'Combined Fictional PM',changes:['Related fixture changes'],whatToTest:['Each item'],checks:[{label:'Combined tests',status:'passed',required:true,evidenceUrl:repo+'/pull/4/checks'}],appUrl:'https://example.com/canary',evidenceUrl:'https://example.com/fixture',mergeAfterPM:true,releasePlan:fixtureSourcePlan,batchIssues:ids.map(issueId=>({issueId,acceptance:'Verified scoped fixture behavior',evidenceUrl:repo+'/pull/4/checks'}))});
 test('exact approved batch is one worker and one PM; every external closure independently verified',async()=>{
- let s=await fixture(),[a,b,c]=s.issues;await assert.rejects(report(s,batch(s,[a.id,'not-approved'])),/approved compatible/);await assert.rejects(report(s,batch(s,[a.id,c.id,b.id])),/queue order/);
- let first=await report(s,batch(s));s=first.state;assert.deepEqual(q(s).activeBatch.issueIds,[a.id,b.id]);assert.equal(first.receipt.executionPermit,false);assert.equal(q(s).activeIssueId,a.id);assert.equal(s.issues.find(i=>i.id===b.id).queued,false);assert.equal(s.workstreams.filter(w=>w.id==='issue:'+b.id).length,0);
+ let s=await fixture(),[a,b,c]=s.issues;assert.throws(()=>act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[a.id,'not-approved'],reason:'Invalid fixture'}),/approved compatible/);await assert.rejects(report(s,batch(s,[a.id,c.id,b.id])),/compatibility proof/);
+ s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[a.id,b.id],reason:'Explicit fictional owner group'});assert.deepEqual(q(s).activeBatch.issueIds,[a.id,b.id]);assert.equal(q(s).activeIssueId,a.id);assert.equal(s.issues.find(i=>i.id===b.id).queued,false);assert.equal(s.workstreams.filter(w=>w.id==='issue:'+b.id).length,0);
  const rootGrant={...grant,workstreams:['issue:'+a.id,'issue:'+b.id]},worker=(task,op,seq)=>({type:'worker.lifecycle',projectId,workstreamId:'issue:'+task,taskId:task,runId:'fixture-run',generation:1,seq,op,observedAt:now,reportId:task+':'+op,summary:'Fictional '+op,evidenceUrl:'https://example.com/proof'});
  await assert.rejects(applyReport(s,worker(b.id,'start',0),rootGrant,{now}),/selected managed issue|outside scope/);
  assert.throws(()=>act(s,'pm.publish',pm(s,[a.id])),/every selected/);
@@ -28,12 +28,12 @@ test('exact approved batch is one worker and one PM; every external closure inde
  s=(await lookup(s,s.issues[1],2,'member-closed',{state:'closed'})).state;assert.equal(q(s).activeIssueId,c.id);assert.equal(q(s).activeBatch,undefined);assert.deepEqual(q(s).lastBatch.issueIds,[a.id,b.id]);assert.equal(s.issues[0].status,'closed');assert.equal(s.issues[1].status,'closed');
 });
 test('batch split before execution requeues only requested members; changed member head invalidates combined PM',async()=>{
- let s=await fixture(),[a,b,c]=s.issues;s=(await report(s,batch(s,[a.id,b.id,c.id]))).state;s=act(s,'queue.batch_split',{projectId,queueRevision:q(s).revision,issueIds:[c.id]});assert.deepEqual(q(s).activeBatch.issueIds,[a.id,b.id]);assert.equal(s.issues[2].queued,true);
+ let s=await fixture(),[a,b,c]=s.issues;s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[a.id,b.id,c.id],reason:'Explicit fictional owner group'});s=act(s,'queue.batch_split',{projectId,queueRevision:q(s).revision,issueIds:[c.id]});assert.deepEqual(q(s).activeBatch.issueIds,[a.id,b.id]);assert.equal(s.issues[2].queued,true);
  s=act(s,'pm.publish',pm(s));let other='b'.repeat(40);s=(await lookup(s,s.issues[1],2,'changed-member',{prHead:other,checksHead:other})).state;assert.equal(s.pmReviews[0].status,'superseded');assert.throws(()=>act(s,'pm.decide',{projectId,issueId:a.id,id:s.pmReviews[0].id,revision:1,candidate:head,outcome:'approved'}));
 });
 
 test('ordinary multi-member source iteration retains first historic supersession and owner decision',async()=>{
- let s=await fixture(),[a,b,c]=s.issues;s=(await report(s,batch(s,[a.id,b.id,c.id]))).state;s=act(s,'pm.publish',pm(s));const pmId=s.pmReviews[0].id;
+ let s=await fixture(),[a,b,c]=s.issues;s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[a.id,b.id,c.id],reason:'Explicit fictional owner group'});s=act(s,'pm.publish',pm(s));const pmId=s.pmReviews[0].id;
  s=act(s,'pm.decide',{projectId,issueId:a.id,id:pmId,revision:1,candidate:head,outcome:'approved'});const decision=structuredClone(s.pmReviews[0].decision),first='b'.repeat(40),later='c'.repeat(40);
  for(const [idx,n] of [1,2,0].entries())s=(await lookup(s,s.issues[n],n+1,'first-changed-'+idx,{prHead:first,checksHead:first})).state;
  assert.equal(s.pmReviews[0].priorStatus,'approved');assert.equal(s.pmReviews[0].supersededByHead,first);assert.deepEqual(s.pmReviews[0].decision,decision);
@@ -50,7 +50,7 @@ test('authoritative eligibility excludes reviewed, stale, adopted, evidence-only
  const past=structuredClone(s);past.workstreams.push({id:'issue:'+b.id,projectId,workerRun:{retained:false,phase:'succeeded'}});assert.deepEqual(availability(past).eligibleIssueIds,[a.id,c.id]);
  const reviewed=structuredClone(s);reviewed.issues[0].pm={status:'approved'};assert.equal(availability(reviewed).available,false);assert.match(availability(reviewed).reason,/Current Issue Completes/);
  for(const phase of ['running','paused','succeeded','failed','cancelled']){const bad=structuredClone(s);bad.projects[0].worker={taskId:a.id,phase};assert.equal(availability(bad).available,false);}
- await assert.rejects(report(s,batch(s,[b.id,c.id])),/Agent batch cannot preempt/);
+ await assert.rejects(report(s,batch(s,[b.id,c.id])),/compatibility proof/);
  s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:[b.id,c.id],reason:'Explicit owner selected related companion scopes only'});
  assert.deepEqual(q(s).activeBatch.issueIds,[b.id,c.id]);assert.equal(q(s).activeIssueId,b.id);assert.equal(s.issues.find(i=>i.id===a.id).queued,true);assert.equal(s.issues.find(i=>i.id===a.id).selection,undefined);assert.equal(availability(s).splitAvailable,true);
  s=act(s,'queue.batch_split',{projectId,queueRevision:q(s).revision,issueIds:[c.id]});assert.equal(q(s).activeIssueId,b.id);assert.equal(q(s).activeBatch,undefined);assert.equal(s.issues.filter(i=>i.queued).length,2);
@@ -89,7 +89,7 @@ test("future plan preserves manual order and stops safely on an invalid member; 
 
 test("10/11 member batch is not limited by provider PR link metadata: independently verified delivery, exact one-shot open completion scope and every actual provider closure",async()=>{
  let s=await fixture(12),ids=s.issues.slice(0,11).map(i=>i.id),[a]=s.issues;
- s=(await report(s,batch(s,ids))).state;
+ s=act(s,'queue.batch_select',{projectId,queueRevision:q(s).revision,issueIds:ids,reason:'Explicit fictional owner group'});
  const rootGrant={...grant,workstreams:["issue:"+a.id]},w=(op,seq)=>({type:"worker.lifecycle",projectId,workstreamId:"issue:"+a.id,taskId:a.id,runId:"eleven",generation:1,seq,op,observedAt:now,reportId:"eleven-"+op,summary:"Synthetic "+op,evidenceUrl:"https://example.com/proof"});
  s=(await applyReport(s,w("start",0),rootGrant,{now})).state;
  s=act(s,"pm.publish",pm(s,ids));const r=s.pmReviews[0];assert.equal(r.batchIssues.length,11);
