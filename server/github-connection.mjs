@@ -100,6 +100,7 @@ async function activate(db,k,hash,r,app,inst,clock,expectedPhase='install'){
  // and account. Keep history; never erase a protected pending/active App.
  await stmt(db,"UPDATE workbench_github_connection_flows SET phase='recovered' WHERE human_id=? AND owner_login=? AND account_type=? AND phase IN ('converting','recovery') AND cipher IS NULL",r.human_id,r.owner_login,r.account_type).run();
 }
+const dismissibleSetupPhases=['manifest','converting','recovery','verify_app','install','guided_manifest','guided_converting','guided_recovery','guided_verify','guided_confirm','guided_setup','guided_install_confirm'];
 const registrationSummary=(id,app,phase)=>({id,appId:app.id,owner:app.owner,type:app.type,slug:app.slug,phase});
 async function knownInstallationAccounts(db,app){
  const names=new Set([app.owner]);const rs=(await stmt(db,"SELECT json_extract(record,'$.sourceUrl') sourceUrl,json_extract(record,'$.identity.provider') provider,json_extract(record,'$.identity.externalId') externalId FROM workbench_records WHERE kind='projects' ORDER BY ordinal LIMIT 500").all()).results||[];
@@ -139,7 +140,16 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    if(k){const active=(await stmt(db,"SELECT * FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_verify','guided_confirm','guided_setup','guided_install_confirm') AND expires_at>? ORDER BY expires_at LIMIT 16",human.id,clock()).all()).results||[];
     for(const r of active)try{const saved=await open(k,flowLabel(r.state_hash),r.cipher);if(['guided_verify','guided_confirm'].includes(r.phase))registrations.push(registrationSummary(r.state_hash,saved,r.phase));else{const {app}=await sharedRegistration(db,k,saved.sharedRef);if(r.phase==='guided_setup')guidedPending.push({id:r.state_hash,installUrl:appManage(app)+'?state='+saved.setupState,accounts:await knownInstallationAccounts(db,app)});else installationConfirmations.push({id:r.state_hash,account:r.owner_login,type:r.account_type,access:saved.selection==='all'?'All Repositories':'Selected Repositories'})}}catch{}
    }
-   return json({available:!!k&&!!origin,sharedApp,registrations,guidedRegistrationWaiting,guidedPending,installationConfirmations,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+   const partialSetups=((await stmt(db,"SELECT state_hash,owner_login,phase,expires_at FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ("+dismissibleSetupPhases.map(()=>"?").join(",")+") ORDER BY expires_at LIMIT 64",human.id,...dismissibleSetupPhases).all()).results||[]).map(r=>({id:r.state_hash,account:r.owner_login||null,phase:r.phase,expired:r.expires_at<=clock()}));
+   return json({available:!!k&&!!origin,sharedApp,registrations,guidedRegistrationWaiting,guidedPending,installationConfirmations,partialSetups,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+  }
+  if(path==='/dismiss-setup'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id'])||typeof b.id!=='string'||!/^[a-f0-9]{64}$/.test(b.id))fail('Exact setup required');
+   const r=await flow(db,b.id);if(!r||r.human_id!==human.id||!dismissibleSetupPhases.includes(r.phase))fail('Setup changed or unavailable',409);
+   // Keep the historical setup row, destroy only the selected unfinished
+   // flow's transient secret. A callback that won the CAS is not eligible.
+   const q=await stmt(db,"UPDATE workbench_github_connection_flows SET phase='cancelled',cipher=NULL WHERE state_hash=? AND human_id=? AND phase=?",b.id,human.id,r.phase).run();if(q.meta.changes!==1)fail('Setup changed',409);
+   return json({dismissed:true});
   }
   if(!k||!origin)fail('GitHub Connection setup is unavailable on this installation',503);
   if(['/begin-guided','/begin-guided-page'].includes(path)&&request.method==='POST'){

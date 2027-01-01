@@ -34,18 +34,21 @@ async function load(){
    if(!sharedApp&&c.status==='Connected'&&v.available)actions.push(button('Use One App',()=>{if(window.confirm('Reuse this App across accounts? Each account approves its own read-only access.'))act('/enable-shared',{account:c.account,version:c.version},'GitHub App Ready')}));
    card(c.account,c.status+' · '+c.access,actions)
   }
-  for(const r of registrations)card((r.phase==='guided_verify'?'App Found: ':'Verified App: ')+r.slug,'Owner: '+r.owner+' · '+typeLabel(r.type)+' · Read-only', [r.phase==='guided_verify'?button('Verify App',()=>act('/verify-guided-app',{id:r.id})):button('Use This App',()=>act('/confirm-app',{id:r.id},'GitHub App Ready')),button('Cancel',()=>act('/cancel-guided',{id:r.id}))]);
-  for(const r of sharedApp?[]:waiting)card('App Setup In Progress',r.phase==='guided_manifest'?'Complete App creation in the GitHub tab. If you already created it, use the existing App instead.':'If GitHub created your App, use the existing App instead of creating another.',[button('Cancel Setup',()=>act('/cancel-guided',{id:r.id}))]);
+  const dismiss=id=>button('Dismiss',()=>{if(window.confirm('Dismiss this unfinished setup in Workbench? Nothing is deleted on GitHub.'))act('/dismiss-setup',{id},'Setup Dismissed')});
+  for(const r of registrations)card((r.phase==='guided_verify'?'App Found: ':'Verified App: ')+r.slug,'Owner: '+r.owner+' · '+typeLabel(r.type)+' · Read-only', [r.phase==='guided_verify'?button('Verify App',()=>act('/verify-guided-app',{id:r.id})):button('Use This App',()=>act('/confirm-app',{id:r.id},'GitHub App Ready')),dismiss(r.id)]);
+  for(const r of sharedApp?[]:waiting)card('App Setup In Progress',r.phase==='guided_manifest'?'Complete App creation in the GitHub tab. If you already created it, use the existing App instead.':'If GitHub created your App, use the existing App instead of creating another.',[dismiss(r.id)]);
   for(const p of guidedPending){
    const actions=[],a=safeLink(p.installUrl,'install','Open GitHub');if(a&&v.available)actions.push(a);
    const n=card('Waiting For GitHub','Choose the account and repositories on GitHub. If GitHub did not return here, check a registered account below.',actions);
    const row=element('div',undefined,'github-actions'),select=element('select');select.setAttribute('aria-label','Registered GitHub Account');select.append(element('option','Choose Account'));select.options[0].value='';
    for(const name of p.accounts||[]){const o=element('option',name);o.value=name;select.append(o)}
-   const feedback=element('p',undefined,'form-feedback error');feedback.setAttribute('role','alert');feedback.hidden=true;const check=button('Check Connection',()=>{if(select.value)act('/find-installation',{id:p.id,account:select.value},null,feedback);else errorText(feedback,'Select the account you approved on GitHub.')});row.append(select,check,button('Cancel',()=>act('/cancel-guided',{id:p.id})));n.append(row,feedback)
+   const feedback=element('p',undefined,'form-feedback error');feedback.setAttribute('role','alert');feedback.hidden=true;const check=button('Check Connection',()=>{if(select.value)act('/find-installation',{id:p.id,account:select.value},null,feedback);else errorText(feedback,'Select the account you approved on GitHub.')});row.append(select,check,dismiss(p.id));n.append(row,feedback)
   }
-  for(const i of installations)card('Connect '+i.account,typeLabel(i.type)+' · '+i.access+' · Read-only', [button('Confirm Connection',()=>act('/confirm-installation',{id:i.id},i.account+' Connected')),button('Cancel',()=>act('/cancel-guided',{id:i.id}))]);
+  for(const i of installations)card('Connect '+i.account,typeLabel(i.type)+' · '+i.access+' · Read-only', [button('Confirm Connection',()=>act('/confirm-installation',{id:i.id},i.account+' Connected')),dismiss(i.id)]);
   // Older already-started private setup can still be finished safely.
-  for(const p of v.pending||[]){const a=safeLink(p.installUrl,'install','Open GitHub');card(p.account,p.status+' · Pending GitHub Authorization',v.available?[...a?[a]:[],button('Finish Setup',()=>act('/finish',{id:p.id}))]:[])}
+  for(const p of v.pending||[]){const a=safeLink(p.installUrl,'install','Open GitHub');card(p.account,p.status+' · Pending GitHub Authorization',v.available?[...a?[a]:[],button('Finish Setup',()=>act('/finish',{id:p.id})),dismiss(p.id)]:[dismiss(p.id)])}
+  const shown=new Set([...registrations,...(sharedApp?[]:waiting),...guidedPending,...installations,...(v.pending||[])].map(x=>x.id));
+  for(const p of v.partialSetups||[])if(!shown.has(p.id))card(p.expired?'Expired GitHub Setup':'Interrupted GitHub Setup',p.account||'App setup is not complete',[dismiss(p.id)]);
   if((v.recovery||[]).length&&!sharedApp&&!registrations.length)message('Setup interrupted. Use your existing App instead of creating another.');
  }catch(e){message('Connection Unavailable');errorText(actionError,e.message);connect.hidden=true;recover.hidden=true;form.hidden=true}
 }

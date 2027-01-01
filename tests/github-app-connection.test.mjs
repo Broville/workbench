@@ -313,3 +313,21 @@ test('guided same-origin form handoff is specifically bounded, private and scope
   assert.equal((await go()).status,409);
  }finally{f.db.close()}
 });
+
+test('owner dismisses exact interrupted and expired setup only, preserving all other history and connection identity',async()=>{
+ const f=fixture();try{
+  const a=await(await f.route('/begin',{account:'alpha',type:'Organization'})).json(),hash=H(new URL(a.action).searchParams.get('state'));
+  const second=await(await f.route('/begin',{account:'beta',type:'Organization'})).json(),other=H(new URL(second.action).searchParams.get('state'));
+  f.db.sqlite.prepare("UPDATE workbench_github_connection_flows SET phase='recovery',expires_at=0 WHERE state_hash=?").run(hash);
+  const status=await(await f.route('')).json();assert.ok(status.partialSetups.some(x=>x.id===hash&&x.expired));assert.ok(status.partialSetups.some(x=>x.id===other&&!x.expired));
+  const route=(who,body,headers={})=>githubConnectionRoute(request('/api/github-connection/dismiss-setup',body,headers),f.db,{env,human:who,provider:f.provider,clock:()=>time});
+  assert.equal((await route({id:'owner:foreign'},{id:hash})).status,409);
+  assert.equal((await route(human,{id:hash},{origin:'https://evil.test'})).status,403);
+  const before=f.calls.length;assert.equal((await route(human,{id:hash})).status,200);assert.equal(f.calls.length,before);
+  assert.equal(f.db.sqlite.prepare('SELECT phase FROM workbench_github_connection_flows WHERE state_hash=?').get(hash).phase,'cancelled');
+  assert.equal(f.db.sqlite.prepare('SELECT phase FROM workbench_github_connection_flows WHERE state_hash=?').get(other).phase,'manifest');
+  assert.equal((await route(human,{id:hash})).status,409);
+  f.db.sqlite.prepare("UPDATE workbench_github_connection_flows SET phase='complete' WHERE state_hash=?").run(other);
+  assert.equal((await route(human,{id:other})).status,409);
+ }finally{f.db.close()}
+});
