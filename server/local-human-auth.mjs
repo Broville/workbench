@@ -16,7 +16,7 @@ export function createLocalHumanAuth(env=process.env){
  function human(req){const auth=req.headers.authorization||'';if(/^Bearer\s/i.test(auth))return null;let verified=Boolean(session(req));if(!verified&&auth.startsWith('Basic ')&&auth.length<=1500){let decoded;try{decoded=Buffer.from(auth.slice(6),'base64').toString('utf8')}catch{}if(decoded?.startsWith('owner:'))verified=equal(decoded.slice(6))}return verified?{provider:'local',id:'owner:local'}:null}
  async function route(req,res,u,respond){
   if(!['/login','/logout'].includes(u.pathname))return false;
-  if(u.pathname==='/login'&&req.method==='GET'){respond(res,200,loginHTML(false),'text/html; charset=utf-8');return true}
+  if(u.pathname==='/login'&&req.method==='GET'){respond(res,200,loginHTML(false),'text/html; charset=utf-8',{'Referrer-Policy':'same-origin'});return true}
   const origin='http://'+req.headers.host;
   if(req.method!=='POST'||req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site'){respond(res,403,{error:'Same-origin sign-in required'});return true}
   if(u.pathname==='/logout'){const id=session(req);if(id)sessions.delete(id);res.writeHead(303,{'Location':'/login','Set-Cookie':cookie('',0),'Cache-Control':'no-store'});res.end();return true}
@@ -24,7 +24,7 @@ export function createLocalHumanAuth(env=process.env){
   let n=0,parts=[];for await(const chunk of req){n+=chunk.length;if(n>4096){respond(res,413,{error:'Request too large'});return true}parts.push(chunk)}
   const form=new URLSearchParams(Buffer.concat(parts).toString('utf8'));const bucket=Math.floor(Date.now()/60000);if(bucket!==failureBucket){failureBucket=bucket;failures=0}
   if(failures>=10){respond(res,429,{error:'Too many sign-in attempts'});return true}
-  if(form.getAll('username').length!==1||form.getAll('password').length!==1||form.get('username')!=='owner'||!equal(form.get('password'))){failures++;respond(res,401,loginHTML(true),'text/html; charset=utf-8');return true}
+  if(form.getAll('username').length!==1||form.getAll('password').length!==1||form.get('username')!=='owner'||!equal(form.get('password'))){failures++;respond(res,401,loginHTML(true),'text/html; charset=utf-8',{'Referrer-Policy':'same-origin'});return true}
   failures=0;for(const [id,at] of sessions)if(at<=Date.now())sessions.delete(id);if(sessions.size>=32)sessions.delete(sessions.keys().next().value);
   const token=randomBytes(32).toString('base64url');sessions.set(hash(token).toString('hex'),Date.now()+ttl);res.writeHead(303,{'Location':'/','Set-Cookie':cookie(token,86400),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();return true;
  }

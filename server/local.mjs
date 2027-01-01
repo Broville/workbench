@@ -37,8 +37,8 @@ const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw ne
 const localAuth=createLocalHumanAuth();
 let chain=Promise.resolve();
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
-function respond(res,status,body,contentType="application/json; charset=utf-8"){
-  res.writeHead(status,{...headers,"Content-Type":contentType});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
+function respond(res,status,body,contentType="application/json; charset=utf-8",extraHeaders={}){
+  res.writeHead(status,{...headers,"Content-Type":contentType,...extraHeaders});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
 }
 async function readJSON(req){
   if(!(req.headers["content-type"]||"").startsWith("application/json"))throw new APIError("Expected application/json",415);
