@@ -1,4 +1,5 @@
 import SwiftUI
+func currentEnvironmentLabel(_ environment:String,current:Bool,productionRollout:Bool=false)->String{current && environment=="Canary" && !productionRollout ? "Staging":environment}
 import AppKit
 struct GuideAvailability:Codable,Equatable {let status:String;let reason:String?;let archiveId:String?}
 struct GuideSummary:Codable,Equatable {let revision:Int;let environments:[String];let availability:[String:GuideAvailability]}
@@ -12,6 +13,7 @@ struct GuideCapture:Codable {let asset:GuideAsset;let placements:[String:GuidePl
 struct GuidePage:Codable,Identifiable {let id:String;let label:String?;let pages:[GuidePage]?}
 struct GuideRelease:Codable,Identifiable {
     let id:String;let environment:String;let version:String;let label:String;let status:String?
+    var productionRollout:Bool?=nil
     let captures:[String:String];let fullViews:[String:[GuidePage]]?
     let profileOrientationViews:[String:[String:[String:GuidePage]]]?
     func pages(screen:String,mode:String,orientation:String)->[GuidePage]{
@@ -82,9 +84,9 @@ struct FieldGuideSheet:View {
             HStack{Text("Development Field Guide").font(.title2.bold());Spacer();ButtonP(title:"Close"){dismiss()}}
             if let pr=projection {
                 Text(pr.mode=="current" ? "Verified Current Guide":pr.mode=="preview" ? "Limited QA Preview":pr.mode=="historical" ? "Historical Archive · No Deployment Change":"Current Guide Unavailable").font(.headline)
-                ForEach(pr.availability.keys.sorted(),id:\.self){k in if let a=pr.availability[k]{Text(k+": "+(a.status=="verified" ? "Verified Current Guide":(a.reason ?? a.status))).caption()}}
+                ForEach(pr.availability.keys.sorted(),id:\.self){k in if let a=pr.availability[k]{Text(currentEnvironmentLabel(k,current:pr.mode=="current")+": "+(a.status=="verified" ? "Verified Current Guide":(a.reason ?? a.status))).caption()}}
                 Picker("Release",selection:$archive){Text("Current Release").tag("");ForEach(pr.archives){a in Text(a.environment+" "+a.version+(a.complete ? " · Archive":" · Preview")).tag(a.id)}}.onChange(of:archive){_,_ in Task{await load()}}
-                if let x=pr.index,pr.mode=="current",x.currentSets.count>1{Picker("Current Environment",selection:$currentRelease){ForEach(x.sets.filter{x.currentSets.contains($0.id)},id:\.id){r in Text(r.environment+" "+r.version).tag(r.id)}}.onChange(of:currentRelease){_,_ in screen=release?.captures.keys.sorted().first ?? "";reset()}}
+                if let x=pr.index,pr.mode=="current",x.currentSets.count>1{Picker("Current Environment",selection:$currentRelease){ForEach(x.sets.filter{x.currentSets.contains($0.id)},id:\.id){r in Text(currentEnvironmentLabel(r.environment,current:true,productionRollout:r.productionRollout==true)+" "+r.version).tag(r.id)}}.onChange(of:currentRelease){_,_ in screen=release?.captures.keys.sorted().first ?? "";reset()}}
                 if let r=release {
                     Picker("Screen",selection:$screen){ForEach(r.captures.keys.sorted(),id:\.self){k in Text(pr.catalog?.screens[k]?.name ?? k).tag(k)}}.onChange(of:screen){_,_ in reset()}
                     Picker("View",selection:$mode){ForEach(["Full","Tablet","Mobile"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented).onChange(of:mode){_,_ in reset()}

@@ -31,7 +31,7 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  assert.equal(await evidenceReference.getByRole("link").count(),0);
  if(name==="desktop"){await evidenceReference.getByRole("button",{name:"Copy Source URL",exact:true}).click();assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"https://github.com/example/fictional-pm/pull/43/checks")}
  await proof("in-app-check-reference");await evidenceReference.getByRole("button",{name:"Close",exact:true}).click();
- assert.equal(await dialog().getByRole("link",{name:"Open App / Canary",exact:true}).getAttribute("href"),"https://example.com/fictional-preview");
+ assert.equal(await dialog().getByRole("link",{name:"Open App / Staging",exact:true}).getAttribute("href"),"https://example.com/fictional-preview");
  assert.equal(await dialog().getByRole("link",{name:"Development Field Guide",exact:true}).getAttribute("href"),"https://example.com/fictional-guide");
  await proof("technical-details");await dialog().getByRole("button",{name:"Close Technical Details",exact:true}).click();await page.locator("#detail-layer[open]").waitFor();
  await page.locator("#detail-layer").getByRole("heading",{name:"What To Test",exact:true}).scrollIntoViewIfNeeded();await proof("showcase");
