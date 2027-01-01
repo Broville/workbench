@@ -1,3 +1,4 @@
+import {markLegacyFixtureProject} from "./legacy-workflow-fixture.mjs";
 // Disposable fictional owner and adapter records only. No remote provider/network operations.
 import {makeLifecycleFixture} from "./lifecycle-fixture.mjs";
 import {qualifyFixtureIssue} from './fixture-duplicate.mjs';
@@ -12,7 +13,7 @@ export async function seedPipelineFixture(file){
  const initial=await makeLifecycleFixture();await mkdir(path.dirname(file),{recursive:true,mode:0o700});
  await writeFile(file,JSON.stringify(initial),{flag:"wx",mode:0o600});
  const store=localStore(file+".sqlite",initial);await chmod(file+".sqlite",0o600);
- const act=async(type,payload)=>{const a={type,payload};const before=await store.readMutation(actionSelectors(a));const next=applyAction(before,{...a,revision:before.revision});if(next!==before&&!await store.commit(before,next))throw Error("Fixture conflict")};
+ const act=async(type,payload)=>{const a={type,payload};const before=await store.readMutation(actionSelectors(a));const next=applyAction(before,{...a,revision:before.revision});markLegacyFixtureProject(before,next,type,payload);if(next!==before&&!await store.commit(before,next))throw Error("Fixture conflict")};
  const project=async(name,identity,sourceUrl="")=>{await act("project.create",{name,description:"Fictional pipeline fixture",objective:"Verify the issue lifecycle",identity,sourceUrl});return (await store.readSnapshot()).projects.find(p=>p.name===name).id};
  const local=await project("Trellis",{provider:"local",externalId:"trellis-fictional"});
  await act("queue.settings",{projectId:local,queueRevision:0,autoImplementation:false,autoOrder:false});

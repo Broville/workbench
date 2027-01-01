@@ -1,3 +1,4 @@
+import {stampWorkflowSelection} from "./workflow-contract.mjs";
 import {autoBatchEnabled,autoBatchProof} from "./auto-batch.mjs";
 import {markDuplicatePending,checkDuplicate,requireDuplicateDraft,requireDuplicateCreate,requireUniqueLocalScope} from "./duplicate-check.mjs";
 import {purgeDraft} from "./draft-purge.mjs";
@@ -30,7 +31,7 @@ function fillPending(s,p){for(const i of (s.issues||[]).filter(i=>i.projectId===
 function select(s,p,i,now,reason){
  if(p.status==="shelved"||p.shelfRequested||queue(p).activeIssueId||ownsRun(p.worker))fail("Project cannot select another root",409);
  if(!compatible(p,i))fail("Issue not eligible for selection",409);
- i.queued=false;i.selectedAt=now;const workstreamId="issue:"+i.id;i.selection={reason,observedAt:now,taskId:i.id,workstreamId};
+ stampWorkflowSelection(p,i,now);i.queued=false;i.selectedAt=now;const workstreamId="issue:"+i.id;i.selection={reason,observedAt:now,taskId:i.id,workstreamId};
  s.workstreams??=[];const stream=s.workstreams.find(w=>w.id===workstreamId);const row={id:workstreamId,projectId:p.id,title:i.title,status:"queued",nextStep:"Selected issue; awaiting actual worker start",updatedAt:now,evidenceUrl:i.external?.url??""};if(stream)Object.assign(stream,row);else s.workstreams.push(row);
  queue(p).activeIssueId=i.id;queue(p).activeWorkstreamId=workstreamId;delete queue(p).selectedRelease;bump(p);fillPending(s,p);
 }
@@ -125,7 +126,7 @@ function selectQueued(s,p,i,now,source){
  q.plannedBatches=q.plannedBatches.filter(b=>b.id!==plan.id);delete q.plannedBlocked;
  for(const member of all)delete member.plannedBatchId;
  select(s,p,i,now,source+" planned batch");
- for(const member of all.slice(1)){member.queued=false;member.batchRootId=i.id;member.updatedAt=now}
+ for(const member of all.slice(1)){if(i.workflow)stampWorkflowSelection(p,member,now);member.queued=false;member.batchRootId=i.id;member.updatedAt=now}
  q.activeBatch={id:i.id,rootIssueId:i.id,issueIds:[...plan.issueIds],original:plan.original,reason:plan.reason,source:plan.source,...plan.autoBatchEvidence?{autoBatchEvidence:plan.autoBatchEvidence}:{},selectedAt:now,plannedBatchId:plan.id,plannedAt:plan.createdAt};
  bump(p);fillPending(s,p);
 }
@@ -150,7 +151,7 @@ function selectBatch(s,p,x,now,source){
   ordered(s,p).forEach((i,n)=>i.position=n+1);
  }
  if(!q.activeIssueId)select(s,p,rootIssue,now,source+" batch");
- const members=all.slice(1);for(const i of members){i.queued=false;i.batchRootId=rootIssue.id;i.updatedAt=now;}
+ const members=all.slice(1);for(const i of members){if(rootIssue.workflow)stampWorkflowSelection(p,i,now);i.queued=false;i.batchRootId=rootIssue.id;i.updatedAt=now;}
  q.activeBatch={id:rootIssue.id,rootIssueId:rootIssue.id,issueIds:ids,original,reason,source,selectedAt:now};bump(p);fillPending(s,p);
  return record(p,rootIssue,"Related issue batch selected with one worker root",{batchIssueIds:ids});
 }
@@ -193,7 +194,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.agree","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid){
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
@@ -210,21 +211,34 @@ export function pipelineAction(s,type,payload,now,uuid){
   const i=makeIssue(s,p,r,{title:"Adopt GitHub Issue #"+number,body:raw},now,uuid);i.status="adoption_pending";i.legacyReconcileOnly=true;delete i.duplicatePreflight;i.adoption={number,handoffUrl,handoffNote,requestedAt:now,priorDispatchStopped:true};queue(p);
   return record(p,i,"Receipt-only adoption requested; awaiting scoped source observation",{status:"verification_pending",evidenceUrl:handoffUrl});
  }
- if(type==="intake.request"){
-  allowed(x,["projectId","channel","sourceId","text","artifactIds","scopes","legacyMarker"]);
-  const channel=x.channel;if(!["chat","voice","workbench","capture"].includes(channel))fail("Invalid owner source channel");
+ if(type==="intake.request"||type==="intake.agree"){
+  const agreementOnly=type==="intake.agree";
+  allowed(x,agreementOnly?["projectId","channel","sourceId","text","artifactIds"]:["projectId","channel","sourceId","text","artifactIds","scopes","legacyMarker"]);
+  const channel=x.channel;if(!["chat","voice","workbench","capture","workshop"].includes(channel))fail("Invalid owner source channel");
   const id=channel+":"+key(x.sourceId,"source receipt ID"),raw=need(x.text,"request text",11000);
   if(channel==="capture"){const c=s.captures.find(c=>c.id===x.sourceId);if(!c||c.noteStatus==="deleted"||c.text!==raw||(c.projectId&&c.projectId!==p.id))fail("Capture source receipt does not match retained note",409)}
+  if(channel==="workshop"){const m=(s.workshopMessages||[]).find(m=>m.id===x.sourceId);if(!m||m.role!=="owner"||m.projectId!==p.id||m.text!==raw)fail("Workshop source must match an exact retained owner message",409);}
   const previous=s.intakes.find(r=>r.id===id);if(previous?.input?.purgeFenced){if(previous.projectId!==p.id)fail("Source receipt already bound",409);return {duplicate:true}}
   const refs=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"request",sourceId:id},{legacy:true});
+  if(agreementOnly){
+   const input={projectId:p.id,channel,sourceId:x.sourceId,text:raw,artifactIds:refs};
+   if(previous){const prior=Object.fromEntries(Object.keys(input).map(k=>[k,previous.input[k]]));if(!previous.agreement||!same(prior,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
+   s.intakes.push({id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,agreement:{status:"agreed",authority:"authenticated-instance-owner",agreedAt:now},createdAt:now});
+   return record(p,null,"Owner agreement recorded; no issue draft or execution started",{entityId:id,status:"recorded"});
+  }
   const proposals=proposalList(raw,x.scopes);if(new TextEncoder().encode(JSON.stringify(proposals)).length>16000)fail("Draft scope set too large");
   const legacyMarker=x.legacyMarker??null;
   if(legacyMarker!==null&&(typeof legacyMarker!=="string"||!/^<!-- workbench-request:[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99} -->$/.test(legacyMarker)||proposals.length!==1||["local","site"].includes(p.identity.provider)))fail("Legacy reconciliation requires one exact provider marker and scope");
   const input={projectId:p.id,channel,sourceId:x.sourceId,text:raw,artifactIds:refs,proposals,...legacyMarker?{legacyMarker}:{}};
-  if(previous){if(!same(previous.input,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
-  const r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,createdAt:now};
+  let r;
+  if(previous?.agreement?.status==="agreed"){
+   const base=Object.fromEntries(Object.keys(previous.input).map(k=>[k,input[k]]));
+   if(!same(previous.input,base)||legacyMarker)fail("Source receipt reused with changed scope or content",409);
+   r=previous;r.input=input;r.agreement={...r.agreement,status:"refined",refinedAt:now};
+  }else if(previous){if(!same(previous.input,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
+  else r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,createdAt:now};
   if(legacyMarker&&s.issues.some(i=>i.projectId===p.id&&marker(i)===legacyMarker))fail("Legacy issue marker already bound",409);
-  s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;i.status="draft";delete i.duplicatePreflight;}}
+  if(!previous)s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;i.status="draft";delete i.duplicatePreflight;}}
   queue(p);return record(p,null,"Owner request captured; "+proposals.length+(p.identity.provider==="github"&&!legacyMarker?" provisional scope(s) awaiting repository duplicate check":" draft(s) awaiting Issue Draft Approval"),{entityId:r.id,status:"pending"});
  }
  if(type==="queue.batch_group"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return groupBatch(s,p,x,now,uuid)}
@@ -254,6 +268,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   return record(p,i,"Deleted unapproved draft (content removed; replay identity retained)",{title:"Deleted Draft",status:"purged",draftPurged:true});
  }
  if(type==="issue.reconcile_completed"){
+  if(s.issues.find(i=>i.id===x.issueId&&i.projectId===p.id)?.workflow?.coordinationRequired)fail("Coordinated work requires its exact verified provider closure; legacy completion reconciliation is not available",409);
   allowed(x,["projectId","issueId","queueRevision","draftRevision","candidate","sourceId","confirm"]);exactQueue(p,x.queueRevision);
   if(ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);
   if((s.issues||[]).some(v=>v.id!==i.id&&v.manualRecovery?.decision?.priorApproval?.sourceId===x.sourceId))fail("Prior owner decision source is already bound",409);

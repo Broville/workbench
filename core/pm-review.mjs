@@ -132,6 +132,10 @@ function showcase(s,p,i,input,now,reporter){
    previous.priorStatus=previous.status;previous.status="superseded";previous.supersededByHead=input.candidate;
  }
  const candidate=key(input.candidate,"exact candidate"),id=pmId(i,revision),provider=i.external.provider,isGit=provider==="github",evidenceOnly=input.candidateType==="evidence_only";
+ if(i.workflow?.coordinationRequired&&!evidenceOnly&&input.releasePlan?.policy!=="source-only-after-pm"){
+  const proof=i.workflowCoordination,stage=proof?.stage;const previewOnly=!input.appUrl&&proof?.preview?.mode==="verified-private-artifact"&&proof.preview.candidate===candidate&&proof.preview.tree===input.releasePlan?.candidateTree&&Array.isArray(input.artifactIds)&&input.artifactIds.length>0;let target;try{if(!previewOnly)target=new URL(input.appUrl).origin}catch{fail("Exact reserved Staging target required",409)}
+  if((!previewOnly&&(!stage||stage.candidate!==candidate||stage.tree!==input.releasePlan?.candidateTree||stage.targetOrigin!==target))||!(previewOnly?proof.preview.observedAt:stage?.observedAt)||Math.abs(Date.parse(now)-Date.parse(previewOnly?proof.preview.observedAt:stage.observedAt))>60000)fail("Independently verified exact Stage candidate required before Showcase",409);
+ }
  if(input.candidateType!==undefined&&!evidenceOnly)fail("Unsupported candidate type");
  if(evidenceOnly&&previous&&!evidenceType(previous))fail("A designated PR review cannot become evidence-only",409);
  if(!["github","local","site"].includes(provider))fail("No supported exact PM source adapter",409);

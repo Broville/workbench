@@ -1,3 +1,4 @@
+import {authorizeCoordinatedOperation,retainCoordinationProof} from "./coordinated-delivery.mjs";
 import {archiveDigest,verifyPriorRunArchives} from "./prior-run-archive.mjs";
 import {isChatReport,chatReport} from "./workshop-chat.mjs";
 import {applyWorkshop} from "./workshop.mjs";
@@ -75,7 +76,7 @@ function normalize(payload,grant,now){
  }
  return x;
 }
-export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),maintenanceRecovery=null}={}){
+export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),maintenanceRecovery=null,coordinationReader}={}){
  if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
  const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
  if(payload?.type==="review.workshop"){
@@ -127,8 +128,9 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
     archiveContext={eventId:uuid(),digest:await hash(priorRecovery),previousVerified,previousRecord,historicRecord};
    }
   }
-  const state=structuredClone(current),a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery,archiveContext,priorPlanArchive}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
-  if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt}};
+  const coordination=await authorizeCoordinatedOperation(current,p,{now,reader:coordinationReader,grant});
+  const state=structuredClone(current);retainCoordinationProof(state,p,coordination);const a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery:coordination?.compatibilityAuthority??maintenanceRecovery,archiveContext,priorPlanArchive}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
+  if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt,...coordination?{coordinationProof:coordination}:{}}};
   if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   // The same exact accepted candidate Guide event seals the original raw
@@ -152,7 +154,8 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   return {state:current,receipt:{accepted:true,duplicate:true,reportId:p.reportId,...existing.worker?{worker:existing.worker}:{}}};
  }
  if(!current.projects.some(x=>x.id===p.projectId))throw new APIError("Report outside scope",403);
- const state=structuredClone(current);
+ const coordination=await authorizeCoordinatedOperation(current,p,{now,reader:coordinationReader,grant});
+ const state=structuredClone(current);retainCoordinationProof(state,p,coordination);
  const eventId=uuid();let context={},worker;
  if(p.type==="progress"){
   const streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;

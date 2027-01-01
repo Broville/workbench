@@ -40,7 +40,7 @@ test("real web and native PM surfaces bind in-app evidence viewer without generi
  const web=source("web/app.js"),native=source("mac/Sources/StructuredReview.swift"),attachments=source("mac/Sources/Attachments.swift");
  const pm=web.slice(web.indexOf("function pmDetail("),web.indexOf("function questionDetail("));
  assert.match(pm,/pmEvidenceLink\('Checks'/);
- assert.match(pm,/pmDestinationLink\('Open App \/ Canary'/);
+ assert.match(pm,/pmDestinationLink\('Open App \/ Staging'/);
  assert.match(web,/decodeVerifiedEvidence\(/);
  assert.match(web,/class:'evidence-reference-dialog'/);
  assert.match(native,/PMEvidenceLink\(m:m,title:"Policy Evidence"/);

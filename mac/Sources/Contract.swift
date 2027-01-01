@@ -28,7 +28,8 @@ struct BatchAvailability:Codable,Equatable {let queueRevision:Int;let eligibleIs
 struct QueueControl:Codable,Equatable {let revision:Int;let autoImplementation:Bool;let autoOrder:Bool;let activeIssueId:String?;let activeWorkstreamId:String?;let pendingDrafts:Int?;let verificationPending:Bool?;let queuedCount:Int?;let recommendation:QueueRecommendation?;var activeBatch:RelatedBatch?=nil;var retiringIssueId:String?=nil;var plannedBatches:[PlannedBatch]?=nil;var autoBatch:Bool?=nil}
 struct IntakeSource:Codable,Equatable {let channel:String;let sourceId:String;let authority:String;let receivedAt:String}
 struct IntakeInput:Codable,Equatable {let text:String;let artifactIds:[String]}
-struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String}
+struct IntakeAgreement:Codable,Equatable {let status:String;let authority:String;let agreedAt:String;var refinedAt:String?=nil}
+struct IntakeRecord:Codable,Equatable,Identifiable {let id:String;let projectId:String;let source:IntakeSource;let input:IntakeInput;let createdAt:String;var agreement:IntakeAgreement?=nil}
 struct IssueApproval:Codable,Equatable {let draftRevision:Int;let approvedAt:String}
 struct IssueReceipt:Codable,Equatable {let observedAt:String;let source:String;let evidenceUrl:String?}
 struct NoCodeSource:Codable,Equatable {let startRevision:String;let sourceRevision:String;let sourceUrl:String;let noSourceChanges:Bool}

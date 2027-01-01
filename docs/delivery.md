@@ -1,17 +1,30 @@
 # Workbench Delivery
 
-1. Capture the owner request and obtain exact Issue Draft Approval.
-2. Select one eligible root; related individually approved scopes may be batched explicitly with one worker and exact ordered membership. Record source evidence and current worker lease; never fabricate state.
-3. Work from latest verified main. Use scoped issue-linked commits and an exact candidate PR. For each change include acceptance checks and cross-project skill impact; see [AGENTS.md](../AGENTS.md).
-4. Qualify local/web/native as appropriate, build the isolated candidate Canary using the private Site procedure, and provide a complete hands-on PM Showcase. Synthetic fixtures cannot dispatch actual providers. Keep it pinned until PM resolves. See [Canary](canary.md).
-5. Owner PM approval authorizes Workbench's normal exact-head merge and direct verified deployment of current main. Check provider state, requirements and collaborator changes immediately before merge; verify production identity, data, ACL and rollback target afterward. Confirm actual closure by provider receipt. If candidate changes, repeat PM Testing. Preserve old evidence.
-6. Clean only owned verified merged branch using an exact-tip guard when permitted; preserve shared/protected branches and any outstanding work.
+## Nine Phases
 
-Skill impact is a separate Broville Skills issue, linked and validated independently. There is no extra Workbench approval gate and no blanket policy change for other projects.
+1. **Ideation:** Capture Chat, Voice, Notes and Workshop ideas. An explicit owner agreement retains the original source without creating a draft or starting work. An attributed agent note is not independent owner approval.
+2. **Refine And Draft:** Clarify, research proportionately and search the exact repository for duplicates. Refine the retained agreement without changing its identity; present the exact draft at **Issue Draft PM Approval**.
+3. **Create And Queue:** Recheck duplicate evidence after approval; create at most once. Select one issue or approved compatible batch per team/project; separate auto-implementation, auto-order and auto-batch controls remain independent.
+4. **Plan And Implement:** Read the current constitution ([AGENTS.md](../AGENTS.md)); record spec, plan, tasks, analysis, actual failing-first tests and isolated integration. Transfer evidence-backed universal UX lessons, never project preferences or private feedback.
+5. **Verify And Qualify:** Qualify the exact PR, CI, isolated [Staging](canary.md), Field Guide and hands-on Showcase. Capture scoped UX feedback; read-only preflight for universal lessons is not external publication. Automatic skill publication remains disabled until that product/integration is qualified. **PM Testing Approval** is the exact candidate the owner reviews and tests before release.
+6. **Production Release:** Recheck latest main and actual provider state; coordinate the exact approved candidate. A material candidate change requires targeted SDD Light/TDD Light, actual integration, fresh qualification and PM Testing. No extra approval is required for normal release of the unchanged exact approved candidate.
+7. **Verify Release:** Confirm actual deployed or distributed identity, health, data, access, rollback target and matching Guide. Never equate Staging or an image build with Production.
+8. **Close Issue:** Independently verify actual provider closure before advancing the queue; retain all historical approvals and source evidence.
+9. **Cleanup And Continue:** Release only the exact owned coordination claims; delete only an owned merged branch if independently permitted and exact tip guarded. Preserve shared, protected and pending branches. Continue the next eligible issue.
+
+## Shared Repository Coordination
+
+For participating installations, the configured stable team identity and numeric GitHub repository ID determine the shared append-only coordination branch `refs/heads/workbench-coordination/v1`. Use `node scripts/coordinate.mjs observe|apply <numeric-repository-id> <canonical-HTTPS-repository>`; inspect the actual protocol and CLI help/source before applying input. Claims use ordinary non-force, fast-forward Git publication with exact previous provider tip, independently verified current main and explicit contention/retry. No Git authorization is inferred from a Workbench agent grant.
+
+Before worker start, claim exact approved provider member IDs and planned paths; an unknown path uses the conservative wildcard. Use explicit checkpoint and matching prior fence to resume a retained claim, and renew only the actual worker. Claim the exact Staging target before deploying/testing and hold it through PM. Shared target contention or overlapping planned work stops, not bypasses, the competing writer. The release queue reserves one exact approved candidate, rechecking latest main; use the exported review and release digest helpers in `core/coordinated-delivery.mjs`. Release Staging after actual verification; record exact `release.finish` before provider closure and `work.release` with the exact closure receipt afterward. A verified compatibility change needs fresh exact tests and PM; inherited historic approval is never authorization of a different head.
+
+The hosted adapter independently observes an actual public GitHub object chain; private repositories need an already authorized read-only provider credential (`WORKBENCH_COORDINATION_READ_TOKEN` where supported by the host). Missing, stale, mismatched or inaccessible provider proof fails closed. Participating installations enforce the same protocol; this does not prevent arbitrary external direct Git writers or older uncoordinated installations. Repository branch protection and appropriately scoped writer policies remain the operator's responsibility. Do not create credentials, modify provider permissions or force-push as a workflow side effect.
+
+Historical active work retains its original delivery protocol; the legacy internal `canary` configuration and archive labels remain readable. Current disposable pre-production target is Staging; a true limited Production rollout is a Canary.
 
 ## Read-Only Evidence Delivery
 
-For an approved GitHub audit without repository changes, use the [evidence-only reporting contract](reporting.md#evidence-only-github-pm-review). Complete the actual audit and preserve its exact unchanged source revision, terminal evidence and sealed findings. Publish the evidence-only PM Showcase without an invented PR, build or deploy. The owner reviews and grades the exact findings; approved scope is verified provider issue closure only. Advance the queue only after independently verified actual closure. Code-bearing changes still use the normal PR/Canary/PM/merge path above.
+For an approved GitHub audit without repository changes, use the [evidence-only reporting contract](reporting.md#evidence-only-github-pm-review). Complete the actual audit and preserve its exact unchanged source revision, terminal evidence and sealed findings. Publish the evidence-only PM Showcase without an invented PR, build or deploy. The owner reviews and grades the exact findings; approved scope is verified provider issue closure only. Advance the queue only after independently verified actual closure. Code-bearing changes still use the normal PR/Staging/PM/merge path above.
 
 ## Exact CI Qualification
 

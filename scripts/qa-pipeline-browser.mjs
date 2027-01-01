@@ -65,7 +65,7 @@ try{
    await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.remote);await card("Investigate fictional settings issue").locator("[data-lifecycle-status=verifying]").waitFor();await proof("unknown",card("Investigate fictional settings issue"));
    await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.retirement);
    const old=cardById(fixture.retiredRoot),next=cardById(fixture.replacement);
-   assert.equal(await page.getByRole("button",{name:"Batch Issues",exact:true}).isDisabled(),true);await old.getByRole("button",{name:"Retire Selected Root",exact:true}).click();
+   assert.equal(await page.getByRole("button",{name:"Batch Issues",exact:true}).isDisabled(),true);await old.getByRole("button",{name:"Retire Selected Issue",exact:true}).click();
    await dialog().getByLabel("Reason",{exact:true}).fill("Fictional owner changed direction");
    const replacement=dialog().getByLabel("Replacement Issue (Optional)",{exact:true});assert.match(await replacement.locator("option").nth(1).textContent(),/^#2 — .*…$/);assert.match(await replacement.locator("option").nth(1).getAttribute("aria-label"),/^#2 — .*narrow replacement dropdown$/);assert.equal(await replacement.locator("option").first().textContent(),"No Replacement");await replacement.selectOption(fixture.replacement);
    await dialog().getByRole("checkbox",{name:"I confirm this exact selected issue should be retired.",exact:true}).check();

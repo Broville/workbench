@@ -164,7 +164,7 @@ struct PMReviewDetail:View{
         LabelCaps(value:m.projectName(r.projectId)+(r.evidenceOnly ? " / Evidence Only · PM Testing" : " / PM Testing"))
         HStack{Text(r.title).font(.system(size:25,weight:.semibold));Spacer();Badge(value:structuredLabel(r.status))}
         OwnerSummaryCard(summary:summary,fallback:r.description,tests:r.whatToTest,limitations:r.limitations)
-        HStack{link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);ButtonP(title:"Technical Details"){technicalOpen=true}}
+        HStack{link("App / Staging",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);ButtonP(title:"Technical Details"){technicalOpen=true}}
         if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").small()}
         let incomplete=r.checks.filter{$0.required && $0.status != "passed"};if !incomplete.isEmpty{Text(String(incomplete.count)+" required check(s) not verified. See Technical Details before deciding.").small().foregroundStyle(P.amber)}
         if let members=r.batchIssues,!members.isEmpty{Text("Included Issues").font(.headline);ForEach(members){x in Card{VStack(alignment:.leading,spacing:5){Text("#"+String(x.issueNumber)+" · "+x.title).small();if let summary=x.ownerSummary,summary.revision==r.revision,summary.candidate==r.candidate,summary.draftRevision==x.draftRevision{NativeMarkdown(raw:summary.summary);NativeMarkdown(raw:summary.whatToTest.map{"- "+$0}.joined(separator:"\n"));if !summary.limitations.isEmpty{NativeMarkdown(raw:summary.limitations.map{"- "+$0}.joined(separator:"\n"))}}else{Text("Exact acceptance and evidence in Technical Details.").caption()}}}}}
@@ -175,7 +175,7 @@ struct PMReviewDetail:View{
     .sheet(isPresented:$technicalOpen){SheetShell(title:"Technical Details",help:r.title+" · Revision "+String(r.revision)){
         NativeMarkdown(raw:r.description)
         Card{VStack(alignment:.leading,spacing:7){Text((r.evidenceOnly ? "Exact Evidence · No Repository Changes" : "Exact Candidate")+" · Revision "+String(r.revision)).font(.system(size:14,weight:.semibold));Text(r.candidate).font(.system(size:12,design:.monospaced)).textSelection(.enabled);Text(r.source.provider+" · "+r.source.externalId+" · "+r.reporterLabel).caption();CopyMarkdown(value:r.markdown)
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Canary",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.evidenceOnly ? "Terminal Evidence" : "Source Evidence",r.evidenceUrl);if let e=r.evidenceManifest{link("Verified Source Revision",e.source.sourceUrl)}}
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:6)],alignment:.leading,spacing:6){link(r.source.issueNumber.map{"Issue #"+String($0)} ?? "Source Issue",r.source.issueUrl);link("Pull Request",r.source.prUrl);link("Checks",r.source.checksUrl);link("App / Staging",r.appUrl);link("Development Field Guide",r.guideUrl);link(r.evidenceOnly ? "Terminal Evidence" : "Source Evidence",r.evidenceUrl);if let e=r.evidenceManifest{link("Verified Source Revision",e.source.sourceUrl)}}
             if r.evidenceOnly{Text("No pull request required. Approval allows verified issue closure only.").caption()}
         }.frame(maxWidth:.infinity,alignment:.leading)}
         if let a=r.releasePlan{PMReleasePlanCard(m:m,plan:a)}
@@ -189,7 +189,7 @@ struct PMReviewDetail:View{
 
     ButtonP(title:"Close Technical Details",prominent:true){technicalOpen=false}
     }}}
-    @ViewBuilder func link(_ title:String,_ value:String)->some View{PMEvidenceLink(m:m,title:title,value:value,destination:title=="App / Canary" || title=="Development Field Guide")}
+    @ViewBuilder func link(_ title:String,_ value:String)->some View{PMEvidenceLink(m:m,title:title,value:value,destination:title=="App / Staging" || title=="Development Field Guide")}
 }
 struct PMDecisionSheet:View{
     @ObservedObject var m:WorkbenchStore

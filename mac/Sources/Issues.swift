@@ -112,7 +112,7 @@ struct IssueLibraryDetail:View{
         }}else if i.status=="open" && p.queueControl?.activeIssueId != i.id && i.batchRootId==nil{ButtonP(title:"Queue Issue",disabled:!m.writable){op(i,"queue.add")}}
         else if i.retirement==nil && i.status=="open" && ["local","site"].contains(i.external?.provider ?? "") && p.worker?.taskId==i.id && p.worker?.phase=="succeeded" && (i.pmRequired != true || i.pm?.status=="approved"){ButtonP(title:"Verify Local Closure",disabled:!m.writable){op(i,"issue.local_close")}}
         if i.status=="open" && p.queueControl?.activeIssueId==i.id && i.manualRecovery?.status=="awaiting_reconciliation"{ButtonP(title:"Reconcile Prior PM",prominent:true,disabled:!m.writable){op(i,"manual-recovery")}}
-        if i.status=="open" && p.queueControl?.activeIssueId==i.id && p.queueControl?.activeBatch==nil && i.retirement==nil && i.external != nil && i.approval != nil{let retained=p.worker.map{!["succeeded","failed","cancelled"].contains($0.phase)} ?? false;ButtonP(title:"Retire Selected Root",disabled:!m.writable || (retained && (p.worker?.checkpoint==nil || p.worker?.phase=="cancel_requested"))){op(i,"retire")};if retained && p.worker?.checkpoint==nil{Text("Pause worker for a checkpoint before retirement.").caption()}}
+        if i.status=="open" && p.queueControl?.activeIssueId==i.id && p.queueControl?.activeBatch==nil && i.retirement==nil && i.external != nil && i.approval != nil{let retained=p.worker.map{!["succeeded","failed","cancelled"].contains($0.phase)} ?? false;ButtonP(title:"Retire Selected Issue",disabled:!m.writable || (retained && (p.worker?.checkpoint==nil || p.worker?.phase=="cancel_requested"))){op(i,"retire")};if retained && p.worker?.checkpoint==nil{Text("Pause worker for a checkpoint before retirement.").caption()}}
         if !["draft","changes_requested"].contains(i.status){ButtonP(title:"Source And Exact Draft"){op(i,"source")}}
     }.frame(maxWidth:.infinity,alignment:.leading)}}
 }
@@ -163,7 +163,7 @@ struct RetireIssueSheet:View{
         let payload:[String:Any]=["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"queueRevision":p.queueControl?.revision ?? 0,"externalId":i.external?.externalId ?? "","worker":binding,"reason":reason,"replacementIssueId":replacementValue,"confirmRetirement":confirm]
         if await m.write("issue.retire",payload,precondition:initialGuard){dismiss()}
     }
-    var body:some View{SheetShell(title:"Retire Selected Root",help:"Not Planned, not PM success. This exact root remains selected until worker stop and actual closure are verified. No merge, release, or delete authority."){
+    var body:some View{SheetShell(title:"Retire Selected Issue",help:"Not Planned, not PM success. This exact root remains selected until worker stop and actual closure are verified. No merge, release, or delete authority."){
         Text(i.title).font(.headline);Text("Draft Revision "+String(i.draftRevision)).caption()
         Text(workerDescription).small()
         TextField("Reason",text:$reason)
@@ -177,8 +177,8 @@ struct PrioritizeAdoptedSheet:View{
     @Environment(\.dismiss) var dismiss
     @State private var url=""
     @State private var confirm=false
-    var body:some View{SheetShell(title:"Prioritize Imported Issue",help:"Requeue an untouched automatically selected root; never preempt actual work."){
-        Text(i.title).small();TextField("Owner Priority Evidence URL",text:$url);Toggle("Confirm selected root has not started",isOn:$confirm)
+    var body:some View{SheetShell(title:"Prioritize Imported Issue",help:"Requeue an untouched automatically selected issue; never preempt actual work."){
+        Text(i.title).small();TextField("Owner Priority Evidence URL",text:$url);Toggle("Confirm selected issue has not started",isOn:$confirm)
         HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prioritize",prominent:true,disabled:!m.writable || url.isEmpty || !confirm){Task{if await m.write("queue.prioritize_adopted",["projectId":p.id,"issueId":i.id,"queueRevision":p.queueControl?.revision ?? 0,"evidenceUrl":url,"confirmUntouched":confirm]){dismiss()}}}}
     }}
 }
@@ -252,18 +252,27 @@ struct AdoptIssueSheet:View{
 struct IssueRequestSheet:View{
     @ObservedObject var m:WorkbenchStore
     let capture:Capture?
+    let agreement:IntakeRecord?
     @Environment(\.dismiss) var dismiss
     @State var projectId:String
     @State var raw:String
     @State var sourceId:String
     @StateObject var attachments=NativeAttachmentDraft()
-    init(m:WorkbenchStore,projectId:String,capture:Capture?=nil){self.m=m;self.capture=capture;_projectId=State(initialValue:projectId);_raw=State(initialValue:capture?.text ?? "");_sourceId=State(initialValue:capture?.id ?? UUID().uuidString)}
-    var body:some View{SheetShell(title:"Request Issue",help:"Record your request. GitHub projects check for matching issues before draft review. No provider creation without exact Issue Draft Approval; attachments stay private."){
-        Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil)
-        LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil).accessibilityLabel("Issue Request")
-        ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)
+    init(m:WorkbenchStore,projectId:String,capture:Capture?=nil,agreement:IntakeRecord?=nil){self.m=m;self.capture=capture;self.agreement=agreement;_projectId=State(initialValue:projectId);_raw=State(initialValue:agreement?.input.text ?? capture?.text ?? "");_sourceId=State(initialValue:agreement?.source.sourceId ?? capture?.id ?? UUID().uuidString)}
+    var disabled:Bool{!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+    func submit(_ type:String)async{
+        let channel=agreement?.source.channel ?? (capture==nil ? "workbench":"capture")
+        let ids:[String]
+        if let agreement=agreement{ids=agreement.input.artifactIds}
+        else{guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};ids=files.map(\.id)}
+        if await m.write(type,["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":ids]){dismiss()}
+    }
+    var body:some View{SheetShell(title:agreement==nil ? "Request Issue":"Refine And Draft",help:agreement==nil ? "Save Agreement records the decision only. Prepare Draft requests duplicate checks and Issue Draft PM Approval. Attachments stay private.":"Refine the retained agreement into an exact issue draft for PM approval."){
+        Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil || agreement != nil)
+        LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil || agreement != nil).accessibilityLabel("Issue Request")
+        if agreement==nil{ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){Task{let channel=capture==nil ? "workbench":"capture";guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};if await m.write("intake.request",["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":files.map(\.id)]){dismiss()}}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();if agreement==nil{ButtonP(title:"Save Agreement",disabled:disabled){Task{await submit("intake.agree")}}};ButtonP(title:"Prepare Draft",prominent:true,disabled:disabled){Task{await submit("intake.request")}}}
     }}
 }
 struct QueueSettingsSheet:View{

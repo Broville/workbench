@@ -534,6 +534,7 @@ struct CaptureDetail:View{
     @State var project=""
     @State var requestIssue=false
     @State var sourceCapture:Capture?
+    @State var sourceAgreement:IntakeRecord?
     @StateObject var attachments=NativeAttachmentDraft()
     @State var sourceId=UUID().uuidString
     @State private var archiveOpen=false
@@ -551,7 +552,7 @@ struct CaptureDetail:View{
     }
     var body:some View{FlowScroll{
         VStack(alignment:.leading,spacing:18){
-            HStack{Text("New Note").font(.headline);Spacer();NoteIconAction(title:"Request Issue",name:"request-issue",prominent:true,disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;requestIssue=true}}
+            HStack{Text("New Note").font(.headline);Spacer();NoteIconAction(title:"Request Issue",name:"request-issue",prominent:true,disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;sourceAgreement=nil;requestIssue=true}}
             Card{
                 VStack(alignment:.leading,spacing:12){
                     if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:100,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
@@ -564,6 +565,8 @@ struct CaptureDetail:View{
                     }
                 }
             }
+            let agreements=(m.state.intakes ?? []).filter{$0.agreement?.status=="agreed"}
+            if !agreements.isEmpty{Text("Agreements").font(.headline);ForEach(agreements){a in Card{VStack(alignment:.leading,spacing:8){Text(a.input.text).textSelection(.enabled);Text(m.projectName(a.projectId)+" · "+a.source.channel).small();ButtonP(title:"Refine And Draft",disabled:!m.writable){sourceCapture=nil;sourceAgreement=a;requestIssue=true}}}}}
             HStack{Text(archiveOpen ? "Archived Notes":"Notes").font(.system(size:20,weight:.semibold));Spacer();NoteIconAction(title:archiveOpen ? "Notes":"Archive",name:archiveOpen ? "notes":"archive"){archiveOpen.toggle()}}
             if entries.isEmpty{Text(archiveOpen ? "No Archived Notes":"No Notes Yet").small()}
             ForEach(entries){note in Card{VStack(alignment:.leading,spacing:10){
@@ -576,14 +579,14 @@ struct CaptureDetail:View{
                     else{
                         NoteIconAction(title:"Edit",name:"edit",disabled:!m.writable){begin(note,mode:"edit")}
                         NoteIconAction(title:"Archive",name:"archive",disabled:!m.writable){change(note,mode:"archive")}
-                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){NoteIconAction(title:"Request Issue",name:"request-issue",disabled:!m.writable){sourceCapture=note;requestIssue=true}}
+                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){NoteIconAction(title:"Request Issue",name:"request-issue",disabled:!m.writable){sourceCapture=note;sourceAgreement=nil;requestIssue=true}}
                     }
                     NoteIconAction(title:"Delete",name:"delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")};Spacer()
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)}}
             Text(m.message).caption().accessibilityLabel("Note Action Status: "+m.message)
         }.padding(20)
-    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceCapture?.projectId ?? project,capture:sourceCapture)}
+    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceAgreement?.projectId ?? sourceCapture?.projectId ?? project,capture:sourceCapture,agreement:sourceAgreement)}
     .sheet(item:$operation){op in NoteActionSheet(m:m,operation:op)}}
 }
 struct NoteOperation:Identifiable{
@@ -629,6 +632,7 @@ struct WorkbenchSettingsSheet:View{
     @Environment(\.dismiss) var dismiss
     @State var connection=false
     @State var configuringCI=false
+    @State var workflowOpen=false
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
     @State var projectId=""
     @State var autoImplementation=true
@@ -638,10 +642,12 @@ struct WorkbenchSettingsSheet:View{
     var project:Project?{m.state.projects.first{$0.id==projectId}}
     var body:some View{
         if connection{ConnectionSheet(m:m)}
+        else if workflowOpen{DeliveryWorkflowSheet{workflowOpen=false}}
         else if configuringCI,let p=project{CISettingsSheet(m:m,p:p){configuringCI=false}.id(p.id)}
         else{SheetShell(title:"Settings",help:"Configure the Workbench service and individual project queue controls."){
             Picker("Accent",selection:$selectedAccent){ForEach(["violet","blue","sage","amber"],id:\.self){Text($0.capitalized).tag($0)}}
             ButtonP(title:"Connection",icon:"gearshape"){connection=true}
+            ButtonP(title:"Delivery Workflow"){workflowOpen=true}
             if let u=URL(string:m.baseURL),u.host?.hasSuffix(".chatgpt.site")==true{ButtonP(title:"Agent Access"){m.openURL(m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+"/site-agent-access.html")}}
             Text("Workshop Provider").font(.headline)
             Text(m.state.workshopProvider?.configured == true ? "Ollama Cloud Configured" : "No Live Provider Configured").small()
@@ -655,6 +661,23 @@ struct WorkbenchSettingsSheet:View{
             };Text(m.message).caption();ButtonP(title:"Close"){dismiss()}
         }.onChange(of:projectId){_ in autoImplementation=project?.queueControl?.autoImplementation ?? true;autoOrder=project?.queueControl?.autoOrder ?? true;autoBatch=project?.queueControl?.autoBatch ?? true}}
     }
+}
+struct DeliveryWorkflowSheet:View{
+    let back:()->Void
+    static let phases:[(String,String,String?)]=[
+        ("Ideation","Capture Chat, Voice, Notes or Workshop ideas. Agreement is not execution.",nil),
+        ("Refine And Draft","Clarify scope, investigate proportionately and check duplicates.","Issue Draft PM Approval"),
+        ("Create And Queue","Recheck duplicates before creation; queue the approved scope.",nil),
+        ("Plan And Implement","Constitution, specification, plan, tasks, analysis and failing-first tests. Transfer evidence-backed universal UX lessons, not private feedback.",nil),
+        ("Verify And Qualify","Qualify the exact candidate in isolated Staging, CI and Field Guide. Capture universal UX feedback; automatic external publication is disabled until qualified.","PM Testing Approval"),
+        ("Production Release","Recheck main and coordinate exact approved release. Changed candidates need fresh PM Testing, not another release gate.",nil),
+        ("Verify Release","Verify actual source or deployment, health, data, access and Guide.",nil),
+        ("Close Issue","Confirm actual provider closure and retain receipts.",nil),
+        ("Cleanup And Continue","Release exact coordination claims; clean only owned verified merged branches and continue.",nil)]
+    var body:some View{SheetShell(title:"Delivery Workflow",help:"Nine phases. Exactly two routine approval gates."){
+        ScrollView{VStack(alignment:.leading,spacing:15){ForEach(Self.phases.indices,id:\.self){n in VStack(alignment:.leading,spacing:5){Text(String(n+1)+". "+Self.phases[n].0).font(.headline);Text(Self.phases[n].1).small();if let gate=Self.phases[n].2{Text(gate).font(.subheadline.bold())}}.frame(maxWidth:.infinity,alignment:.leading)}}.frame(maxHeight:480)}
+        ButtonP(title:"Back"){back()}
+    }}
 }
 struct CISettingsSheet:View {
     @ObservedObject var m:WorkbenchStore

@@ -1,3 +1,4 @@
+import {teamCoordinationId,runCoordinationId} from "../core/coordinated-delivery.mjs";
 import test from 'node:test';import assert from 'node:assert/strict';import {practiceReport,requirePractice} from '../core/delivery-practice.mjs';
 const at=n=>new Date(Date.UTC(2026,11,30,12,0,n)).toISOString(),sha=n=>n.toString(16).repeat(40),digest='f'.repeat(64),base=sha(1),tree=sha(2),url='https://example.test/fictional-proof',sourceUrl='https://github.com/fictional/repo',target={identity:{provider:'github',externalId:'123'},sourceUrl},grant={id:'root-agent',projects:['p'],types:['delivery.practice']};
 function fixture(){const title='One standalone synthetic issue',body='## Acceptance Criteria\n- Correct both fictional paths',root={id:'i',projectId:'p',title,body,target,draftRevision:1,status:'open',approval:{authority:'authenticated-instance-owner',draftRevision:1,title,body,target,approvedAt:at(-1)},external:{provider:'github',repositoryId:'123',externalId:'1',state:'open'}},p={id:'p',...target,status:'active',queueControl:{activeIssueId:'i',activeWorkstreamId:'issue:i'},worker:{taskId:'i',workstreamId:'issue:i',runId:'one-root',generation:1,reporterId:grant.id,phase:'running',startedAt:at(0),lastHeartbeatAt:at(0),leaseExpiresAt:at(60),deliveryPolicyVersion:1,deliveryWaveVersion:1}};return {s:{projects:[p],issues:[root]},p,root};}
@@ -58,6 +59,22 @@ for(const [count,requalify] of [[5,false],[6,false],[7,false],[5,true],[7,true]]
   structuredAction(s,'pm.decide',{projectId:p.id,issueId:root.id,id:pm.id,revision:1,candidate:bc,outcome:'approved'},at(++ntime));const historic=structuredClone(pm.decision),old=structuredClone(p.worker),prior=bc,priorTree=bt,newMain=h(301),newTree=h(302),candidate=h(303),candidateTree=h(304);s.events=[{id:'prior-terminal-approved',projectId:p.id,type:'agent.worker.lifecycle',reporterId:grant.id,entityId:'issue:'+root.id,worker:old}];p.worker={...old,runId:'first-approved-maintenance',generation:2,phase:'running',startedAt:at(++ntime),lastHeartbeatAt:at(ntime),leaseExpiresAt:at(ntime+60)};delete p.worker.terminal;
   const authority={projectId:p.id,sourceUrl,priorCandidate:prior,priorTree,priorMain:base,mainCommit:newMain,mainTree:newTree,candidate,candidateTree,prUrl:pr};const input={...common('requalify',ntime),runId:p.worker.runId,generation:2,priorTerminalEventId:'prior-terminal-approved',priorCandidate:prior,priorTree,mainCommit:newMain,mainTree:newTree,candidate,candidateTree,parents:[prior,newMain],prUrl:pr,evidenceUrl:url};
   for(const issue of issues)issue.external.prHead=candidate;assert.throws(()=>practiceReport(s,p,root,input,at(ntime),grant,{maintenanceRecovery:authority}),/invalidated/);invalidatePMForSource(s,root,root.external);
+
+  // The normal coordinated workflow independently derives exact recovery
+  // authority from its provider reader, without supplying private maintenance
+  // configuration or a new owner approval. Existing maintenance proof below
+  // remains unchanged and independently checked.
+  const normal={...emptyState(),...structuredClone(s)},np=normal.projects[0],nr=normal.issues[0];
+  np.workflowTeam={version:2,id:'team:'+np.id};nr.workflow={version:2,teamId:np.workflowTeam.id,coordinationRequired:true,selectedAt:at(0)};
+  const teamId=await teamCoordinationId(np.workflowTeam.id),runId=await runCoordinationId(np.worker.runId);
+  const snapshot={head:h(700),main:newMain,observedAt:at(ntime),state:{version:1,repositoryId:np.identity.externalId,revision:1,updatedAt:at(ntime),actors:[{teamId,runId,seq:1,op:'work.continue',digest,receipt:digest}],work:[{teamId,runId,fence:1,main:newMain,issueIds:normal.issues.map(x=>x.external.externalId),paths:[{exact:digest,ancestors:[]}],expiresAt:at(ntime+60),checkpoint:digest}],staging:[],queue:[],release:null},compatibilityProof:{priorCandidate:prior,priorTree,mainCommit:newMain,mainTree:newTree,candidate,candidateTree,parents:[prior,newMain],prUrl:pr}};
+  const normalGrant={...grant,label:'Synthetic coordinated root',workstreams:['issue:'+root.id]};
+  await assert.rejects(applyReport(normal,input,normalGrant,{now:at(ntime),coordinationReader:async()=>({...snapshot,compatibilityProof:{...snapshot.compatibilityProof,parents:[newMain,prior]}})}),/compatibility lineage/i);
+  const qualified=(await applyReport(normal,input,normalGrant,{now:at(ntime),coordinationReader:async()=>snapshot})).state;
+  const qroot=qualified.issues[0],historicNormal=qualified.pmReviews[0];
+  assert.equal(qroot.deliveryPractice.requalification.compatibility.authority,'repository-coordinated-compatibility');
+  assert.equal(historicNormal.status,'superseded');assert.deepEqual(historicNormal.decision,historic);
+  assert.equal(qroot.deliveryPractice.requalification.proofs.length,0);
   practiceReport(s,p,root,input,at(ntime),grant,{maintenanceRecovery:authority});assert.equal(root.deliveryPractice.requalification.compatibility.previousReviewId,pm.id);assert.equal(root.pm.status,'superseded');assert.deepEqual(pm.decision,historic);assert.equal(root.deliveryPractice.runs.length,1);
  }
  if(count===7&&requalify){

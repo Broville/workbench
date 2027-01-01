@@ -1,3 +1,4 @@
+import {releaseDisplayLabel,currentEnvironmentLabel} from '../delivery-workflow.mjs';
 const $=id=>document.getElementById(id);
 import {adaptCatalog,pickReference} from './catalog-resolver.js?v=a9001200cefb';
 const params=new URLSearchParams(location.search),project=params.get("project"),archive=params.get("archive");
@@ -7,7 +8,7 @@ const archiveContext=$("archive-context"),links=$("archive-links");
 const archiveStatus=document.createElement("span");archiveStatus.id="archive-status";archiveStatus.textContent=response.ok?projection.mode==="current"?"Verified Current Guide":projection.mode==="historical"?"Historical Archive · Not A Deployment":projection.mode==="preview"?"Limited QA Preview":"Current Guide Unavailable":projection.error||"Guide unavailable";archiveContext.replaceChildren(archiveStatus);
 if(projection.project)$("projectName").textContent=projection.project;
 if(archive){const a=document.createElement("a");a.href="?project="+encodeURIComponent(project);a.textContent="Current Guide";links.append(a,document.createTextNode(" · "));}
-for(const [env,a] of Object.entries(projection.availability||{})){const t=document.createElement("p");t.textContent=env+": "+(a.status==="verified"?"Verified Current Guide":a.reason);archiveContext.append(t);}
+for(const [env,a] of Object.entries(projection.availability||{})){const t=document.createElement("p");t.textContent=currentEnvironmentLabel(env,{current:projection.mode==='current'})+": "+(a.status==="verified"?"Verified Current Guide":a.reason);archiveContext.append(t);}
 for(const item of projection.archives||[]){const a=document.createElement("a");a.href="?project="+encodeURIComponent(project)+"&archive="+encodeURIComponent(item.id);a.textContent=item.environment+" "+item.version+(item.complete?" Archive":" Limited Preview");links.append(a,document.createTextNode(" · "));}
 if(response.ok&&archive&&projection.mode==="historical"){
  const form=$("restore-archive");form.hidden=false;form.onsubmit=async e=>{e.preventDefault();const result=$("restore-result");result.textContent="Saving…";try{const snapshot=await fetch("/api/state",{cache:"no-store"}).then(r=>r.json());const r=await fetch("/api/v2/actions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:snapshot.revision,type:"guide.rollback",payload:{projectId:project,archiveId:archive,expectedRevision:projection.guideRevision,reason:$("restore-reason").value}})});if(!r.ok)throw Error((await r.json()).error||"Restore rejected");result.textContent="Guide Pointer Restored · No Deployment Change";}catch(e){result.textContent=e.message;}}}
@@ -29,7 +30,7 @@ for(const select of [buildSelect,legacySelect,...(previewSelect?[previewSelect]:
 function semver(s){return (s.label.match(/\d+\.\d+\.\d+/)?.[0]||'0.0.0').split('.').map(Number)}
 const previewSets=data.sets.filter(s=>s.status==='preview');
 const legacySets=data.sets.filter(s=>!currentIds.has(s.id)&&s.status!=='preview').sort((a,b)=>{const x=semver(a),y=semver(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return y[i]-x[i];const prod=s=>/production/i.test(s.label)&&!/canary/i.test(s.label)?0:1;return prod(a)-prod(b)});
-for(const s of data.sets.filter(s=>currentIds.has(s.id)))addOption(buildSelect,s.id,s.label)
+for(const s of data.sets.filter(s=>currentIds.has(s.id)))addOption(buildSelect,s.id,releaseDisplayLabel(s,projection.mode==='current'))
 for(const s of legacySets)addOption(legacySelect,s.id,s.label)
 if(previewSelect){$('preview-field').hidden=!previewSets.length;for(const s of previewSets)addOption(previewSelect,s.id,s.label)}
 function syncSelectors(){buildSelect.value=(currentIds.has(build.id)||projection.mode==='historical'||projection.mode==='preview')?build.id:'';legacySelect.value=!(currentIds.has(build.id)||projection.mode==='historical'||projection.mode==='preview')&&build.status!=='preview'?build.id:'';if(previewSelect)previewSelect.value=build.status==='preview'?build.id:''}
@@ -270,7 +271,7 @@ function menuScreens(s) {
  return true
 }
 function layout(){
- for(const c of cards.values())syncDraft(c);hover=null;observer.disconnect();cards.clear();$('buildBadge').textContent=build.label;const commitTime=build.commitTime?new Intl.DateTimeFormat('en-US',{timeZone:index.timezone||undefined,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}).format(new Date(build.commitTime)):'';
+ for(const c of cards.values())syncDraft(c);hover=null;observer.disconnect();cards.clear();$('buildBadge').textContent=releaseDisplayLabel(build,projection.mode==='current'&&currentIds.has(build.id));const commitTime=build.commitTime?new Intl.DateTimeFormat('en-US',{timeZone:index.timezone||undefined,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}).format(new Date(build.commitTime)):'';
  $('buildDetail').textContent=build.sourceCommit?'Commit '+build.sourceCommit.slice(0,12)+(commitTime?' · '+commitTime:''):'Release Provenance';
  $('buildProvenance').textContent=[build.sourceCommit?'Full Commit: '+build.sourceCommit:'',build.commitTime?'Commit Timestamp (UTC): '+build.commitTime:'',build.detail].filter(Boolean).join(' · ');
  const omissions=$('coverage-omissions');if(omissions){const list=$('coverage-omission-list');list.replaceChildren();const reviewed=index.releaseCoverage?.releases?.[build.id]?.screens||{};for(const [sid,rec] of Object.entries(reviewed))for(const [view,reason] of Object.entries(rec.unavailable||{}))list.append(node('li','',catalog.screens[sid].name+' · '+view.replace('.',' ')+': '+reason));omissions.hidden=!list.children.length}
