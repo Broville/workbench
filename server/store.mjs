@@ -256,7 +256,7 @@ function baseActionSelectors(action){
   const rows=[["projects",p.projectId],["projectPipeline",p.projectId],["projectStructured",p.projectId],["projectWorkstreams",p.projectId]];
   if(action.type==="issue.delete_draft")rows.push(["draftEvents",p.issueId]);
   if(action.type==="issue.reconcile_completed")rows.push(["manualRecoverySource",p.sourceId]);
-  if(action.type==="intake.request"){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
+  if(["intake.request","intake.agree"].includes(action.type)){rows.push(["intakes",p.channel+":"+p.sourceId]);if(p.channel==="capture")rows.push(["captures",p.sourceId]);if(p.channel==="workshop")rows.push(["workshopMessages",p.sourceId]);refs(rows,p.artifactIds);}else if(["issue.feedback","issue.revise"].includes(action.type))refs(rows,p.artifactIds);
   return rows;
  }
  if(["capture.edit","capture.archive","capture.restore","capture.delete"].includes(action?.type))return [["captures",p.id],...action.type==="capture.delete"?[["captureReferences",p.id]]:[]];
