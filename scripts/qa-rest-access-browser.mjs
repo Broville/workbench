@@ -24,15 +24,15 @@ try{
   await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'API Access',exact:true}).waitFor();await screen('settings');
   await page.getByRole('button',{name:'API Access',exact:true}).click();await page.getByText('API Access Ready.',{exact:true}).waitFor();
   const panel=page.locator('.api-access-panel').first();await panel.getByRole('heading',{name:'New Credential'}).waitFor();await screen('access');
-  await panel.getByLabel('Credential Type').selectOption('service');await panel.getByLabel('Name',{exact:true}).fill('Fictional '+profile);
-  await panel.locator('input[name="projects"]').first().check();await panel.getByLabel('Read Projects',{exact:true}).check();
+  const personal=profile==='desktop';await panel.getByLabel('Credential Type').selectOption(personal?'personal':'service');await panel.getByLabel('Name',{exact:true}).fill('Fictional '+profile);
+  if(personal){assert.equal(await panel.getByRole('radio',{name:/Read Only/}).isChecked(),true);assert.equal(await panel.getByLabel('No Expiration').isVisible(),false);assert.equal(await panel.getByLabel('Expires',{exact:true}).isVisible(),true)}else{await panel.getByRole('radio',{name:/Full Agent Access/}).check();assert.equal(await panel.getByRole('radio',{name:/Read Only/}).isChecked(),false);await panel.getByLabel('No Expiration').check();assert.equal(await panel.getByLabel('Expires',{exact:true}).isVisible(),false)}
   await panel.getByRole('button',{name:'Create Credential'}).click();const reveal=panel.getByRole('region',{name:'New Credential'});await reveal.waitFor({state:'visible'});
   const initial=await reveal.locator('code').textContent();assert.match(initial,/^wbk_/);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('wbk_')||JSON.stringify(sessionStorage).includes('wbk_')),false);
   await reveal.getByRole('button',{name:'I Have Saved The Key'}).click();await reveal.waitFor({state:'hidden'});const card=panel.locator('article').filter({has:page.getByRole('heading',{name:'Fictional '+profile,exact:true})});
-  await card.getByRole('button',{name:'Rotate Key'}).click();await card.getByRole('button',{name:'Confirm Rotation'}).click();await reveal.waitFor({state:'visible'});
+  await card.getByText((personal?'Read Only':'Full Agent Access')+' · Instance-Wide',{exact:true}).waitFor();if(!personal)await card.getByText('Expires: No Expiration',{exact:true}).waitFor();await card.getByRole('button',{name:'Rotate Key'}).click();await card.getByRole('button',{name:'Confirm Rotation'}).click();await reveal.waitFor({state:'visible'});
   const replacement=await reveal.locator('code').textContent();assert.notEqual(replacement,initial);
   await reveal.getByRole('button',{name:'I Have Saved The Key'}).click();await reveal.waitFor({state:'hidden'});await screen('credentials');
-  await card.getByRole('button',{name:'Revoke',exact:true}).click();await card.getByRole('button',{name:'Confirm Revocation'}).click();await card.getByText('Service Account · Revoked',{exact:true}).waitFor();await screen('revoked');
+  await card.getByRole('button',{name:'Revoke',exact:true}).click();await card.getByRole('button',{name:'Confirm Revocation'}).click();await card.getByText((personal?'Personal API Key':'Service Account')+' · Revoked',{exact:true}).waitFor();await screen('revoked');
   const denied=await fetch(base+'/api/v1/projects',{headers:{Authorization:'Bearer '+replacement}});assert.equal(denied.status,401);
   assert.deepEqual(errors,[]);await context.close();console.log('PASS',profile,'local login, API Access popup, create/rotate/revoke one-time key, no persistence, revoked bearer denied');
  }

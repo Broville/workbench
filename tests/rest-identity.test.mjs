@@ -23,14 +23,14 @@ async function fixture(t){
 test('host opt-in and authenticated management, one-time digest-only personal credential, list and rotate',async t=>{
  const f=await fixture(t);let r=await f.req('/api/v1/access',{human:false});assert.equal(r.status,403);
  r=await f.req('/api/v1/access');assert.equal(r.status,200);assert.equal((await r.json()).provider,'cloudflare');
- const spec={kind:'personal',name:'Fixture Key',projects:[f.projectId],scopes:['projects:read'],expiresAt:now()};
+ const spec={kind:'personal',name:'Fixture Key',preset:'read_only',expiresAt:now()};
  r=await f.issue(spec);assert.equal(r.status,201);const issued=await r.json();assert.match(issued.token,/^wbk_[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/);assert.ok(issued.credential.id);assert.equal(issued.credential.kind,'personal');
  const record=await f.db.prepare('SELECT digest FROM workbench_rest_credentials WHERE id=?').bind(issued.credential.id).first();assert.match(record.digest,/^[a-f0-9]{64}$/);assert.notEqual(record.digest,issued.token);
  r=await f.req('/api/v1/access');const listed=await r.json();assert.equal(r.status,200);assert.equal(listed.credentials.length,1);assert.ok(!JSON.stringify(listed).includes(issued.token));assert.ok(!JSON.stringify(listed).includes(record.digest));assert.ok(!JSON.stringify(await new SqlStore(f.db).readWorkspace()).includes(issued.token));
  r=await f.req('/api/v1/access/credentials/'+issued.credential.id+'/rotate',{method:'POST',body:{version:issued.credential.version}});assert.equal(r.status,200);const rotated=await r.json();assert.notEqual(rotated.token,issued.token);assert.equal(rotated.credential.id,issued.credential.id);assert.equal(rotated.credential.principalId,issued.credential.principalId);assert.equal(rotated.credential.version,2);
 });
 test('service identities independent; unsupported scope, forged human identity, cross origin and stale rotation fail closed',async t=>{
- const f=await fixture(t);const spec={kind:'service',name:'Fixture machine',projects:[f.projectId],scopes:['projects:read'],expiresAt:now()};
+ const f=await fixture(t);const spec={kind:'service',name:'Fixture machine',preset:'read_only',expiresAt:now()};
  let r=await f.issue({...spec,projects:['not-a-project']});assert.equal(r.status,400);
  r=await f.issue({...spec,scopes:['owner:approve']});assert.equal(r.status,400);
  r=await f.issue({...spec,principalId:'owner'});assert.equal(r.status,400);

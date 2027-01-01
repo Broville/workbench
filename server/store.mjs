@@ -243,9 +243,14 @@ export class SqlStore {
      plan.push(stmt(this.db,`UPDATE workbench_records SET record=json_patch(json_object('id',id,'projectId',?,'entityId',?,'type','issue.draft_purged_history','summary','Discarded unapproved draft (content removed)','createdAt',json_extract(record,'$.createdAt'),'status','purged','draftPurged',json('true')),CASE WHEN json_type(record,'$.actionDigest')='text' THEN json_object('actionDigest',json_extract(record,'$.actionDigest')) ELSE '{}' END) WHERE kind='events' AND json_extract(record,'$.projectId')=? AND json_extract(record,'$.entityId')=? AND json_extract(record,'$.type')!='issue.delete_draft' AND json_type(record,'$.maintenanceArchive') IS NULL AND json_type(record,'$.originalPlanArchive') IS NULL AND json_type(record,'$.priorRunArchive') IS NULL AND ${guard}`,i.projectId,i.id,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
      plan.push(stmt(this.db,`UPDATE workbench_review_ids SET title='' WHERE kind='issue_draft' AND project_id=? AND record_id=? AND ${guard}`,i.projectId,i.id,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
    }
-   plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}${grantGuard}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
-   const result=await this.db.batch(plan);
-   return result.at(-1).meta.changes===1;
+   // For an API grant the final check is an atomic abort fence: if a
+   // credential expires during the batch (or the final grant check fails),
+   // CHECK(revision>=0) rolls back every earlier statement instead of
+   // committing a partially guarded mutation without a revision advance.
+   if(apiGrant)plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=CASE WHEN 1=1${grantGuard} THEN ? ELSE -1 END,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}`,...grantArgs,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[]));
+   else plan.push(stmt(this.db,`UPDATE workbench_meta SET revision=?,has_report_receipts=MAX(has_report_receipts,?) WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1)${uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":""}${grantGuard}`,next.revision,next.reportReceipts?1:0,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs));
+   try{const result=await this.db.batch(plan);return result.at(-1).meta.changes===1}
+   catch(error){if(apiGrant&&/CHECK constraint failed: revision\s*>=\s*0/i.test(String(error?.message)))return false;throw error}
  }
  async page(url){
    await this.migrate();

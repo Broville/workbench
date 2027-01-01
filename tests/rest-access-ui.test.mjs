@@ -8,7 +8,7 @@ import {createWorker} from '../server/worker.mjs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('owner settings exposes opt-in API Access through a real accessible page without persisting raw keys',()=>{
  const app=read('web/app.js');assert.match(app,/restAccess\?\.enabled/);assert.match(app,/API Access/);
- const html=read('web/api-access.html'),js=read('web/api-access.js');assert.match(html,/API Access/);assert.match(html,/Personal API Key/);assert.match(html,/Service Account/);assert.match(html,/Expires/);assert.match(html,/role="status"/);
+ const html=read('web/api-access.html'),js=read('web/api-access.js');assert.match(html,/API Access/);assert.match(html,/Personal API Key/);assert.match(html,/Service Account/);assert.match(html,/No Expiration/);assert.match(js,/required=\!never.checked/);assert.match(html,/role="status"/);
  assert.match(js,/\/api\/v1\/access/);assert.match(js,/\/rotate/);assert.match(js,/\/revoke/);assert.match(js,/textContent\s*=\s*body\.token/);assert.doesNotMatch(js,/localStorage|sessionStorage|console\.|innerHTML|location\.hash/);
 });
 test('OpenAPI endpoint inventory, two provider modes, scoped machine authorization and human-only policy documented',()=>{

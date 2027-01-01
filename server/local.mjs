@@ -1,3 +1,4 @@
+import {createGitHubCoordinationReader} from '../core/coordinated-delivery.mjs';
 import {isRestResource,restResource} from './rest-resources.mjs';
 import {createLocalHumanAuth} from './local-human-auth.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
@@ -61,7 +62,7 @@ const endpoint=http.createServer(async(req,res)=>{
       const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
       if(body!==undefined)rawHeaders.delete('content-length');
       const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
-      const r=await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
+      const r=await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store,coordinationReader:process.env.WORKBENCH_COORDINATION_READ_TOKEN?createGitHubCoordinationReader({token:process.env.WORKBENCH_COORDINATION_READ_TOKEN}):undefined});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
     }
     if(localAuth&&!human){
       if(u.pathname.startsWith('/api/'))return respond(res,401,{error:'Local sign-in required'});

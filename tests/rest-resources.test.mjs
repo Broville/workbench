@@ -4,6 +4,7 @@ import {LocalDatabase} from '../server/local-store.mjs';
 import {SqlStore} from '../server/store.mjs';
 import {demoState} from '../core/state.mjs';
 import {createWorker} from '../server/worker.mjs';
+import {ensureRestSchema,tokenDigest,projectBinding} from '../server/rest-identity.mjs';
 import {mkdtemp} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,7 +15,7 @@ async function fixture(t){
  const worker=createWorker({verify:req=>req.headers.get('fixture-owner')==='1',reporter:async()=>null,decisionReader:async()=>null});
  const env={DB:db,REST_API_ENABLED:'1'};
  const request=(route,{method='GET',token,owner=false,body,key,revision,originHeader}={})=>worker.fetch(new Request(origin+route,{method,headers:{...(owner?{'fixture-owner':'1'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...(owner&&method!=='GET'?{Origin:origin}:{}),...(originHeader?{Origin:originHeader}:{}),...(key?{'Idempotency-Key':key}:{}),...(revision!==undefined?{'If-Match':'"'+revision+'"'}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env);
- const issue=async(scopes,projects=[a])=>{const result=await request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Synthetic REST account',projects,scopes,expiresAt:future()}});assert.equal(result.status,201);return result.json()};
+ const issue=async(scopes,projects=[a])=>{await ensureRestSchema(db);const id=crypto.randomUUID().replaceAll('-',''),token='wbk_'+id+'.'+'A'.repeat(43),principalId='service:'+id;await db.prepare('INSERT INTO workbench_rest_credentials(id,owner_id,principal_id,kind,name,digest,projects,scopes,created_at,expires_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,1)').bind(id,'owner:cloudflare',principalId,'service','Synthetic legacy REST account',await tokenDigest(token),JSON.stringify(projects.map(id=>({id,key:projectBinding(seed.projects.find(p=>p.id===id))}))),JSON.stringify(scopes),new Date().toISOString(),future()).run();return {token,credential:{id,principalId,version:1}}};
  return {db,a,b,seed,request,issue};
 }
 test('independent bearer project/resource access, pagination and unauthorized owner routes',async t=>{
@@ -47,4 +48,16 @@ test('scoped evidence read and safe machine report allowlist; durable rate limit
  const route='/api/v1/projects/'+f.a+'/reports',opts={method:'POST',token:g.token,key:'event-one',body:{type:'event',summary:'Fictional machine event'}};
  r=await f.request(route,opts);assert.equal(r.status,201);r=await f.request(route,opts);assert.equal(r.status,200);
  await f.db.prepare('UPDATE workbench_rest_rate SET count=120 WHERE credential_id=?').bind(g.credential.id).run();r=await f.request('/api/v1/projects',{token:g.token});assert.equal(r.status,429);assert.ok(r.headers.get('retry-after'));
+});
+test('full preset can acknowledge exact owner shelf request, not start or mutate shelved work',async t=>{
+ const f=await fixture(t),owner=await f.request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Synthetic stop agent',preset:'full_agent',expiresAt:future()}});assert.equal(owner.status,201);const key=(await owner.json()).token,store=new SqlStore(f.db),act=async(type,payload)=>{const r=await f.request('/api/v2/actions',{method:'POST',owner:true,body:{type,payload,revision:await store.currentRevision()}});assert.equal(r.status,200,await r.clone().text())};
+ const state=await store.readWorkspace(),p=state.projects.find(x=>x.id===f.a);await act('project.update',{id:p.id,name:p.name,description:p.description,objective:p.objective,sourceUrl:'',identity:{provider:'local',externalId:'fixture-stop-local'}});
+ await act('queue.settings',{projectId:f.a,queueRevision:0,autoImplementation:true,autoOrder:false,autoBatch:true});
+ const route='/api/v1/projects/'+f.a+'/workflow',intake=await f.request(route+'/intakes',{method:'POST',token:key,key:'stop-fixture',revision:await store.currentRevision(),body:{text:'Fictional scoped stop'}});assert.equal(intake.status,201);const issue=(await intake.json()).issues[0];await act('issue.approve',{projectId:f.a,issueId:issue.id,draftRevision:issue.draftRevision,title:issue.title,body:issue.body});
+ const life=(op,seq,extra={})=>({type:'worker.lifecycle',projectId:f.a,workstreamId:'issue:'+issue.id,taskId:issue.id,runId:'stop-run',generation:1,op,seq,reportId:'stop-'+op+seq,summary:'Fictional stop proof',observedAt:new Date().toISOString(),evidenceUrl:'https://example.test/stop',...extra});
+ const report=async(body,status)=>{const r=await f.request(route+'/reports',{method:'POST',token:key,body});assert.equal(r.status,status,await r.clone().text());return r.json()};
+ await report(life('start',0),201);await act('project.shelf',{id:f.a});const pending=(await store.readWorkspace()).projects.find(x=>x.id===f.a);assert.equal(pending.shelfRequested,true);
+ await report({type:'event',projectId:f.a,reportId:'not-stop',observedAt:new Date().toISOString(),summary:'Not a stopping acknowledgement'},403);
+ await report(life('pause_ack',1,{controlId:pending.worker.control.id,checkpointId:'fixture-cp'}),201);const stopped=(await store.readWorkspace()).projects.find(x=>x.id===f.a);assert.equal(stopped.status,'shelved');assert.equal(stopped.worker.phase,'paused');
+ await report(life('start',0),403);
 });
