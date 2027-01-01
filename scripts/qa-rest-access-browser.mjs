@@ -28,7 +28,7 @@ try{
   await panel.locator('input[name="projects"]').first().check();await panel.getByLabel('Read Projects',{exact:true}).check();
   await panel.getByRole('button',{name:'Create Credential'}).click();const reveal=panel.getByRole('region',{name:'New Credential'});await reveal.waitFor({state:'visible'});
   const initial=await reveal.locator('code').textContent();assert.match(initial,/^wbk_/);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('wbk_')||JSON.stringify(sessionStorage).includes('wbk_')),false);
-  await reveal.getByRole('button',{name:'I Have Saved The Key'}).click();await reveal.waitFor({state:'hidden'});const card=panel.locator('article').filter({has:panel.getByRole('heading',{name:'Fictional '+profile,exact:true})});
+  await reveal.getByRole('button',{name:'I Have Saved The Key'}).click();await reveal.waitFor({state:'hidden'});const card=panel.locator('article').filter({has:page.getByRole('heading',{name:'Fictional '+profile,exact:true})});
   await card.getByRole('button',{name:'Rotate Key'}).click();await card.getByRole('button',{name:'Confirm Rotation'}).click();await reveal.waitFor({state:'visible'});
   const replacement=await reveal.locator('code').textContent();assert.notEqual(replacement,initial);
   await reveal.getByRole('button',{name:'I Have Saved The Key'}).click();await reveal.waitFor({state:'hidden'});await screen('credentials');
