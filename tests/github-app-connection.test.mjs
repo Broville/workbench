@@ -249,3 +249,66 @@ test('shared opt-in and account additions reject stale or overprivileged App, wr
   assert.equal((await f.route('/forget-shared',{})).status,409);
  }finally{f.db.close()}
 });
+
+test('guided existing App identifies owner from signed key alone, no active registration until owner confirms, account choice then exact final confirmation',async()=>{
+ const f=fixture({shared:true});try{
+  f.mutateApp('alpha',{...app(),public:true});
+  assert.equal((await f.route('/inspect-app',{appId:11,pem,shared:true},null)).status,403);
+  const r=await f.route('/inspect-app',{appId:11,pem,shared:true});assert.equal(r.status,200);const v=await r.json();
+  assert.equal(v.registration.owner,'alpha');assert.equal(v.registration.type,'Organization');assert.equal(v.registration.appId,11);assert.doesNotMatch(JSON.stringify(v),/PRIVATE KEY|fixture_token/);
+  assert.equal((await(await f.route('')).json()).sharedApp,null);
+  assert.equal((await f.route('/confirm-app',{id:v.registration.id}, {id:'other'})).status,409);
+  assert.equal((await f.route('/confirm-app',{id:v.registration.id})).status,200);
+  assert.equal((await f.route('/confirm-app',{id:v.registration.id})).status,409);
+  const status=await(await f.route('')).json();assert.equal(status.sharedApp.appId,11);assert.equal(status.connections.length,0);
+  const started=await(await f.route('/start-installation',{})).json();const state=new URL(started.installUrl).searchParams.get('state');
+  assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=213&state='+state,undefined,{id:'other'})).status,409);
+  assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=213&state='+state)).status,303);
+  let current=await(await f.route('')).json();assert.equal(current.connections.length,0);assert.equal(current.installationConfirmations[0].account,'gamma');
+  assert.equal((await f.route('/confirm-installation',{id:current.installationConfirmations[0].id})).status,200);
+  assert.equal((await f.route('/confirm-installation',{id:current.installationConfirmations[0].id})).status,409);
+  current=await(await f.route('')).json();assert.equal(current.connections[0].account,'gamma');assert.equal(f.calls.filter(c=>c.path.startsWith('/app-manifests/')).length,0);
+  await f.reader()(project('gamma'));assert.equal(f.calls.filter(c=>c.path.endsWith('/access_tokens')).at(-1).path,'/app/installations/213/access_tokens');
+ }finally{f.db.close()}
+});
+
+test('guided one-click manifest, no account guessed; existing registered-account fallback verifies one exact target and explicit final consent',async()=>{
+ const f=fixture({shared:true});try{
+  const r=await f.route('/begin-guided',{shared:true});assert.equal(r.status,200);const v=await r.json(),u=new URL(v.action);assert.equal(u.pathname,'/settings/apps/new');assert.equal(v.manifest.public,true);assert.deepEqual(v.manifest.default_permissions,githubPermissions);assert.equal(v.manifest.request_oauth_on_install,false);
+  assert.equal((await f.route('/begin-guided',{shared:true})).status,409);
+  const state=u.searchParams.get('state');assert.equal((await f.route('/manifest-callback?code=alpha&state='+state,undefined,{id:'other'})).status,409);
+  assert.equal((await f.route('/manifest-callback?code=alpha&state='+state)).status,303);
+  assert.equal((await f.route('/manifest-callback?code=alpha&state='+state)).status,409);
+  let st=await(await f.route('')).json();assert.equal(st.sharedApp,null);assert.equal(st.registrations[0].owner,'alpha');
+  assert.equal((await f.route('/confirm-app',{id:st.registrations[0].id})).status,200);
+  f.db.sqlite.prepare('INSERT INTO workbench_records(kind,id,ordinal,record) VALUES(?,?,?,?)').run('projects','fixture-beta',0,JSON.stringify({id:'fixture-beta',sourceUrl:'https://github.com/beta/fixture',identity:{provider:'github',externalId:'1234'}}));
+  const install=await(await f.route('/start-installation',{})).json(),is=new URL(install.installUrl).searchParams.get('state');assert.equal((await f.route('/installation-callback?setup_action=request&state='+is)).status,303);
+  st=await(await f.route('')).json();assert.deepEqual(st.guidedPending[0].accounts,['alpha','beta']);const id=st.guidedPending[0].id;
+  const calls=f.calls.length;assert.equal((await f.route('/find-installation',{id,account:'gamma'})).status,403);assert.equal(f.calls.length,calls);
+  assert.equal((await f.route('/find-installation',{id,account:'beta'})).status,503);f.allowBeta();
+  assert.equal((await f.route('/find-installation',{id,account:'beta'})).status,200);st=await(await f.route('')).json();assert.equal(st.connections.length,0);assert.equal(st.installationConfirmations[0].account,'beta');
+  assert.equal((await f.route('/confirm-installation',{id},human,{origin:'https://evil.test'})).status,403);
+  assert.equal((await f.route('/confirm-installation',{id})).status,200);await f.reader()(project('beta'));
+  assert.equal(f.calls.filter(c=>c.path.startsWith('/app-manifests/')).length,1);assert.equal(f.calls.filter(c=>c.path==='/app/installations').length,0);
+ }finally{f.db.close()}
+});
+test('guided import rejects wrong signed App and old permission scope, synthetic and agent actions, expired draft and no registration side effect',async()=>{
+ const f=fixture({shared:true});try{
+  assert.equal((await f.route('/inspect-app',{appId:11,pem,shared:false})).status,400);
+  f.mutateApp('alpha',{...app(),public:true,permissions:{...githubPermissions,pull_requests:'write'}});assert.equal((await f.route('/inspect-app',{appId:11,pem,shared:true})).status,409);
+  f.mutateApp('alpha',{...app(),public:true});const v=await(await f.route('/inspect-app',{appId:11,pem,shared:true})).json();f.advance(3600001);
+  assert.equal((await f.route('/confirm-app',{id:v.registration.id})).status,409);assert.equal((await(await f.route('')).json()).sharedApp,null);
+  const preview=createWorker({verify:()=>true,githubConnectionPreview:true,githubConnectionProvider:f.provider});
+  for(const [op,body] of [['begin-guided',{shared:true}],['inspect-app',{appId:11,pem,shared:true}],['confirm-app',{id:v.registration.id}],['start-installation',{}],['find-installation',{id:v.registration.id,account:'alpha'}],['confirm-installation',{id:v.registration.id}]])assert.equal((await preview.fetch(request('/api/github-connection/'+op,body),{DB:f.db,...env})).status,403);
+ }finally{f.db.close()}
+});
+
+test('guided same-origin form handoff is specifically bounded, private and scoped to exact GitHub POST without widening main CSP',async()=>{
+ const f=fixture({shared:true});try{
+  const go=(origin=base,body='shared=true',humanIdentity=human)=>githubConnectionRoute(new Request(base+'/api/github-connection/begin-guided-page',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body}),f.db,{env,human:humanIdentity,provider:f.provider,clock:()=>time});
+  assert.equal((await go('https://evil.test')).status,403);assert.equal((await go(base,'shared=false')).status,400);assert.equal((await go(base,'shared=true',null)).status,403);
+  const r=await go();assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/text\/html/);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('referrer-policy'),'no-referrer');assert.match(r.headers.get('content-security-policy'),/form-action https:\/\/github.com;/);
+  const h=await r.text();assert.match(h,/action="https:\/\/github.com\/settings\/apps\/new\?state=[A-Za-z0-9_-]{43}"/);assert.match(h,/github-redirect\.js/);assert.match(h,/&quot;public&quot;:true/);assert.doesNotMatch(h,/PRIVATE KEY|fixture_token|organizations\//);
+  assert.equal((await go()).status,409);
+ }finally{f.db.close()}
+});

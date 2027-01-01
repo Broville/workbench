@@ -62,7 +62,7 @@ const endpoint=http.createServer(async(req,res)=>{
     const human=localAuth?.human(req)??null;
     if(isRestManagement(u.pathname)||isRestResource(u.pathname)||githubConnectionPath(u.pathname)){
       await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
-      const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
+      let body;if(req.method==='POST'){if(u.pathname==='/api/github-connection/begin-guided-page'){let size=0,parts=[];for await(const part of req){size+=part.length;if(size>128)throw new APIError('Invalid App setup form',413);parts.push(part)}body=Buffer.concat(parts)}else body=JSON.stringify(await readJSON(req));}
       if(body!==undefined)rawHeaders.delete('content-length');
       const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
       const r=githubConnectionPath(u.pathname)?await githubConnectionRoute(request,store.db,{env:connectionEnv,human}):await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store,coordinationReader});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
