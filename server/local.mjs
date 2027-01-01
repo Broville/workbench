@@ -1,3 +1,4 @@
+import {isRestResource,restResource} from './rest-resources.mjs';
 import {createLocalHumanAuth} from './local-human-auth.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
 import {reviewHistoryDetail} from "../core/review-history.mjs";
@@ -55,12 +56,12 @@ const endpoint=http.createServer(async(req,res)=>{
     const u=new URL(req.url,"http://127.0.0.1:"+port);
     if(localAuth&&await localAuth.route(req,res,u,respond))return;
     const human=localAuth?.human(req)??null;
-    if(isRestManagement(u.pathname)){
+    if(isRestManagement(u.pathname)||isRestResource(u.pathname)){
       await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
       const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
       if(body!==undefined)rawHeaders.delete('content-length');
-      const request=new Request('http://'+host+u.pathname,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
-      const r=await restManagement(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth,human,store});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
+      const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
+      const r=await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth,human,store});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
     }
     if(localAuth&&!human){
       if(u.pathname.startsWith('/api/'))return respond(res,401,{error:'Local sign-in required'});

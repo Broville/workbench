@@ -1,3 +1,4 @@
+import {apiGuardSQL,apiGuardArgs} from './rest-guard.mjs';
 import {isChatAction,isChatReport,workshopSessionPublicRecord} from "../core/workshop-chat.mjs";
 import {isGuideAction,isGuideReport,guideProjection} from "../core/field-guide.mjs";
 import {isAdapterAction,isAdapterReport} from "../core/reconciliation.mjs";
@@ -186,7 +187,7 @@ export class SqlStore {
    if(!await this.commit(before,{...before,artifacts:[m],revision:before.revision+1}))throw new APIError("Conflict",409);
    return before.revision+1;
  }
- async commit(previous,next,{uploadSetId=null,agentGrant=null}={}){
+ async commit(previous,next,{uploadSetId=null,agentGrant=null,apiGrant=null}={}){
    if(next.revision!==previous.revision+1)fail("Invalid mutation revision");
    for(const issue of next.issues||[]){
     const saved=(previous.issues||[]).find(i=>i.id===issue.id),prior=saved?.deliveryPractice?.originalPlanArchive,ref=issue.deliveryPractice?.originalPlanArchive;
@@ -202,7 +203,8 @@ export class SqlStore {
    const purgeRoots=(next.issues||[]).filter(i=>i.status==="purged"&&(previous.issues||[]).find(v=>v.id===i.id)?.status!=="purged");
    const changed=allChanged.filter(r=>r.kind!=="events"||!purgeRoots.some(i=>JSON.parse(r.record).entityId===i.id&&JSON.parse(r.record).type==="issue.draft_purged_history"));
    if(changed.length>50)fail("Mutation too large");
-   const grantGuard=agentGrant?" AND EXISTS(SELECT 1 FROM workbench_site_agent_grants WHERE project_id=? AND identity_key=? AND enabled=1)":"";const grantArgs=agentGrant?[agentGrant.projectId,agentGrant.identityKey]:[];const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"")+grantGuard;
+   const apiGuard=apiGrant?apiGuardSQL:"";
+   const grantGuard=(agentGrant?" AND EXISTS(SELECT 1 FROM workbench_site_agent_grants WHERE project_id=? AND identity_key=? AND enabled=1)":"")+apiGuard;const grantArgs=[...(agentGrant?[agentGrant.projectId,agentGrant.identityKey]:[]),...(apiGrant?apiGuardArgs(apiGrant):[])];const guard="EXISTS (SELECT 1 FROM workbench_meta WHERE id=1 AND revision=? AND legacy_revision IS (SELECT revision FROM workbench_state WHERE id=1))"+(uploadSetId?" AND EXISTS(SELECT 1 FROM workbench_upload_sets WHERE id=? AND abandoned=0)":"")+grantGuard;
    const plan=changed.map(r=>{const table=WORKSHOP_KINDS.includes(r.kind)?"workbench_workshop_records":GUIDE_KINDS.includes(r.kind)?"workbench_guide_records":PIPELINE_KINDS.includes(r.kind)?"workbench_pipeline_records":ATTACHMENT_KINDS.includes(r.kind)?"workbench_attachment_records":STRUCTURED_KINDS.includes(r.kind)?"workbench_structured_review_records":"workbench_records";return stmt(this.db,`INSERT INTO ${table}(kind,id,ordinal,record)
        SELECT ?,?,COALESCE((SELECT MAX(ordinal)+1 FROM ${table} WHERE kind=?),0),? WHERE ${guard}
        ${(ATTACHMENT_KINDS.includes(r.kind)||GUIDE_KINDS.includes(r.kind)||r.kind==="workshopMessages"||r.kind==="events"&&(JSON.parse(r.record).maintenanceArchive||JSON.parse(r.record).originalPlanArchive))?"":r.kind==="events"?"ON CONFLICT(kind,id) DO UPDATE SET record=CASE WHEN (json_type(workbench_records.record,'$.maintenanceArchive') IS NOT NULL OR json_type(workbench_records.record,'$.originalPlanArchive') IS NOT NULL) THEN NULL ELSE excluded.record END":"ON CONFLICT(kind,id) DO UPDATE SET record=excluded.record"}`,r.kind,r.id,r.kind,r.record,previous.revision,...uploadSetId?[uploadSetId]:[],...grantArgs);});

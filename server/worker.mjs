@@ -1,3 +1,4 @@
+import {isRestResource,restResource} from './rest-resources.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
 import {reviewHistoryDetail} from "../core/review-history.mjs";
 import {reviewIdentifiers} from "./review-ids.mjs";
@@ -39,6 +40,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
       }
       return json({error:"Concurrent update; retry same report ID"},409);
     }
+    if(isRestResource(url.pathname))return await restResource(request,env.DB,{enabled:restEnabled(env),store:storeFactory(env.DB)});
     if(isRestManagement(url.pathname))return await restManagement(request,env.DB,{enabled:restEnabled(env),human:await verify(request,env)?{provider:'cloudflare',id:'owner:cloudflare'}:null,store:storeFactory(env.DB)});
     if(!await verify(request,env))return json({error:"Authentication required"},403);
     if(origin&&origin!==url.origin)return json({error:"Forbidden origin"},403);

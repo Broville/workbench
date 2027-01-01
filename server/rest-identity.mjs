@@ -23,11 +23,13 @@ const auditSQL=`CREATE TABLE IF NOT EXISTS workbench_rest_audit(
 ) STRICT`;
 const schemaCache=new WeakMap();
 export async function ensureRestSchema(db){
- if(!schemaCache.has(db)){const work=(async()=>{await stmt(db,credentialsSQL).run();await stmt(db,auditSQL).run();await stmt(db,'CREATE INDEX IF NOT EXISTS workbench_rest_audit_actor ON workbench_rest_audit(actor_id,created_at)').run()})();schemaCache.set(db,work);work.catch(()=>schemaCache.delete(db));}
+ if(!schemaCache.has(db)){const work=(async()=>{await stmt(db,credentialsSQL).run();await stmt(db,auditSQL).run();await stmt(db,'CREATE TABLE IF NOT EXISTS workbench_rest_rate(credential_id TEXT PRIMARY KEY,bucket INTEGER NOT NULL,count INTEGER NOT NULL CHECK(count>=0)) STRICT').run();await stmt(db,'CREATE INDEX IF NOT EXISTS workbench_rest_audit_actor ON workbench_rest_audit(actor_id,created_at)').run()})();schemaCache.set(db,work);work.catch(()=>schemaCache.delete(db));}
  await schemaCache.get(db);
 }
 const auditStatement=(db,actor,id,action,outcome,at)=>stmt(db,'INSERT INTO workbench_rest_audit VALUES(?,?,?,?,?,?)',randomId(),id??null,actor,action,outcome,at);
 export const restAudit=async(db,actor,id,action,outcome,at=nowISO())=>{await ensureRestSchema(db);await auditStatement(db,actor,id,action,outcome,at).run()};
+export async function restRate(db,id,at,limit=120){await ensureRestSchema(db);const bucket=Math.floor(Date.parse(at)/60000);const u=await stmt(db,`INSERT INTO workbench_rest_rate(credential_id,bucket,count) VALUES(?,?,1) ON CONFLICT(credential_id) DO UPDATE SET bucket=excluded.bucket,count=CASE WHEN workbench_rest_rate.bucket=excluded.bucket THEN workbench_rest_rate.count+1 ELSE 1 END WHERE workbench_rest_rate.bucket<>excluded.bucket OR workbench_rest_rate.count<?`,id,bucket,limit).run();return u.meta.changes===1;}
+
 function view(r){return {id:r.id,principalId:r.principal_id,kind:r.kind,name:r.name,projects:JSON.parse(r.projects).map(x=>x.id),scopes:JSON.parse(r.scopes),createdAt:r.created_at,expiresAt:r.expires_at,revokedAt:r.revoked_at,lastUsedAt:r.last_used_at,version:r.version}}
 function ownerIdentity(h){if(!h||!['cloudflare','local','site'].includes(h.provider)||typeof h.id!=='string'||!h.id||h.id.length>160)fail('Human owner authentication required',403);return h.id;}
 async function readCredential(db,id){return await stmt(db,'SELECT * FROM workbench_rest_credentials WHERE id=?',id).first()}
@@ -45,8 +47,8 @@ export async function restManagement(request,db,{enabled,human,store=new SqlStor
  if(!enabled)return json({error:'Not found'},404);
  const u=new URL(request.url),action=u.pathname==='/api/v1/access'?'list':'manage',actor=human?.id??'unauthenticated';
  // An API bearer never acquires owner privilege, including when combined with a human cookie.
- if(!human||/^Bearer\s/i.test(request.headers.get('authorization')||'')||request.headers.get('sec-fetch-site')==='cross-site'||request.headers.get('origin')&&request.headers.get('origin')!==u.origin||request.method!=='GET'&&request.headers.get('origin')!==u.origin){await restAudit(db,actor,null,action,'denied',now());return json({error:'Human owner authentication required'},403)}
- const owner=ownerIdentity(human);await ensureRestSchema(db);const at=now();
+ if(!human||/^Bearer\s/i.test(request.headers.get('authorization')||'')||request.headers.get('sec-fetch-site')==='cross-site'||request.headers.get('origin')&&request.headers.get('origin')!==u.origin||request.method!=='GET'&&request.headers.get('origin')!==u.origin){const at=now();if(await restRate(db,'unauthenticated',at))await restAudit(db,actor,null,action,'denied',at);return json({error:'Human owner authentication required'},403)}
+ const owner=ownerIdentity(human);await ensureRestSchema(db);const at=now();if(!await restRate(db,'management:'+owner,at,120))return json({error:'Rate limit exceeded'},429);
  try{
   if(u.pathname==='/api/v1/access'&&request.method==='GET'){
    const rows=(await stmt(db,'SELECT * FROM workbench_rest_credentials WHERE owner_id=? ORDER BY created_at DESC,id LIMIT 200',owner).all()).results;
@@ -56,7 +58,7 @@ export async function restManagement(request,db,{enabled,human,store=new SqlStor
    const input=await decodeRestJSON(request),state=await store.readWorkspace(),g=grant(input,state,at,human.projects),id=randomId(),token=rawToken(id),digest=await tokenDigest(token),principal=g.kind+':'+id;
    // Bounded credential count; no unbounded key issuance or hidden eviction.
    const r=await db.batch([stmt(db,`INSERT INTO workbench_rest_credentials(id,owner_id,principal_id,kind,name,digest,projects,scopes,created_at,expires_at,version) SELECT ?,?,?,?,?,?,?,?,?,?,1 WHERE (SELECT count(*) FROM workbench_rest_credentials WHERE owner_id=?)<200`,id,owner,principal,g.kind,g.name,digest,JSON.stringify(g.projects),JSON.stringify(g.scopes),at,g.expiresAt,owner),auditStatement(db,owner,id,'credential.issue','requested',at)]);
-   if(r[0].meta.changes!==1)fail('Credential limit reached',409);return json({credential:view(await readCredential(db,id)),token},201);
+   if(r[0].meta.changes!==1)fail('Credential limit reached',409);await restAudit(db,owner,id,'credential.issue','allowed',at);return json({credential:view(await readCredential(db,id)),token},201);
   }
   const match=u.pathname.match(/^\/api\/v1\/access\/credentials\/([0-9a-f]{32})\/(rotate|revoke)$/);
   if(!match||request.method!=='POST')fail('Not found',404);
@@ -64,13 +66,13 @@ export async function restManagement(request,db,{enabled,human,store=new SqlStor
   const current=await readCredential(db,id);if(!current||current.owner_id!==owner)fail('Credential outside owner scope',403);if(current.version!==input.version||current.revoked_at)fail('Credential changed; refresh',409);
   let token;
   const update=op==='rotate'?stmt(db,'UPDATE workbench_rest_credentials SET digest=?,version=version+1 WHERE id=? AND owner_id=? AND version=? AND revoked_at IS NULL AND expires_at>?',await tokenDigest(token=rawToken(id)),id,owner,input.version,at):stmt(db,'UPDATE workbench_rest_credentials SET revoked_at=?,version=version+1 WHERE id=? AND owner_id=? AND version=? AND revoked_at IS NULL',at,id,owner,input.version);
-  const result=await db.batch([update,auditStatement(db,owner,id,'credential.'+op,'requested',at)]);if(result[0].meta.changes!==1)fail('Credential changed or expired; refresh',409);
+  const result=await db.batch([update,auditStatement(db,owner,id,'credential.'+op,'requested',at)]);if(result[0].meta.changes!==1)fail('Credential changed or expired; refresh',409);await restAudit(db,owner,id,'credential.'+op,'allowed',at);
   return json({credential:view(await readCredential(db,id)),...(token?{token}:{})});
  }catch(e){if(e instanceof APIError){await restAudit(db,owner,null,action,'denied:'+e.status,at);return json({error:e.message},e.status)}throw e}
 }
 export async function authenticateRest(request,db,{now=nowISO}={}){
  await ensureRestSchema(db);const bearer=request.headers.get('authorization')||'',match=bearer.match(/^Bearer (.+)$/i),parts=match?.[1]?.match(tokenPattern),at=now();
  const record=parts?await readCredential(db,parts[1]):null;const digest=parts?await tokenDigest(match[1]):null;
- if(!record||!safeEq(record.digest,digest)||record.revoked_at||record.expires_at<=at){await restAudit(db,'unauthenticated',null,'credential.authenticate','denied',at);return null}
+ if(!record||!safeEq(record.digest,digest)||record.revoked_at||record.expires_at<=at){if(await restRate(db,'unauthenticated',at))await restAudit(db,'unauthenticated',null,'credential.authenticate','denied',at);return null}
  return {id:record.id,ownerId:record.owner_id,principalId:record.principal_id,kind:record.kind,name:record.name,projects:JSON.parse(record.projects),scopes:JSON.parse(record.scopes),digest:record.digest,version:record.version,expiresAt:record.expires_at};
 }
