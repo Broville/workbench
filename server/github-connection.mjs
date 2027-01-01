@@ -10,7 +10,7 @@ const exact=(v,ks)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).ev
 export const githubConnectionPath=p=>p==='/api/github-connection'||p.startsWith('/api/github-connection/');
 const statusText=e=>e?.details?.reason==='github_access'||e?.status===409||e?.status===403?'Access Missing':e?.details?.reason==='github_authentication'?'Expiring':'Setup Needed';
 const schemaCache=new WeakMap();
-async function schema(db){if(!schemaCache.has(db)){const p=(async()=>{await stmt(db,"CREATE TABLE IF NOT EXISTS workbench_github_connections(owner_login TEXT PRIMARY KEY,version INTEGER NOT NULL,account_type TEXT NOT NULL,installation_id INTEGER NOT NULL,selection TEXT NOT NULL,cipher TEXT NOT NULL,status TEXT NOT NULL,verified_at TEXT NOT NULL) STRICT").run();await stmt(db,"CREATE TABLE IF NOT EXISTS workbench_github_connection_flows(state_hash TEXT PRIMARY KEY,human_id TEXT NOT NULL,owner_login TEXT NOT NULL,account_type TEXT NOT NULL,prior_version INTEGER NOT NULL,phase TEXT NOT NULL,expires_at INTEGER NOT NULL,cipher TEXT) STRICT").run()})();schemaCache.set(db,p);p.catch(()=>schemaCache.delete(db));}await schemaCache.get(db)}
+async function schema(db){if(!schemaCache.has(db)){const p=(async()=>{await stmt(db,"CREATE TABLE IF NOT EXISTS workbench_github_connections(owner_login TEXT PRIMARY KEY,version INTEGER NOT NULL,account_type TEXT NOT NULL,installation_id INTEGER NOT NULL,selection TEXT NOT NULL,cipher TEXT NOT NULL,status TEXT NOT NULL,verified_at TEXT NOT NULL) STRICT").run();await stmt(db,"CREATE TABLE IF NOT EXISTS workbench_github_connection_flows(state_hash TEXT PRIMARY KEY,human_id TEXT NOT NULL,owner_login TEXT NOT NULL,account_type TEXT NOT NULL,prior_version INTEGER NOT NULL,phase TEXT NOT NULL,expires_at INTEGER NOT NULL,cipher TEXT) STRICT").run();await stmt(db,"CREATE TABLE IF NOT EXISTS workbench_github_shared_app(singleton INTEGER PRIMARY KEY CHECK(singleton=1),source_login TEXT NOT NULL,source_version INTEGER NOT NULL,app_id INTEGER NOT NULL,cipher TEXT NOT NULL) STRICT").run()})();schemaCache.set(db,p);p.catch(()=>schemaCache.delete(db));}await schemaCache.get(db)}
 async function key(env){const raw=env?.WORKBENCH_GITHUB_CONNECTION_KEY;if(!raw)return null;try{const b=unb64(raw);if(b.length!==32||b64url(b)!==raw)throw Error();return await crypto.subtle.importKey('raw',b,'AES-GCM',false,['encrypt','decrypt'])}catch{return null}}
 async function seal(k,label,obj){if(!k)fail('Protected GitHub connection storage is unavailable',503);const iv=crypto.getRandomValues(new Uint8Array(12)),raw=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(label)},k,enc.encode(JSON.stringify(obj)));return b64url(iv)+'.'+b64url(new Uint8Array(raw))}
 async function open(k,label,value){if(!k)fail('Protected GitHub connection storage is unavailable; configured verification cannot fall back',503);try{const parts=value.split('.');if(parts.length!==2)throw Error();return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(parts[0]),additionalData:enc.encode(label)},k,unb64(parts[1]))))}catch{fail('Protected GitHub connection could not be verified; configured verification cannot fall back',503)}}
@@ -20,6 +20,20 @@ const tokenCache=new WeakMap();
 function cache(db){if(!tokenCache.has(db))tokenCache.set(db,new Map());return tokenCache.get(db)}
 const row=(db,owner)=>stmt(db,'SELECT * FROM workbench_github_connections WHERE owner_login=?',owner).first();
 const flow=(db,hash)=>stmt(db,'SELECT * FROM workbench_github_connection_flows WHERE state_hash=?',hash).first();
+const sharedRoot=db=>stmt(db,'SELECT * FROM workbench_github_shared_app WHERE singleton=1').first();
+// The owner explicitly opts in an exact already-connected registration. Its
+// existing encrypted blob is copied byte-exact, retaining legacy personal
+// connection compatibility; all additional installs store only encrypted
+// references to this independently retained registration, never another PEM.
+async function sharedRegistration(db,k,ref){const anchor=await sharedRoot(db);if(!anchor||ref&&(anchor.source_login!==ref.account||anchor.source_version!==ref.version||anchor.app_id!==ref.appId))fail('Shared GitHub App changed; reconnect the account',409);const app=await open(k,label(anchor.source_login,anchor.source_version),anchor.cipher);if(app.id!==anchor.app_id||app.owner!==anchor.source_login)fail('Shared GitHub App identity changed',409);return {anchor,app:{...app,shared:true}}}
+const sharedRef=a=>({account:a.source_login,version:a.source_version,appId:a.app_id});
+async function openConnection(db,k,r){
+ const saved=await open(k,label(r.owner_login,r.version),r.cipher);
+ if(saved.sharedRef){const {app}=await sharedRegistration(db,k,saved.sharedRef);if(saved.installationAccount?.login!==r.owner_login||saved.installationAccount?.type!==r.account_type||!providerId(saved.installationAccount?.id)||saved.installationId!==r.installation_id)fail('Protected shared installation identity changed',503);return {...app,sharedRef:saved.sharedRef,installationAccount:saved.installationAccount,installationId:saved.installationId}}
+ const anchor=await sharedRoot(db);return anchor&&anchor.source_login===r.owner_login&&anchor.source_version===r.version&&anchor.cipher===r.cipher?{...saved,shared:true}:saved;
+}
+async function openPending(db,k,hash,r){const saved=await open(k,flowLabel(hash),r.cipher);if(!saved.sharedRef){if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);return saved}const {app}=await sharedRegistration(db,k,saved.sharedRef);if(saved.installationAccount?.login!==r.owner_login||saved.installationAccount?.type!==r.account_type)fail('Protected shared setup identity changed',503);return {...app,...saved,shared:true}}
+
 const originFor=(env,u)=>{const s=env?.WORKBENCH_GITHUB_CONNECTION_ORIGIN;if(!s)return null;let x;try{x=new URL(s)}catch{return null}return x.origin===s&&x.origin===u.origin&&!x.username&&!x.password&&(x.protocol==='https:'||x.protocol==='http:'&&['localhost','127.0.0.1'].includes(x.hostname))?x.origin:null};
 async function setStatus(db,r,status,now){await stmt(db,'UPDATE workbench_github_connections SET status=?,verified_at=? WHERE owner_login=? AND version=?',status,new Date(now).toISOString(),r.owner_login,r.version).run()}
 const summary=r=>({account:r.owner_login,type:r.account_type,access:r.selection==='all'?'All Repositories':'Selected Repositories',status:r.status,version:r.version});
@@ -31,8 +45,8 @@ export function createConfiguredCoordinationReader({db,env={},fetcher=globalThis
    // Existing explicit operator token and public anonymous behavior stay exact.
    return createGitHubCoordinationReader({fetcher,token:env.WORKBENCH_COORDINATION_READ_TOKEN??null,clock:()=>new Date(clock()).toISOString()})(project,options);
   }
-  const k=await key(env),app=await open(k,label(target.owner,current.version),current.cipher);
-  if(app.owner!==target.owner||app.installationId!==current.installation_id||app.type!==current.account_type)fail('Protected GitHub connection identity changed',503);
+  const k=await key(env),app=await openConnection(db,k,current);
+  if((app.installationAccount?.login??app.owner)!==target.owner||app.installationId!==current.installation_id||(app.installationAccount?.type??app.type)!==current.account_type)fail('Protected GitHub connection identity changed',503);
   const ck=target.owner+':'+current.version+':'+target.id,keys=cache(db);
   let item=keys.get(ck),token;
   try{
@@ -74,7 +88,9 @@ async function getFlow(db,human,state,phase,clock){if(!validHashState(state))fai
 async function claimFlow(db,hash,phase,next){const a=await stmt(db,'UPDATE workbench_github_connection_flows SET phase=? WHERE state_hash=? AND phase=?',next,hash,phase).run();if(a.meta.changes!==1)fail('GitHub authorization already used',409)}
 function appManage(app){return 'https://github.com/apps/'+app.slug+'/installations/new'}
 async function activate(db,k,hash,r,app,inst,clock){
- const {setupState,...credential}=app;
+ const {setupState,...ordinaryCredential}=app;
+ const credential=app.sharedRef?{sharedRef:app.sharedRef,installationAccount:{...app.installationAccount,id:inst.accountId}}:ordinaryCredential;
+ if(app.sharedRef&&!providerId(inst.accountId))fail('Exact installation account identity required',409);
  await claimFlow(db,hash,'install','activating');
  const version=r.prior_version+1,cipher=await seal(k,label(r.owner_login,version),{...credential,installationId:inst.id}),at=new Date(clock()).toISOString();
  const q=r.prior_version===0?await stmt(db,"INSERT OR IGNORE INTO workbench_github_connections VALUES(?,?,?,?,?,?,?,?)",r.owner_login,version,r.account_type,inst.id,inst.selection,cipher,'Connected',at).run():await stmt(db,"UPDATE workbench_github_connections SET version=?,account_type=?,installation_id=?,selection=?,cipher=?,status='Connected',verified_at=? WHERE owner_login=? AND version=?",version,r.account_type,inst.id,inst.selection,cipher,at,r.owner_login,r.prior_version).run();
@@ -85,27 +101,60 @@ async function activate(db,k,hash,r,app,inst,clock){
  await stmt(db,"UPDATE workbench_github_connection_flows SET phase='recovered' WHERE human_id=? AND owner_login=? AND account_type=? AND phase IN ('converting','recovery') AND cipher IS NULL",r.human_id,r.owner_login,r.account_type).run();
 }
 async function verifyPendingApp(db,k,hash,r,provider){
- const app=await open(k,flowLabel(hash),r.cipher);
+ const app=await openPending(db,k,hash,r);
  if(r.phase==='verify_app'){await provider.verifyApp(app);await claimFlow(db,hash,'verify_app','install')}
  return app;
 }
 export async function githubConnectionRoute(request,db,{env={},human,preview=false,clock=()=>Date.now(),provider=createAppProvider({clock})}={}){
  try{
   const u=new URL(request.url),path=u.pathname.slice('/api/github-connection'.length),callback=['/manifest-callback','/installation-callback'].includes(path);
-  requireOwner(request,human,{callback});if(preview){if(path===''&&request.method==='GET')return json({available:false,preview:true,connections:[]});fail('Synthetic Staging cannot authorize GitHub connections',403)}
+  requireOwner(request,human,{callback});if(preview){if(path===''&&request.method==='GET')return json(u.searchParams.get('preview')==='shared'?{available:false,preview:true,connections:[{account:'fixture-owner',type:'User',access:'All Repositories',status:'Connected',version:1}],sharedApp:{account:'fixture-owner',type:'User',appId:12345,settingsUrl:'https://github.com/settings/apps/fixture-workbench'}}:{available:false,preview:true,connections:[]});fail('Synthetic Staging cannot authorize GitHub connections',403)}
   await schema(db);const k=await key(env),origin=originFor(env,u);
   if(path===''&&request.method==='GET'){
    const rs=(await stmt(db,"SELECT owner_login,version,account_type,selection,status,verified_at FROM workbench_github_connections WHERE status!='Disconnected' ORDER BY owner_login").all()).results||[];
    const pending=(await stmt(db,"SELECT state_hash,owner_login,account_type,phase,cipher FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('install','verify_app') AND expires_at>?",human.id,clock()).all()).results||[];
    const recovery=(await stmt(db,"SELECT DISTINCT owner_login,account_type FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('converting','recovery') AND cipher IS NULL ORDER BY owner_login,account_type LIMIT 8",human.id).all()).results||[];
    const waiting=[];for(const r of pending){const summary={id:r.state_hash,account:r.owner_login,type:r.account_type,status:r.phase==='verify_app'?'Verify App':'Setup Needed'};
-    if(k&&r.phase==='install')try{const app=await open(k,flowLabel(r.state_hash),r.cipher);summary.installUrl=appManage(app)+(validHashState(app.setupState)?'?state='+app.setupState:'')}catch{}
+    if(k&&r.phase==='install')try{const app=await openPending(db,k,r.state_hash,r);summary.installUrl=appManage(app)+(validHashState(app.setupState)?'?state='+app.setupState:'')}catch{}
     waiting.push(summary);
    }
-   return json({available:!!k&&!!origin,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+   const anchor=await sharedRoot(db);let sharedApp=null;if(anchor&&k)try{const {app}=await sharedRegistration(db,k);sharedApp={account:app.owner,type:app.type,appId:app.id,settingsUrl:'https://github.com'+(app.type==='Organization'?'/organizations/'+app.owner:'')+'/settings/apps/'+app.slug}}catch{}
+   return json({available:!!k&&!!origin,sharedApp,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
   }
   if(!k||!origin)fail('GitHub Connection setup is unavailable on this installation',503);
+  if(path==='/enable-shared'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['account','version'])||!accountName(b.account)||!providerId(b.version))fail('Choose an exact existing App connection');
+   const account=b.account.toLowerCase(),r=await row(db,account);if(!r||r.status!=='Connected'||r.version!==b.version)fail('Connection changed; refresh settings',409);
+   const existing=await sharedRoot(db);if(existing){if(existing.source_login===account&&existing.source_version===r.version&&existing.cipher===r.cipher)return json({enabled:true});fail('A shared App is already configured',409)}
+   const app=await open(k,label(account,r.version),r.cipher);if(app.owner!==account||app.type!==r.account_type||app.installationId!==r.installation_id||!providerId(app.id))fail('Choose the original connected App',409);
+   // Explicit owner opt-in permits a public unlisted registration, but it
+   // cannot authorize any installation. Fresh signed App identity and existing
+   // installation must both still pass the exact read-only verification.
+   await provider.verifyApp({...app,shared:true});const i=await provider.verifyInstall({...app,shared:true},r.installation_id);if(i.id!==r.installation_id)fail('GitHub installation identity changed',409);
+   const a=await stmt(db,"INSERT OR IGNORE INTO workbench_github_shared_app SELECT 1,owner_login,version,?,cipher FROM workbench_github_connections WHERE owner_login=? AND version=? AND cipher=? AND status='Connected'",app.id,account,r.version,r.cipher).run();if(a.meta.changes!==1)fail('Connection changed during shared App setup',409);cache(db).clear();return json({enabled:true})
+  }
+  if(path==='/add-account'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['account','type'])||!accountName(b.account)||!['Organization','User'].includes(b.type))fail('Choose a GitHub organization or personal account');
+   const account=b.account.toLowerCase(),prior=await row(db,account);if(prior&&prior.status!=='Disconnected')fail('This account is already connected; use Verify Connection',409);
+   const {anchor,app}=await sharedRegistration(db,k);await provider.verifyApp(app);
+   const count=await stmt(db,"SELECT count(*) AS count FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('verify_app','install','activating') AND expires_at>?",human.id,clock()).first();if(count.count>=8)fail('Finish an existing GitHub setup before starting another',429);
+   const samePending=await stmt(db,"SELECT count(*) AS count FROM workbench_github_connection_flows WHERE human_id=? AND owner_login=? AND phase IN ('verify_app','install','activating') AND expires_at>?",human.id,account,clock()).first();if(samePending.count)fail('Finish the existing setup for this account',409);
+   const state=randomState(),hash=await sha256(state),ref=sharedRef(anchor),saved={sharedRef:ref,installationAccount:{login:account,type:b.type},setupState:state},cipher=await seal(k,flowLabel(hash),saved);
+   const insert=await stmt(db,"INSERT INTO workbench_github_connection_flows SELECT ?,?,?,?,?,'install',?,? FROM workbench_github_shared_app WHERE singleton=1 AND source_login=? AND source_version=? AND app_id=? AND cipher=?",hash,human.id,account,b.type,prior?.version??0,clock()+7*86400000,cipher,anchor.source_login,anchor.source_version,anchor.app_id,anchor.cipher).run();if(insert.meta.changes!==1)fail('Shared App changed during setup',409);
+   // Open official consent for this same App; GitHub account chooser and
+   // installation permissions remain entirely under the target owner's control.
+   let inst;try{inst=await provider.verifyAccountInstall({...app,...saved})}catch(e){if(e?.details?.reason!=='github_access')throw e;return json({status:'Setup Needed',installUrl:appManage(app)+'?state='+state})}
+   await activate(db,k,hash,{human_id:human.id,owner_login:account,account_type:b.type,prior_version:prior?.version??0},{...app,...saved},inst,clock);return json({status:'Connected'});
+  }
+  if(path==='/forget-shared'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,[]))fail('Invalid shared App request');
+   // Require every configured account to be disconnected and all protected
+   // pending setup settled/expired before forgetting a signing registration.
+   // This guarded delete races safely with add-account's guarded INSERT.
+   const q=await stmt(db,"DELETE FROM workbench_github_shared_app WHERE singleton=1 AND NOT EXISTS (SELECT 1 FROM workbench_github_connections WHERE status!='Disconnected') AND NOT EXISTS (SELECT 1 FROM workbench_github_connection_flows WHERE phase IN ('verify_app','install','activating') AND expires_at>?)",clock()).run();if(q.meta.changes!==1)fail('Disconnect the accounts and finish pending setup before forgetting the App',409);cache(db).clear();return json({forgotten:true})
+  }
   if(path==='/begin'&&request.method==='POST'){
+   if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);
    const b=await readBody(request);if(!exact(b,['account','type'])||!accountName(b.account)||!['Organization','User'].includes(b.type))fail('Choose a GitHub organization or personal account');
    const account=b.account.toLowerCase(),prior=await row(db,account),state=randomState(),hash=await sha256(state);
    // Bounded pending state. Expired flow secret ciphertext is removed only from the transient setup table.
@@ -117,6 +166,7 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    return json({action:'https://github.com'+(b.type==='Organization'?'/organizations/'+account:'')+'/settings/apps/new?state='+state,manifest});
   }
   if(path==='/manifest-callback'&&request.method==='GET'){
+   if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);
    const {hash,r}=await getFlow(db,human,u.searchParams.get('state'),'manifest',clock);await claimFlow(db,hash,'manifest','converting');
    let app;
    try{
@@ -134,6 +184,7 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    return redirect(appManage(app)+'?state='+u.searchParams.get('state'));
   }
   if(path==='/recover'&&request.method==='POST'){
+   if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);
    // Exceptional existing-App recovery: owner uploads a bounded official PEM
    // file; only the exact signed App/owner/permissions is accepted. This
    // path never creates Apps or installations, and never writes provider data.
@@ -171,7 +222,7 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    if(path==='/disconnect'){
     const a=await stmt(db,"UPDATE workbench_github_connections SET status='Disconnected',version=version+1,cipher='',installation_id=0,selection='' WHERE owner_login=? AND version=?",account,b.version).run();if(a.meta.changes!==1)fail('Connection changed; refresh settings',409);cache(db).clear();return json({disconnected:true});
    }
-   const app=await open(k,label(account,r.version),r.cipher);
+   const app=await openConnection(db,k,r);
    try{const i=await provider.verifyInstall(app,r.installation_id);if(i.id!==r.installation_id)fail('GitHub installation identity changed',409);const a=await stmt(db,"UPDATE workbench_github_connections SET selection=?,status='Connected',verified_at=? WHERE owner_login=? AND version=?",i.selection,new Date(clock()).toISOString(),account,r.version).run();if(a.meta.changes!==1)fail('Connection changed; refresh settings',409);cache(db).clear();return json({status:'Connected'})}catch(e){await setStatus(db,r,statusText(e),clock());throw e}
   }
   fail('Unknown GitHub connection operation',404);
