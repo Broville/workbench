@@ -109,16 +109,17 @@ async function mcp(request,db,email,maintenanceRecovery){
   const out=await invoke(db,q.params.name,q.params.arguments??{},maintenanceRecovery);return rpc(id,{content:[{type:"text",text:JSON.stringify(out)}]});
  }catch(e){return rpc(id,{isError:true,content:[{type:"text",text:e instanceof APIError?e.message:"Operation failed"}]})}
 }
-export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,workshopFetch=globalThis.fetch,maintenanceRecovery=null}){
+export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,workshopFetch=globalThis.fetch,maintenanceRecovery=null,restPreview=false}){
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!(/^[a-f0-9]{40}$/.test(sourceCommit)))throw Error("Private Site owner and source config required");
+ if(restPreview&&!canary)throw Error("REST preview is synthetic Canary only");
  if(maintenanceRecovery&&(canary||maintenanceRecovery.mainCommit!==sourceCommit))throw Error("Maintenance recovery must bind the current private Production source");
- const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null,workshopFetch,workshopDisabled:Boolean(canary)});
+ const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null,workshopFetch,workshopDisabled:Boolean(canary),humanProvider:"site",restMachineEnabled:false});
  return {async fetch(request,env){
   try{
    const url=new URL(request.url);
    if(canary){
     if(url.pathname==="/mcp")return json({error:"Canary has no agent or provider execution authority"},403);
-    if(url.pathname.startsWith("/api/")){if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);const seed=await ensureCanary(env.DB,canary,sourceCommit);if(url.pathname==="/api/site/provenance")return json({...seed,workspace:"disposable-canary",storage:"D1",agentAccess:"disabled",providerExecution:"disabled"});if(url.pathname==="/api/site/agent-access"&&request.method!=="GET")return json({error:"Canary agent grants disabled"},403)}
+    if(url.pathname.startsWith("/api/")){if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);const seed=await ensureCanary(env.DB,canary,sourceCommit,{restPreview});if(url.pathname==="/api/site/provenance")return json({...seed,workspace:"disposable-canary",storage:"D1",agentAccess:"disabled",providerExecution:"disabled"});if(url.pathname==="/api/site/agent-access"&&request.method!=="GET")return json({error:"Canary agent grants disabled"},403)}
    }
    if(url.pathname==="/mcp")return await mcp(request,env.DB,ownerEmail,maintenanceRecovery);
    if(url.pathname==="/api/site/provenance"||url.pathname==="/api/site/agent-access"){
@@ -136,7 +137,7 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,wor
     }
     return json({error:"Method not allowed"},405)
    }
-   const result=await baseline.fetch(request,{...env,ASSETS:assets});
+   const result=await baseline.fetch(request,{...env,REST_API_ENABLED:canary&&restPreview?"1":"0",REST_MACHINE_ENABLED:"0",ASSETS:assets});
    // Read actual existing grants without changing them. A pending conversation is not
    // represented as an available agent when this Site explicitly disabled its access.
    if(result.ok&&(url.pathname==="/api/state"||url.pathname==="/api/actions")){
