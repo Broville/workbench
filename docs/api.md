@@ -42,3 +42,7 @@ Existing authenticated owner state/action responses remain schema 1 for client c
 The owner may register/edit project identity, request shelf/unshelf and record exact worker control requests through the same revisioned endpoint. Both clients consume additive server project lifecycle projection. Existing status/decision/capture contracts remain. See [the scoped lifecycle contract](lifecycle.md).
 
 The managed queue adds authenticated owner actions and explicitly scoped reporter types for durable issue intake, draft revisions, one-attempt provider receipts, issue library paging and managed queue. See [pipeline contract](pipeline.md); the existing owner, reporter and decision-reader boundaries do not change.
+
+## REST Agent Workflow
+
+The optional versioned [REST API](rest-api.md) exposes Read Only and Full Agent Access presets, including guarded typed agent workflow operations. Existing legacy grants and human-only Issue Draft and PM Testing approvals remain unchanged. See the [OpenAPI reference](openapi.json).

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Workbench Scoped REST API",
-    "version": "1.0.0",
-    "description": "Opt-in independent machine resource access; exact owner-only key management. No generic owner actions."
+    "version": "1.1.0",
+    "description": "Opt-in Read Only and Full Agent Access; existing legacy grants retained. Human-only approval and access administration stay separate."
   },
   "servers": [
     {
@@ -330,29 +330,56 @@
                     "type": "string",
                     "maxLength": 80
                   },
-                  "projects": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "scopes": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
                   "expiresAt": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "read_only",
+                      "full_agent"
+                    ]
+                  },
+                  "noExpiration": {
+                    "type": "boolean",
+                    "description": "Explicit true for service accounts only; omit expiresAt."
                   }
                 },
                 "required": [
                   "kind",
                   "name",
-                  "projects",
-                  "scopes",
-                  "expiresAt"
+                  "preset"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "expiresAt"
+                    ],
+                    "properties": {
+                      "noExpiration": {
+                        "const": false
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "noExpiration"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "service"
+                      },
+                      "noExpiration": {
+                        "const": true
+                      }
+                    },
+                    "not": {
+                      "required": [
+                        "expiresAt"
+                      ]
+                    }
+                  }
                 ]
               }
             }
@@ -1619,45 +1646,166 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "noteKey": {
-                    "type": "string"
-                  },
-                  "files": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "properties": {
-                        "name": {
-                          "type": "string"
-                        },
-                        "mime": {
-                          "type": "string"
-                        },
-                        "size": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "noteKey": {
+                        "type": "string"
                       },
-                      "required": [
-                        "name",
-                        "mime",
-                        "size",
-                        "sha256"
-                      ]
-                    }
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "mime": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "mime",
+                            "size",
+                            "sha256"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "noteKey",
+                      "files"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "scope",
+                      "files"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "object",
+                        "required": [
+                          "projectId",
+                          "kind"
+                        ],
+                        "properties": {
+                          "projectId": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "request",
+                              "review",
+                              "pm_showcase",
+                              "guide_capture",
+                              "issue_draft",
+                              "capture",
+                              "workshop_message"
+                            ]
+                          },
+                          "sourceId": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "intakeKey": {
+                        "type": "string"
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "mime": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "mime",
+                            "size",
+                            "sha256"
+                          ]
+                        }
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "scope": {
+                              "properties": {
+                                "kind": {
+                                  "const": "request"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "intakeKey"
+                          ],
+                          "properties": {
+                            "scope": {
+                              "not": {
+                                "required": [
+                                  "sourceId"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "not": {
+                            "required": [
+                              "intakeKey"
+                            ]
+                          },
+                          "properties": {
+                            "scope": {
+                              "required": [
+                                "sourceId"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
                   }
-                },
-                "required": [
-                  "noteKey",
-                  "files"
                 ]
               }
             }
@@ -1926,6 +2074,467 @@
                   "setId",
                   "digest"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/workflow": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read Scoped Agent Workflow",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "200": {
+            "description": "Success"
+          }
+        },
+        "description": "Project identity, exact worker, queue and coordination, workstreams, intakes, issues, PM reviews, and questions. Legacy grants do not gain this endpoint.",
+        "x-workbench-preset": [
+          "read_only",
+          "full_agent"
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/workflow/intakes": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Request Issue Intake",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "200": {
+            "description": "Exact idempotent replay"
+          }
+        },
+        "description": "Stable Idempotency-Key and exact quoted If-Match on new intake; does not approve or create provider issues.",
+        "x-workbench-preset": "full_agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "artifactIds": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/workflow/reports": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Submit Typed Agent Workflow Report",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "200": {
+            "description": "Exact idempotent replay"
+          }
+        },
+        "description": "Uses current exact native report schema and scope, worker and source/approval guards. Exact reportId replay is idempotent; never an owner-action passthrough.",
+        "x-workbench-preset": "full_agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "projectId",
+                  "reportId",
+                  "observedAt"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "progress",
+                      "event",
+                      "review.request",
+                      "review.workshop",
+                      "worker.lifecycle",
+                      "issue.adopt",
+                      "issue.adapter",
+                      "issue.order",
+                      "issue.batch",
+                      "issue.plan",
+                      "issue.auto_batch",
+                      "issue.duplicate_check",
+                      "issue.draft",
+                      "pm.showcase",
+                      "question.request",
+                      "pm.merge_scope",
+                      "pm.evidence_scope",
+                      "pm.observe",
+                      "question.observe",
+                      "release.record",
+                      "guide.inventory",
+                      "guide.catalog",
+                      "guide.capture",
+                      "guide.release",
+                      "guide.unavailable",
+                      "guide.link",
+                      "delivery.guide",
+                      "delivery.practice",
+                      "workshop.observe",
+                      "workshop.claim",
+                      "workshop.reply",
+                      "workshop.generation_claim",
+                      "workshop.generated",
+                      "adapter.event",
+                      "adapter.due",
+                      "adapter.observe",
+                      "ci.due",
+                      "ci.health",
+                      "ci.observe"
+                    ]
+                  },
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "reportId": {
+                    "type": "string"
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/attachments/sets/{setId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "setId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read Own Staged Attachment Set",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "200": {
+            "description": "Success"
+          }
+        },
+        "description": "Only the same current full agent credential and exact project binding.",
+        "x-workbench-preset": "full_agent"
+      }
+    },
+    "/api/v1/projects/{projectId}/attachments/abandon": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Abandon Own Staged Attachment Set",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "200": {
+            "description": "Exact idempotent replay"
+          }
+        },
+        "description": "Only own unbound staged attachment set; not a generic delete.",
+        "x-workbench-preset": "full_agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "setId"
+                ],
+                "properties": {
+                  "setId": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }

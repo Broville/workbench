@@ -30,23 +30,29 @@ export function apiAccessPanel(){
   try{const body=await request(route,'POST',payload);if(!root.isConnected)return;await load();if(body.token)showToken(body);message(operation==='revoke'?'Credential revoked.':'Credential saved.')}
   catch(e){message(e.message);await load(false)}finally{busy=false;controls.forEach(n=>n.disabled=false)}
  }
- function grid(options,name){
-  const set=make('div',null,{class:'api-access-options'});for(const o of options){const input=make('input',null,{type:'checkbox',name,value:o.id});add(set,add(make('label'),input,make('span',o.label)))}return set
- }
  function render(){
-  content.replaceChildren();add(content,make('p','Human Sign-In: '+(providerLabel[view.provider]||'Owner Authentication')),make('p','These credentials cannot approve Issue Drafts, PM Testing, releases, or other owner-only decisions.'))
+  content.replaceChildren();add(content,make('p','Human Sign-In: '+(providerLabel[view.provider]||'Owner Authentication')),make('p','Neither preset can approve Issue Drafts or PM Testing, or manage owner access.'))
   if(view.provider==='site')add(content,make('p','Synthetic review only. Keys have no live or external agent authority.',{class:'api-access-warning'}));
-  const form=make('form',null,{autocomplete:'off'}),kind=make('select',null,{name:'kind'}),name=make('input',null,{name:'name',type:'text',required:'',maxlength:'80',placeholder:'Integration name'}),expiry=make('input',null,{name:'expiresAt',type:'datetime-local',required:''});
+  const form=make('form',null,{autocomplete:'off'}),kind=make('select',null,{name:'kind'}),name=make('input',null,{name:'name',type:'text',required:'',maxlength:'80',placeholder:'Integration name'}),expiry=make('input',null,{name:'expiresAt',type:'datetime-local',required:''}),never=make('input',null,{name:'noExpiration',type:'checkbox'});
   add(kind,make('option','Personal API Key',{value:'personal'}),make('option','Service Account',{value:'service'}));const d=new Date(Date.now()+30*86400000);expiry.value=new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
-  const projects=add(make('fieldset'),make('legend','Projects'),grid(view.projects.map(p=>({id:p.id,label:p.name})),'projects'));
-  const permissions=add(make('fieldset'),make('legend','Permissions'),grid(view.scopes.map(id=>({id,label:descriptions[id]||id})),'scopes'));
-  add(form,make('h3','New Credential'),control('Credential Type',kind),control('Name',name),control('Expires',expiry),projects,permissions,make('button','Create Credential',{type:'submit',class:'button'}));
-  form.addEventListener('submit',e=>{e.preventDefault();const f=new FormData(form);if(!f.getAll('projects').length||!f.getAll('scopes').length){message('Choose at least one project and permission.');return}let expiresAt;try{expiresAt=new Date(f.get('expiresAt')).toISOString()}catch{message('Choose a valid expiry.');return}mutate('/credentials',{kind:f.get('kind'),name:f.get('name'),expiresAt,projects:f.getAll('projects'),scopes:f.getAll('scopes')},'create')});
+  const explanation=make('p','Acts on your behalf, with its own API key identity.'),expiration=control('Expires',expiry),neverLabel=add(make('label',null,{class:'api-access-choice'}),never,make('span','No Expiration'));
+  const choices=add(make('fieldset'),make('legend','Access'));
+  for(const [value,title,detail] of [['read_only','Read Only','View projects, work and progress across this instance.'],['full_agent','Full Agent Access','Run the agent delivery workflow across this instance, subject to existing approvals and ownership.']]){
+   const radio=make('input',null,{type:'radio',name:'preset',value,required:''});radio.checked=value==='read_only';
+   add(choices,add(make('label',null,{class:'api-access-choice'}),radio,add(make('span'),make('strong',title),make('small',detail))));
+  }
+  function syncExpiry(){const service=kind.value==='service';neverLabel.hidden=!service;if(!service)never.checked=false;expiry.required=!never.checked;expiry.disabled=never.checked;expiration.hidden=never.checked;explanation.textContent=service?'Acts as the named service account.':'Acts on your behalf, with its own API key identity.'}
+  kind.addEventListener('change',syncExpiry);never.addEventListener('change',syncExpiry);syncExpiry();
+  add(form,make('h3','New Credential'),control('Credential Type',kind),explanation,control('Name',name),choices,expiration,neverLabel,make('button','Create Credential',{type:'submit',class:'button'}));
+  form.addEventListener('submit',e=>{e.preventDefault();const f=new FormData(form),payload={kind:f.get('kind'),name:f.get('name'),preset:f.get('preset')};if(kind.value==='service'&&never.checked)Object.assign(payload,{noExpiration:true});else{try{payload.expiresAt=new Date(f.get('expiresAt')).toISOString()}catch{message('Choose a valid expiry.');return}}mutate('/credentials',payload,'create')});
   add(content,form,make('h3','Credentials'));
   if(!view.credentials.length)add(content,make('p','No API keys or service accounts.'));
   for(const c of view.credentials){
-   const card=make('article',null,{class:'api-access-card'}),expired=Date.parse(c.expiresAt)<=Date.now(),inactive=!!c.revokedAt||expired;
-   add(card,make('h4',c.name),make('p',(c.kind==='service'?'Service Account':'Personal API Key')+' · '+(c.revokedAt?'Revoked':expired?'Expired':'Active')),make('p','Projects: '+c.projects.map(id=>view.projects.find(p=>p.id===id)?.name||id).join(', ')),make('p','Permissions: '+c.scopes.map(x=>descriptions[x]||x).join(', ')),make('p','Expires: '+new Date(c.expiresAt).toLocaleString()),make('p','Last Used: '+(c.lastUsedAt?new Date(c.lastUsedAt).toLocaleString():'Not Yet Used')));
+   const card=make('article',null,{class:'api-access-card'}),expired=!c.noExpiration&&Date.parse(c.expiresAt)<=Date.now(),inactive=!!c.revokedAt||expired;
+   add(card,make('h4',c.name),make('p',(c.kind==='service'?'Service Account':'Personal API Key')+' · '+(c.revokedAt?'Revoked':expired?'Expired':'Active')));
+   if(c.preset==='legacy'||!c.preset)add(card,make('p','Legacy · Original access retained. Rotation keeps the original access; create a new preset credential and revoke this one to migrate.'),make('p','Projects: '+c.projects.map(id=>view.projects.find(p=>p.id===id)?.name||id).join(', ')),make('p','Permissions: '+c.scopes.map(x=>descriptions[x]||x).join(', ')));
+   else add(card,make('p',(c.preset==='read_only'?'Read Only':'Full Agent Access')+' · Instance-Wide'));
+   add(card,make('p','Expires: '+(c.noExpiration?'No Expiration':new Date(c.expiresAt).toLocaleString())),make('p','Last Used: '+(c.lastUsedAt?new Date(c.lastUsedAt).toLocaleString():'Not Yet Used')));
    if(!inactive)add(card,add(make('div',null,{class:'api-access-buttons'}),btn('Rotate Key',()=>confirmAction(c,'rotate',card)),btn('Revoke',()=>confirmAction(c,'revoke',card))));
    content.append(card)
   }

@@ -10,7 +10,14 @@ The self-hosted Workbench owner can enable a separate, versioned machine API. Th
 - **Managed Site:** ordinary Sites remain unchanged and raw REST machine access is not exposed. An exact disposable owner-only Staging/Canary may opt in to a synthetic management preview, with machine use explicitly disabled. Use the existing scoped agent integration for real work there.
 - The feature is default-off. `REST_MACHINE_ENABLED=0` keeps management available but denies machine use, for safe recovery or temporary suspension. Existing report, decision reader, native bearer and owner endpoints are independent.
 
-Open **Settings → API Access**. Choose Personal API Key or Service Account, give it a name, select exact projects and least-privilege permissions, and set an expiry within the next year. New service identities are independent per credential. Personal keys also run as attributed nonhuman identities. The raw key is shown once, on issuance/rotation. Save it in your own password manager; never put it in URLs, logs, preferences, source control, exports or ordinary workspace data. Only SHA-256 digests of randomly generated 256-bit secret material and bounded metadata remain in the credential table. Rotate invalidates the previous secret atomically, revoke disables the credential; both require the exact current version. The owner can list effective permissions, expiry, status and last-used time, and revoke/replace credentials. A lost issuance response is not recoverable; inspect the list and rotate the exact credential instead. 200 retained credential records per owner is a bounded safety limit; no silent deletion.
+Open **Settings → API Access**. New credentials choose exactly one instance-wide preset:
+
+- **Read Only**: view projects, current workflow, reviews, notes, attachments and activity. Cannot mutate the workspace.
+- **Full Agent Access**: perform existing guarded agent workflow actions against the current project and source, including draft proposals, provider receipts, worker lifecycle, PM Showcase, verified release/closure, and evidence. Cannot approve Issue Drafts or PM Testing, or administer owner access.
+
+A Personal API Key acts on behalf of the owner with distinct machine provenance and must expire within one year. A named Service Account acts as itself and can explicitly choose **No Expiration**, or an expiry. Legacy credentials preserve their original project selection, scopes, source binding, identity and expiration; rotation does not upgrade them. To move to a new preset, issue a new credential and revoke the legacy one deliberately.
+
+The raw key is shown once, on issuance or rotation. Save it in your own password manager; never put it in URLs, logs, preferences, source control, exports or ordinary workspace data. Only SHA-256 digests of randomly generated 256-bit secret material and bounded metadata remain. Rotate invalidates the previous secret atomically, revoke disables the credential; both require the exact current version. A lost issuance response is not recoverable; inspect the list and rotate the exact credential instead. 200 retained credential records per owner is a bounded safety limit; no silent deletion.
 
 ## Requests
 
@@ -27,7 +34,7 @@ curl -fsS -X POST -H "Authorization: Bearer $WORKBENCH_API_KEY" \
   "$WORKBENCH_ORIGIN/api/v1/projects/PROJECT_ID/notes"
 ```
 
-Machine requests use only the Authorization header. No browser cookie, cross-origin or owner session credential. List endpoints return `{revision,items,nextCursor}`; limit 1–100; opaque cursor tied to credential, resource and revision. Continue with the cursor on that exact resource; changed revision returns 409 and requires restarting pagination. Writes use a stable `Idempotency-Key`. Note creation requires exact quoted current workspace revision in `If-Match`; repeat the same body/key for a genuine replay, changed key/body or stale revision conflicts. Only own attributed event reporting is available through REST, not generic worker/provider reports.
+Machine requests use only the Authorization header. No browser cookie, cross-origin or owner session credential. List endpoints return `{revision,items,nextCursor}`; limit 1–100; opaque cursor tied to credential, resource and revision. Continue with the cursor on that exact resource; changed revision returns 409 and requires restarting pagination. Writes use a stable `Idempotency-Key`. Note creation requires exact quoted current workspace revision in `If-Match`; repeat the same body/key for a genuine replay, changed key/body or stale revision conflicts. Full Agent Access supports typed workflow reports through the dedicated endpoint; legacy scoped event reporting retains its previous limits. Reports reuse exact reportId and native report semantics, not arbitrary owner actions.
 
 | Scope | Resource | Operations |
 |---|---|---|
@@ -41,9 +48,17 @@ Machine requests use only the Authorization header. No browser cookie, cross-ori
 | attachments:write | /projects/{id}/attachments/{prepare,chunk,finish,seal} | POST scoped staging for an own note |
 | activity:read | /projects/{id}/activity | GET attributed summaries, not internal archive blobs |
 | settings:read | /projects/{id}/settings | GET nonsecret automation/CI settings |
-| reports:write | /projects/{id}/reports | POST typed event only |
+| reports:write | /projects/{id}/reports | POST attributed event only |
+| Read Only, Full Agent Access | /projects/{id}/workflow | GET exact scoped workflow projection |
+| Full Agent Access | /projects/{id}/workflow/intakes | POST intake request with Idempotency-Key and If-Match on new request |
+| Full Agent Access | /projects/{id}/workflow/reports | POST existing typed native agent report |
+| Full Agent Access | /projects/{id}/attachments/sets/{setId}, /attachments/abandon | GET own staged set; POST abandon own unbound set |
 
-The scoped attachment protocol reuses exact existing manifest/hash validation and byte limits. Prepare with `{noteKey,files:[{name,mime,size,sha256}]}`, where noteKey is the later note Idempotency-Key. Upload the exact indexed chunks with `{setId,fileId,index,base64}` (46,080 raw bytes per full chunk); finish each file with `{setId,fileId}`; seal the manifest using `{setId,digest}`. Link sealed artifact IDs in the own note creation request. Each machine owns only its own exact staging records and same-project sealed files; no cross-account staging mutations. Download always returns a safe attachment, never executes document content. Abandoning existing uploads and non-note attachment types are human-only or existing separately authorized scoped agent workflows.
+The scoped attachment protocol reuses exact existing manifest/hash validation and byte limits. Prepare with `{noteKey,files:[{name,mime,size,sha256}]}`, where noteKey is the later note Idempotency-Key. Upload the exact indexed chunks with `{setId,fileId,index,base64}` (46,080 raw bytes per full chunk); finish each file with `{setId,fileId}`; seal the manifest using `{setId,digest}`. Link sealed artifact IDs in the own note creation request. Each machine owns only its own exact staging records and same-project sealed files; no cross-account staging mutations. Download always returns a safe attachment, never executes document content. Full Agent Access can additionally prepare evidence with {key,scope:{projectId,kind,sourceId},files}, or use intakeKey for an intake source. It can inspect and abandon only its own staged, unbound sets. Sealed evidence remains subject to current exact source and binding guards.
+
+## Bounded Workflow
+
+Read the current workflow before acting. Submit a stable intake request, then existing typed report envelopes with the exact current project, issue, draft/candidate revision, generation/sequence, report ID and evidence. A provider receipt is not a provider write; use an existing separately authorized provider transport. Repository coordination and release fences, fresh qualification, both human gates, verified Production, closure and cleanup still enforce the normal workflow. Neither preset may forge PM approval, source receipts, credential administration, or an owner action. Legacy grants cannot use the new workflow routes.
 
 ## Human-Only Permission Matrix
 
@@ -51,8 +66,8 @@ The scoped attachment protocol reuses exact existing manifest/hash validation an
 |---|---|---|
 | Manage keys/service accounts | Denied | Authenticated owner API Access |
 | Approve/reject draft, PM, preference | Denied | Exact authenticated human action |
-| Queue changes, project configuration, owner scope/access grants | Denied | Exact human/explicit existing scoped report only |
-| Provider issue creation, retirement/closure, merge, deployment, worker lifecycle, generic reports | Denied via REST | Existing exact scoped agent policy and applicable human gates |
+| Queue changes, project configuration, owner scope/access grants | Only existing permitted typed agent queue reports with normal guards; otherwise denied | Exact human/explicit existing scoped report only |
+| Provider issue creation/closure receipts, merge/release evidence, worker lifecycle | Full Agent Access only, using exact existing typed reports and coordination/approval/source guards; no provider credentials or owner authority | Existing exact scoped agent policy and applicable human gates |
 | Note editing/archiving/deletion, arbitrary mutation, destructive attachment actions, generic state/DB dumps | Denied | Existing authorized human workflow |
 | Workshop/provider credentials, raw token digest or existing agent credentials | Denied | No REST exposure |
 
@@ -60,4 +75,4 @@ Errors are consistent JSON: 400 invalid request, 401 absent/expired/revoked/forg
 
 ## Opt-In Migration And Rollback
 
-Take a consistent private encrypted backup first. Enabling management creates only the additive credential, audit and rate tables; existing state, notes, attachments, approval and native/scoped agent contracts do not change. Verify read-only old data, owner/agent access, backup integrity and synthetic tests before any live enablement. Ordinary workspace JSON export intentionally excludes credentials, digests, rate/audit private tables; provision new keys on a destination rather than copying them. An encrypted full SQLite backup may contain digests and audit metadata; protect it as sensitive. When restoring an older snapshot, keep `REST_MACHINE_ENABLED=0` before startup and until the owner has revoked restored credentials and created new ones; older snapshots must not resurrect revoked access. For rollback, keep machine disabled, retain all added records, and restore the prior compatible image/backup only after verifying state integrity. Never downgrade a live database to an older binary that cannot read its record schema. No forced hosting or automatic migration.
+Take a consistent private encrypted backup first. Enabling management creates only the additive credential, audit and rate tables; the existing credential table receives a default Legacy preset column without widening grants; existing state, notes, attachments, approval and native/scoped agent contracts do not change. Verify read-only old data, owner/agent access, backup integrity and synthetic tests before any live enablement. Ordinary workspace JSON export intentionally excludes credentials, digests, rate/audit private tables; provision new keys on a destination rather than copying them. An encrypted full SQLite backup may contain digests and audit metadata; protect it as sensitive. When restoring an older snapshot, keep `REST_MACHINE_ENABLED=0` before startup and until the owner has revoked restored credentials and created new ones; older snapshots must not resurrect revoked access. For rollback, keep machine disabled, retain all added records, and restore the prior compatible image/backup only after verifying state integrity. Never downgrade a live database to an older binary that cannot read its record schema. No forced hosting or automatic migration.
