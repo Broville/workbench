@@ -4,6 +4,7 @@ import {LocalDatabase} from '../server/local-store.mjs';
 import {SqlStore} from '../server/store.mjs';
 import {demoState} from '../core/state.mjs';
 import {createWorker} from '../server/worker.mjs';
+import {ensureRestSchema,tokenDigest,projectBinding} from '../server/rest-identity.mjs';
 import {mkdtemp} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,7 +15,7 @@ async function fixture(t){
  const worker=createWorker({verify:req=>req.headers.get('fixture-owner')==='1',reporter:async()=>null,decisionReader:async()=>null});
  const env={DB:db,REST_API_ENABLED:'1'};
  const request=(route,{method='GET',token,owner=false,body,key,revision,originHeader}={})=>worker.fetch(new Request(origin+route,{method,headers:{...(owner?{'fixture-owner':'1'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...(owner&&method!=='GET'?{Origin:origin}:{}),...(originHeader?{Origin:originHeader}:{}),...(key?{'Idempotency-Key':key}:{}),...(revision!==undefined?{'If-Match':'"'+revision+'"'}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env);
- const issue=async(scopes,projects=[a])=>{const result=await request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Synthetic REST account',projects,scopes,expiresAt:future()}});assert.equal(result.status,201);return result.json()};
+ const issue=async(scopes,projects=[a])=>{await ensureRestSchema(db);const id=crypto.randomUUID().replaceAll('-',''),token='wbk_'+id+'.'+'A'.repeat(43),principalId='service:'+id;await db.prepare('INSERT INTO workbench_rest_credentials(id,owner_id,principal_id,kind,name,digest,projects,scopes,created_at,expires_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,1)').bind(id,'owner:cloudflare',principalId,'service','Synthetic legacy REST account',await tokenDigest(token),JSON.stringify(projects.map(id=>({id,key:projectBinding(seed.projects.find(p=>p.id===id))}))),JSON.stringify(scopes),new Date().toISOString(),future()).run();return {token,credential:{id,principalId,version:1}}};
  return {db,a,b,seed,request,issue};
 }
 test('independent bearer project/resource access, pagination and unauthorized owner routes',async t=>{
