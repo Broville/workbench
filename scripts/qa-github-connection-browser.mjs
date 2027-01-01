@@ -24,6 +24,9 @@ try{
   await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'GitHub Connection (Optional)'}).waitFor();await screen('settings');await page.getByRole('button',{name:'GitHub Connection (Optional)'}).click();
   await page.getByRole('heading',{name:'GitHub Connection (Optional)'}).waitFor();await page.getByRole('button',{name:'Connect GitHub',exact:true}).waitFor();await screen('setup-needed');await screen('connect');
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Connect GitHub',exact:true}).click();await page.getByText('Fictional provider consent intercepted; no network or credentials').waitFor();assert.ok(consent);assert.deepEqual(consent.manifest.default_permissions,{metadata:'read',contents:'read',pull_requests:'read'});assert.equal(consent.manifest.public,true);assert.equal(consent.manifest.request_oauth_on_install,false);assert.equal(consent.manifest.hook_attributes.active,false);assert.equal(new URL(consent.url).searchParams.get('state').length,43);
+  // Real synthetic flow must be explicitly settled before trying another
+  // profile against the same isolated database. No provider call is made.
+  await page.goto(base+'/github-connection.html');await page.getByText('App Setup In Progress',{exact:true}).waitFor();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Dismiss',exact:true}).click();await page.getByRole('button',{name:'Connect GitHub',exact:true}).waitFor();
   // Browser response fixtures only. Separate backend tests use signed provider
   // fixtures to prove registration/storage/installation identity and consent.
   let registration=null,shared=false,pending=false,confirmation=null,connected=false,attempts=0,findAttempts=0,submitted=null,partial=true;
