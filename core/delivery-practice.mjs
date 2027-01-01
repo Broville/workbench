@@ -1,3 +1,4 @@
+import {archivedPriorRuns} from "./prior-run-archive.mjs";
 // Scoped, attributed delivery evidence; recording does not execute commands,
 // make a provider write, or introduce an owner approval gate. Actual evidence
 // URLs and digests are agent observations, not independently verified bytes.
@@ -171,12 +172,14 @@ const storeFor=(s,root)=>{
  if(x===undefined)return {version:VERSION,runs:[]};
  if(x.version!==VERSION||!Array.isArray(x.runs))fail("Unsupported retained delivery evidence record");
  const store=structuredClone(x);
- if(x.originalPlanArchive)store.runs=[...structuredClone(originalRuns(s,root,x.originalPlanArchive)),...store.runs];
+ const archived=[...x.originalPlanArchive?originalRuns(s,root,x.originalPlanArchive):[],...archivedPriorRuns(root,s.events||[])].sort((a,b)=>a.scope.worker.generation-b.scope.worker.generation);
+ if(archived.some((r,n)=>n>0&&archived[n-1].scope.worker.generation>=r.scope.worker.generation)||archived.length&&store.runs.length&&archived.at(-1).scope.worker.generation>=store.runs[0].scope.worker.generation)fail("Retained plan generation lineage changed");
+ store.runs=[...structuredClone(archived),...store.runs];
  return store;
 };
 function retainStore(s,root,store){
- if(!store.originalPlanArchive)return store;
- const archived=originalRuns(s,root,store.originalPlanArchive);
+ const archived=[...store.originalPlanArchive?originalRuns(s,root,store.originalPlanArchive):[],...archivedPriorRuns(root,s.events||[])].sort((a,b)=>a.scope.worker.generation-b.scope.worker.generation);
+ if(!archived.length)return store;
  if(!equal(store.runs.slice(0,archived.length),archived))fail("Immutable original plan lineage changed");
  return {...store,runs:store.runs.slice(archived.length)};
 }
@@ -258,7 +261,7 @@ function requalification(s,p,root,scope,store,input,now,authority,archiveContext
  return {run:currentRun(store,scope.worker),...archived?{archive:{version:1,identity:archived,record:structuredClone(prior)}}:{}};
 }
 function frozen(value){if(value&&typeof value==="object"){for(const x of Object.values(value))frozen(x);Object.freeze(value)}return value}
-export function practiceReport(s,p,root,input,now,grant,{maintenanceRecovery=null,archiveContext=null}={}){
+export function practiceReport(s,p,root,input,now,grant,{maintenanceRecovery=null,archiveContext=null,priorPlanArchive=null}={}){
  const late=requireReporter(p,root,input,grant,now),scope=selectedScope(s,p,root),store=storeFor(s,root);
  let run=currentRun(store,scope.worker),proof,taskReceipt,archive;
  if(input.phase==="requalify"){({run,archive}=requalification(s,p,root,scope,store,input,now,maintenanceRecovery,archiveContext));}
@@ -288,7 +291,13 @@ export function practiceReport(s,p,root,input,now,grant,{maintenanceRecovery=nul
   if(!run||run.compatibility||!runMatches(run,scope)||!run.execution||p.worker.deliveryWaveVersion!==1)fail("Prospective exact constitution/specification/wave plan required before task execution evidence");
   taskReceipt=waveTaskReport(run,input,now,(memberId,testId)=>forTest(store,run,memberId,testId));
  }else fail("Unsupported delivery practice phase",400);
- checkSize(store,run.compatibility?{...store.requalification,execution:true}:run);root.deliveryPractice=retainStore(s,root,store);
+ let retained=retainStore(s,root,store);
+ if(priorPlanArchive){
+  const old=root.deliveryPractice?.runs;
+  if(input.phase!=="plan"||!Array.isArray(old)||!old.length||!equal(retained.runs.slice(0,-1),old)||old.some(r=>r.scope?.worker?.generation>=scope.worker.generation))fail("Prior run archival requires exact older retained plans");
+  retained={...retained,runs:[run],priorRunArchive:priorPlanArchive};
+ }
+ checkSize(retained,run.compatibility?{...store.requalification,execution:true}:run);root.deliveryPractice=retained;
  const detail=proof?{memberId:proof.memberId,testId:proof.testId,stage:proof.stage,outcome:proof.outcome}:taskReceipt??{memberIds:scope.members.map(m=>m.binding.issueId),...run.execution?{waveCount:run.execution.waves.length,taskCount:run.execution.tasks.length}: {}};
  return {event:{summary:input.phase==="requalify"?"Exact maintenance base reconciliation recorded; fresh combined tests required":proof?"Focused "+proof.stage+" test evidence: "+proof.outcome:taskReceipt?"Attributed execution task "+taskReceipt.op+": "+taskReceipt.status:"Exact approved implementation plan recorded before focused tests",context:{entityId:root.id,title:root.title,status:"recorded",evidenceUrl:proof?.evidenceUrl??taskReceipt?.evidenceUrl??run.baseline.evidenceUrl,deliveryPractice:{version:VERSION,phase:input.phase,runId:scope.worker.runId,generation:scope.worker.generation,...detail},...archive?{maintenanceArchive:archive}:{}}},receipt:{issueId:root.id,phase:input.phase,deliveryPolicyVersion:p.worker.deliveryPolicyVersion??null,...detail,executionPermit:false}};
 }
@@ -301,7 +310,7 @@ function practiceSnapshot(s,p,root,candidate,candidateTree,historicalHead){
  const scope=selectedScope(s,p,root),store=storeFor(s,root),run=currentRun(store,scope.worker);
  if(!run||!runMatches(run,scope))fail("Missing exact approved implementation plan for current worker");
  if(p.worker.phase!=="succeeded"||p.worker.terminal?.outcome!=="succeeded"||!Number.isSafeInteger(p.worker.lastSeq)||p.worker.terminal.seq!==p.worker.lastSeq||!time(p.worker.terminal.observedAt)||!time(p.worker.terminal.recordedAt))fail("Delivery qualification requires exact terminal worker success");
- checkSize(store,run.compatibility?{...store.requalification,execution:true}:run);
+ checkSize(retainStore(s,root,store),run.compatibility?{...store.requalification,execution:true}:run);
  if(run.compatibility&&(candidate!==run.compatibility.candidate||candidateTree!==run.compatibility.candidateTree||scope.members.some(m=>(!historicalHead&&m.issue.external.prHead!==candidate)||m.issue.external.prUrl!==run.compatibility.prUrl)))fail("Maintenance exact current candidate source changed");
  const execution=p.worker.deliveryWaveVersion===1?requireWaves(run,run.compatibility?{...p,worker:{terminal:run.compatibility.waveLineage?.terminal??run.compatibility.priorTerminal}}:p,run.compatibility?.waveLineage?.candidate??run.compatibility?.priorCandidate??candidate,run.compatibility?.waveLineage?.tree??run.compatibility?.priorTree??candidateTree):null;
  const members=run.members.map(m=>{

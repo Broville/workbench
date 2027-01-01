@@ -171,3 +171,65 @@ for(const [count,requalify] of [[5,false],[6,false],[7,false],[5,true],[7,true]]
  }
 
 });
+
+test('ordinary repeated generation continuation archives actual-sized prior plans with immutable digest and exact CAS',async()=>{
+ const f=fixture(),{p,root}=f,db=new LocalDatabase(':memory:'),sql=new SqlStore(db);db.seedLegacy(emptyState());await sql.migrate();
+ const G={...grant,label:'Synthetic owner-scoped reporter',types:['delivery.practice'],workstreams:['issue:i']};
+ const input=plan(),member=input.members[0],nms=['a','b','c','d'];
+ // Single issue / four waves / twelve proofs, sized like a real long
+ // qualification. All text is fictional, not a copy of workspace records.
+ const criteria=Array.from({length:12},(_,n)=>({id:'A'+n,criterion:'Fictional requirement '+n+' '+('preserve the exact approved behavior and reject an incompatible scope; '.repeat(5))}));
+ root.body='## Acceptance Criteria\n'+criteria.map(a=>'- '+a.criterion).join('\n');root.approval.body=root.body;
+ member.acceptance=criteria;member.scope='Fictional implementation scope '+('isolated verification; '.repeat(18));member.assumptions=Array.from({length:5},(_,n)=>'Fictional assumption '+n+' '+('verified exact boundary. '.repeat(9)));member.risks=Array.from({length:5},(_,n)=>'Fictional risk '+n+' '+('retain scope and source evidence. '.repeat(7)));
+ member.tasks=nms.map((n,j)=>({id:n,description:'Fictional scoped task '+n+' '+('validate the exact candidate and source. '.repeat(6)),acceptanceIds:criteria.slice(j*3,j*3+3).map(a=>a.id),dependsOn:j?[nms[j-1]]:[]}));
+ member.tests=nms.map((n,j)=>({id:'V-'+n,command:'node --test fictional-'+n+'.mjs',level:'unit',mode:'regression',acceptanceIds:criteria.slice(j*3,j*3+3).map(a=>a.id)}));
+ input.constitution.requirements=Array.from({length:6},(_,n)=>({id:'C'+n,documentPath:'AGENTS.md',rule:'Fictional requirement '+n+' '+('preserve all scoped evidence and coordinate independent changes. '.repeat(6))}));
+ input.specification={requirements:criteria.map(a=>({memberId:'i',acceptanceId:a.id,criterion:a.criterion})),constitutionIds:input.constitution.requirements.map(x=>x.id)};
+ input.waves={tasks:nms.map((n,j)=>({...input.waves.tasks[0],id:n,planTaskId:n,owner:'owner-'+n,worktree:'worktree-'+n,branch:'fixture/'+n,paths:['src/'+n+'.mjs'],modules:['module-'+n],dependsOn:j?[nms[j-1]]:[],constitutionIds:input.specification.constitutionIds,testIds:['V-'+n],expectedBehavior:'Preserve fictional exact behavior '+n+' '+('and test actual scoped integration. '.repeat(6))})),integrationOrder:nms};
+ let s=await sql.readWorkspace();let seed={...s,projects:[p],issues:[root],revision:s.revision+1};assert.equal(await sql.commit(s,seed),true);
+ let generation=1,runId='one-root',tick=1;
+ const report=async x=>{const o={...x,runId,generation,observedAt:at(tick),reportId:'gen'+generation+'-report-'+tick};if(o.phase==='test')o.testedAt=o.observedAt;
+  const before=await sql.readMutation(reportSelectors(o,G)),r=await applyReport(before,o,G,{now:o.observedAt});assert.equal(await sql.commit(before,r.state),true);tick++;return {before,r,input:o}};
+ const finish=async()=>{
+  let bc=base,bt=tree;
+  for(const [j,n] of nms.entries()){
+   const c=h(100*generation+j*4+1),t=h(100*generation+j*4+2);
+   await report(task(n,'claim',tick,{sourceCommit:bc,sourceTree:bt}));
+   for(const stage of ['baseline','candidate'])await report({...proof(stage,tick,n,stage==='baseline'?base:c,stage==='baseline'?tree:t),testId:'V-'+n,command:'node --test fictional-'+n+'.mjs',detail:'Fictional actual scoped '+stage+' result; '+('preserve independently verified evidence. '.repeat(4))});
+   await report(task(n,'verified',tick,{sourceCommit:c,sourceTree:t,checkpointId:'verified-'+n,testIds:['V-'+n]}));
+   await report(task(n,'integrate',tick,{sourceCommit:c,sourceTree:t,beforeCommit:bc,beforeTree:bt,integratedCommit:c,integratedTree:t}));bc=c;bt=t;
+  }
+  for(const n of nms)await report({...proof('candidate',tick,null,bc,bt),testId:'V-'+n,command:'node --test fictional-'+n+'.mjs',detail:'Fictional combined exact source test result. '+('preserve independently verified evidence. '.repeat(4))});
+  const b=await sql.readWorkspace(),next=structuredClone(b),w=next.projects[0].worker;Object.assign(w,{phase:'succeeded',lastSeq:tick,terminal:{outcome:'succeeded',seq:tick,observedAt:at(tick),recordedAt:at(tick),evidenceUrl:url}});next.issues[0].external.prHead=bc;next.issues[0].external.prUrl=sourceUrl+'/pull/1';next.revision++;assert.equal(await sql.commit(b,next),true);tick++;
+  assert.equal(requirePractice(next,next.projects[0],next.issues[0],bc,bt).candidate,bc);return next;
+ };
+ await report(input);let terminal=await finish(),old=structuredClone(terminal.issues[0].deliveryPractice.runs[0]),oldBytes=Buffer.byteLength(JSON.stringify(old));assert.ok(oldBytes>=35531&&oldBytes<44*1024,'actual-sized run '+oldBytes);assert.equal(old.proofs.length,12);
+ let priorEvents=[],lastDigest=null;
+ for(generation=2;generation<=4;generation++){
+  runId='retry-'+generation;const b=await sql.readWorkspace(),next=structuredClone(b),w=next.projects[0].worker;Object.assign(w,{generation,runId,phase:'running',startedAt:at(tick),lastHeartbeatAt:at(tick),leaseExpiresAt:at(tick+100)});delete w.terminal;next.revision++;assert.equal(await sql.commit(b,next),true);tick++;
+  const valid={...input,runId,generation,reportId:'inherited-plan-'+generation,observedAt:at(tick)},before=await sql.readMutation(reportSelectors(valid,G));
+  const bad=structuredClone(valid);bad.members[0].tasks[0].description='Fictional unapproved change';await assert.rejects(applyReport(before,bad,G,{now:bad.observedAt}),/prior plan|before.*PR/i);
+  const r=await applyReport(before,valid,G,{now:valid.observedAt}),racing=await applyReport(before,{...valid,reportId:'race-'+generation},G,{now:valid.observedAt});
+  const issue=r.state.issues[0],ref=issue.deliveryPractice.priorRunArchive,archive=r.state.events.find(e=>e.id===ref.eventId);
+  assert.deepEqual(archive.priorRunArchive.runs,[old]);assert.equal(archive.priorRunArchive.previous?.digest??null,lastDigest);assert.equal(issue.deliveryPractice.runs.length,1);assert.equal(issue.deliveryPractice.runs[0].inheritedFrom.worker.generation,generation-1);assert.equal(r.receipt.executionPermit,false);
+  assert.ok(Buffer.byteLength(JSON.stringify(issue.deliveryPractice))<52*1024);assert.ok(Buffer.byteLength(JSON.stringify(old))+Buffer.byteLength(JSON.stringify(issue.deliveryPractice))>52*1024,'old combined stack should hit previous cap');
+  const altered=structuredClone(r.state);altered.events.find(e=>e.id===ref.eventId).priorRunArchive.runs[0].proofs[0].detail='Forged';await assert.rejects(sql.commit(before,altered),/digest/);
+  if(lastDigest){
+   const bypass=structuredClone(r.state),forged=bypass.events.find(e=>e.id===ref.eventId),a=forged.priorRunArchive;
+   a.previous=null;a.identity.digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({runs:a.runs,previous:a.previous})))).toString('hex');bypass.issues[0].deliveryPractice.priorRunArchive=structuredClone(a.identity);
+   await assert.rejects(sql.commit(before,bypass),/extend the immutable head/);
+  }
+  assert.equal(await sql.commit(before,r.state),true);assert.equal(await sql.commit(before,racing.state),false);
+  const read=await sql.readMutation([['projectPipeline','p']]);assert.ok(read.events.some(e=>e.id===ref.eventId));for(const e of priorEvents)assert.deepEqual(read.events.find(a=>a.id===e.id),e);
+  const replay=await applyReport(await sql.readMutation(reportSelectors(valid,G)),valid,G,{now:valid.observedAt});assert.equal(replay.receipt.duplicate,true);
+  const removed=structuredClone(read);delete removed.issues[0].deliveryPractice.priorRunArchive;removed.revision++;await assert.rejects(sql.commit(read,removed),/cannot be removed/);
+  const hidden=await sql.readMutation([['projects','p']]),collision={...hidden,events:[{...archive,priorRunArchive:undefined,summary:'Fictional archive replacement'}],revision:hidden.revision+1};await assert.rejects(sql.commit(hidden,collision));
+
+  const changed=structuredClone(archive);changed.projectId='foreign';const scoped=structuredClone(read);scoped.events[scoped.events.findIndex(e=>e.id===ref.eventId)]=changed;
+  const candidate={...proof('baseline',tick,'a'),runId,generation,observedAt:at(tick),testId:'V-a',command:'node --test fictional-a.mjs',reportId:'cross-project-tamper-'+generation};await assert.rejects(applyReport(scoped,candidate,G,{now:candidate.observedAt}),/archive unavailable/);
+  const tampered=structuredClone(archive);tampered.priorRunArchive.runs[0].proofs[0].detail='tampered raw history';await db.prepare("UPDATE workbench_records SET record=? WHERE kind='events' AND id=?").bind(JSON.stringify(tampered),ref.eventId).run();await assert.rejects(sql.readMutation([['projectPipeline','p']]),/digest mismatch/);await assert.rejects(sql.readWorkspace(),/digest mismatch/);await db.prepare("UPDATE workbench_records SET record=? WHERE kind='events' AND id=?").bind(JSON.stringify(archive),ref.eventId).run();
+  priorEvents.push(archive);lastDigest=ref.digest;tick++;terminal=await finish();old=structuredClone(terminal.issues[0].deliveryPractice.runs[0]);
+ }
+ const final=await sql.readWorkspace();assert.equal(final.issues[0].deliveryPractice.runs.length,1);for(const e of priorEvents)assert.deepEqual(final.events.find(a=>a.id===e.id),e);
+ console.log('Prior-run archive regression: initial '+oldBytes+' bytes; 3 independent immutable blocks; active retained practice '+Buffer.byteLength(JSON.stringify(final.issues[0].deliveryPractice))+' bytes; fresh exact PM qualification required.');db.close();
+});
