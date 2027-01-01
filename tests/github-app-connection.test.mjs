@@ -10,26 +10,29 @@ import {emptyCoordination,transitionCoordination} from '../core/repository-coord
 import {applyReport} from '../core/report.mjs';
 const base='https://fixture.workbench.test',time=Date.now(),now=new Date(time).toISOString(),H=s=>createHash('sha256').update(s).digest('hex'),sha=s=>s.repeat(40),main=sha('a'),head=sha('b'),tree=sha('c'),candidate=sha('d');
 const kp=generateKeyPairSync('rsa',{modulusLength:2048}),pem=kp.privateKey.export({type:'pkcs1',format:'pem'}).toString(),otherPem=kp.privateKey.export({type:'pkcs8',format:'pem'}).toString();
-const app=(account='alpha',id=11)=>({id,slug:'fixture-'+account,html_url:'https://github.com/apps/fixture-'+account,owner:{login:account,id:id+100,type:'Organization'},permissions:githubPermissions,public:false,events:[],pem,client_secret:'fictional-unused-secret',webhook_secret:'fictional-unused-hook'});
-const inst=(a,selection='all')=>({id:a.id+200,app_id:a.id,account:{...a.owner},permissions:githubPermissions,repository_selection:selection,suspended_at:null});
+const app=(account='alpha',id=11)=>({id,name:'Fixture '+account,slug:'fixture-'+account,html_url:'https://github.com/apps/fixture-'+account,owner:{login:account,id:id+100,type:'Organization'},permissions:githubPermissions,public:false,events:[],pem,client_secret:'fictional-unused-secret',webhook_secret:'fictional-unused-hook'});
+const inst=(a,selection='all')=>({id:a.id+200,app_id:a.id,account:{...a.owner},permissions:githubPermissions,repository_selection:selection,suspended_at:null,created_at:now,updated_at:now});
 const human={id:'owner:fixture'},env={WORKBENCH_GITHUB_CONNECTION_KEY:b64url(new Uint8Array(32).fill(7)),WORKBENCH_GITHUB_CONNECTION_ORIGIN:base};
 const project=(owner='alpha',repo='fixture',id='1234')=>({id:'project-1',name:'Synthetic',status:'active',identity:{provider:'github',externalId:id},sourceUrl:'https://github.com/'+owner+'/'+repo});
 const j=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json',...headers}});
 const request=(p,body,headers={})=>new Request(base+p,{method:body===undefined?'GET':'POST',headers:{...body===undefined?{}:{origin:base,'content-type':'application/json'},...headers},...body===undefined?{}:{body:JSON.stringify(body)}});
 function fixture({shared=false}={}){
- const db=new LocalDatabase(':memory:'),apps=new Map([['alpha',app()],['beta',app('beta',12)]]);let t=time,pendingBeta=true,denyAlpha=false,failRead=null,failAppRead=null,calls=[],tokenNumber=0;
+ const db=new LocalDatabase(':memory:'),apps=new Map([['alpha',app()],['beta',app('beta',12)]]);let t=time,pendingBeta=true,denyAlpha=false,failRead=null,failAppRead=null,calls=[],tokenNumber=0,uninstalled=new Set(),delayDelete=false,selectionRepos=[{id:912,name:'fixture-selected',full_name:'beta/fixture-selected',html_url:'https://github.com/beta/fixture-selected',owner:{login:'beta',id:112}}],catalogTokens=0;
  const state=transitionCoordination(emptyCoordination('1234'),{teamId:H('workbench-team-v1:team:project-1'),runId:H('workbench-run-v1:run-1'),seq:1,op:'work.claim',main,issueIds:['5001'],paths:['core']},{main,now,hash:H}).state;
  const records=repoID=>{const v=repoID==='1234'?state:emptyCoordination(repoID),raw=Buffer.from(JSON.stringify(v)),blob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');return {v,raw,blob}};
  let lastRepo='1234';
  const fetcher=async(url,init)=>{
   const u=new URL(url),path=u.pathname,auth=new Headers(init.headers).get('authorization'),method=init.method;
-  assert.equal(u.origin,'https://api.github.com');assert.equal(init.redirect,'error');calls.push({path,method,authenticated:!!auth,token:auth?.startsWith('Bearer ghs_fixture_token_')?auth:null});
+  assert.equal(u.origin,'https://api.github.com');assert.equal(init.redirect,'error');calls.push({path,method,catalog:path.endsWith('/access_tokens')&&method==='POST'&&!JSON.parse(init.body).repository_ids,authenticated:!!auth,token:auth?.startsWith('Bearer ghs_fixture_token_')?auth:null});
+  if(path==='/installation/repositories'){assert.ok(auth?.startsWith('Bearer ghs_catalog_fixture_'));return j({total_count:selectionRepos.length,repositories:selectionRepos})}
   if(path.startsWith('/app-manifests/')){assert.equal(method,'POST');assert.equal(auth,null);const a=apps.get(path.split('/')[2]);return a?j(a,201):j({},404)}
   if(path==='/app'||path.startsWith('/app/installations/')||path.endsWith('/installation')){
    if(!auth?.startsWith('Bearer '))return j({},401);
    const bits=auth.slice(7).split('.');assert.equal(bits.length,3);assert.ok(verify('RSA-SHA256',Buffer.from(bits.slice(0,2).join('.')),kp.publicKey,Buffer.from(bits[2],'base64url')));
    const data=JSON.parse(Buffer.from(bits[1],'base64url'));const a=[...apps.values()].find(a=>String(a.id)===data.iss);assert.ok(a);
    if(path==='/app'){if(failAppRead){const status=failAppRead;failAppRead=null;return j({},status)}return j(a);}
+   if(/^\/app\/installations\/\d+$/.test(path)){const id=Number(path.split('/').at(-1));if(uninstalled.has(id))return j({},404);if(method==='DELETE'){if(!delayDelete)uninstalled.add(id);return new Response(null,{status:202})}}
+   if(path.endsWith('/access_tokens')&&!JSON.parse(init.body).repository_ids){assert.equal(method,'POST');assert.deepEqual(JSON.parse(init.body).permissions,githubPermissions);return j({token:'ghs_catalog_fixture_'+String(++catalogTokens).padStart(16,'0'),expires_at:new Date(t+3600000).toISOString(),permissions:githubPermissions},201)}
    if(path.endsWith('/access_tokens')){assert.equal(method,'POST');assert.deepEqual(JSON.parse(init.body).permissions,githubPermissions);assert.equal(JSON.parse(init.body).repository_ids.length,1);const id=JSON.parse(init.body).repository_ids[0];tokenNumber++;return j({token:'ghs_fixture_token_'+String(tokenNumber).padStart(16,'0')+(tokenNumber%2===0?'.'+('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_-'.repeat(20))+'.fictional_signature':''),expires_at:new Date(t+3600000).toISOString(),permissions:githubPermissions,repositories:[{id}]},201)}
    if(shared&&a.id===11){
     const m=path.match(/^\/(?:orgs|users)\/([^/]+)\/installation$|^\/repos\/([^/]+)\/[^/]+\/installation$/),target=m?.[1]||m?.[2]||({'/app/installations/211':'alpha','/app/installations/212':'beta','/app/installations/213':'gamma'})[path];
@@ -59,7 +62,7 @@ function fixture({shared=false}={}){
  async function convert(account,state){const r=await route('/manifest-callback?code='+account+'&state='+state);assert.equal(r.status,303,await r.clone().text());assert.match(r.headers.get('location'),/^https:\/\/github.com\/apps\/fixture-[a-z]+\/installations\/new\?state=/)}
  async function connect(account){const s=await begin(account);await convert(account,s);const r=await route('/installation-callback?setup_action=install&installation_id='+inst(apps.get(account)).id+'&state='+s);assert.equal(r.status,303,await r.clone().text());return s}
  const reader=(settings=env)=>createConfiguredCoordinationReader({db,env:settings,fetcher,provider,clock:()=>t});
- return {db,route,begin,convert,connect,reader,calls,state,provider,fetcher,advance:ms=>{t+=ms},allowBeta:()=>{pendingBeta=false},disallowAlpha:()=>{denyAlpha=true},fail:(path,status,headers)=>{failRead={path,status,headers}},mutateApp:(account,value)=>apps.set(account,value),failApp:status=>{failAppRead=status},tokens:()=>tokenNumber};
+ return {db,route,begin,convert,connect,reader,calls,state,provider,fetcher,advance:ms=>{t+=ms},allowBeta:()=>{pendingBeta=false},disallowAlpha:()=>{denyAlpha=true},fail:(path,status,headers)=>{failRead={path,status,headers}},mutateApp:(account,value)=>apps.set(account,value),failApp:status=>{failAppRead=status},tokens:()=>tokenNumber,delayDelete:v=>{delayDelete=v},selectionRepos:v=>{selectionRepos=v},uninstalled};
 }
 test('real manifest/JWT key format and restricted owner-only protected connection, one-time callback, replacement does not revoke valid app',async()=>{
  const f=fixture();try{
@@ -216,7 +219,7 @@ test('single existing App explicitly enabled: same encrypted registration, disti
   status=await(await f.route('')).json();assert.deepEqual(status.connections.map(x=>[x.account,x.access]),[['alpha','All Repositories'],['beta','Selected Repositories'],['gamma','All Repositories']]);
   const reader=f.reader();await reader(project('alpha'));await reader(project('beta'));await reader(project('gamma','future','2345'));await reader(project('public','repo','3456'));
   assert.equal(f.calls.filter(c=>c.path.startsWith('/app-manifests/')).length,1);
-  assert.deepEqual(f.calls.filter(c=>c.path.endsWith('/access_tokens')).map(c=>c.path),['/app/installations/211/access_tokens','/app/installations/212/access_tokens','/app/installations/213/access_tokens']);
+  assert.deepEqual(f.calls.filter(c=>c.path.endsWith('/access_tokens')&&!c.catalog).map(c=>c.path),['/app/installations/211/access_tokens','/app/installations/212/access_tokens','/app/installations/213/access_tokens']);
   assert.equal((await f.route('/disconnect',{account:'alpha',version:1})).status,200);
   await reader(project('gamma'));assert.equal((await f.route('/forget-shared',{})).status,409);
   assert.equal((await f.route('/disconnect',{account:'beta',version:1})).status,200);
@@ -329,5 +332,36 @@ test('owner dismisses exact interrupted and expired setup only, preserving all o
   assert.equal((await route(human,{id:hash})).status,409);
   f.db.sqlite.prepare("UPDATE workbench_github_connection_flows SET phase='complete' WHERE state_hash=?").run(other);
   assert.equal((await route(human,{id:other})).status,409);
+ }finally{f.db.close()}
+});
+
+test('fresh verified known-account callback automatically binds; uncertain account requires manual confirmation and replay cannot bind',async()=>{
+ const f=fixture({shared:true});try{
+  f.mutateApp('alpha',{...app(),public:true});const r=await(await f.route('/inspect-app',{appId:11,pem,shared:true})).json();await f.route('/confirm-app',{id:r.registration.id});
+  f.db.sqlite.prepare('INSERT INTO workbench_records(kind,id,ordinal,record) VALUES(?,?,?,?)').run('projects','fixture-beta',0,JSON.stringify({id:'fixture-beta',sourceUrl:'https://github.com/beta/fixture',identity:{provider:'github',externalId:'1234'}}));
+  f.allowBeta();const started=await(await f.route('/start-installation',{})).json(),state=new URL(started.installUrl).searchParams.get('state');
+  const callback='/installation-callback?setup_action=install&installation_id=212&state='+state;
+  assert.equal((await f.route(callback,undefined,{id:'other'})).status,409);
+  assert.equal((await f.route(callback)).status,303);
+  let st=await(await f.route('')).json();assert.equal(st.sharedApp.name,'Fixture alpha');assert.equal(st.connections[0].account,'beta');assert.equal(st.installationConfirmations.length,0);assert.deepEqual(st.connections[0].repositories,[{name:'fixture-selected',url:'https://github.com/beta/fixture-selected'}]);
+  assert.equal((await f.route(callback)).status,409);
+  const next=await(await f.route('/start-installation',{})).json(),state2=new URL(next.installUrl).searchParams.get('state');
+  assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=213&state='+state2)).status,303);st=await(await f.route('')).json();assert.equal(st.connections.length,1);assert.equal(st.installationConfirmations[0].account,'gamma');
+  f.advance(600000);const stale=await(await f.route('/start-installation',{})).json(),state3=new URL(stale.installUrl).searchParams.get('state');assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=211&state='+state3)).status,303);st=await(await f.route('')).json();assert.equal(st.connections.length,1);assert.ok(st.installationConfirmations.some(c=>c.account==='alpha'));
+ }finally{f.db.close()}
+});
+
+test('confirmed exact uninstall validates provider absence before clearing only matching local connection',async()=>{
+ const f=fixture({shared:true});try{
+  await f.connect('alpha');f.allowBeta();await f.connect('beta');
+  const r={account:'alpha',version:1,confirm:true};
+  assert.equal((await f.route('/disconnect-installation',{...r,confirm:false})).status,400);
+  assert.equal((await f.route('/disconnect-installation',{...r,version:999})).status,409);
+  f.delayDelete(true);assert.equal((await f.route('/disconnect-installation',r)).status,409);
+  assert.equal((await(await f.route('')).json()).connections.length,2);
+  f.delayDelete(false);assert.equal((await f.route('/disconnect-installation',r)).status,200);
+  const st=await(await f.route('')).json();assert.deepEqual(st.connections.map(c=>c.account),['beta']);
+  assert.deepEqual([...f.uninstalled],[211]);assert.ok(f.calls.filter(c=>c.method==='DELETE').every(c=>c.path==='/app/installations/211'));
+  assert.equal((await f.route('/disconnect-installation',r)).status,409);
  }finally{f.db.close()}
 });
