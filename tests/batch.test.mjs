@@ -1,7 +1,8 @@
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from 'node:test';import assert from 'node:assert/strict';import {applyAction,demoState} from '../core/state.mjs';import {applyReport} from '../core/report.mjs';import {presentState} from '../core/status.mjs';
 const now='2026-12-28T21:00:00.000Z',head='a'.repeat(40),repo='https://github.com/example/atlas',projectId='atlas';
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now}),q=s=>s.projects[0].queueControl;
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now}),q=s=>s.projects[0].queueControl;
 const grant={id:'fictional-agent',label:'Fictional Agent',projects:[projectId],types:['issue.adapter','issue.batch','worker.lifecycle','pm.showcase','pm.merge_scope'],workstreams:[]};
 const receipt=(i,n,over={})=>({provider:'github',repositoryId:'123456',externalId:String(5000+n),number:n,url:repo+'/issues/'+n,state:'open',title:i.approval.title,body:i.approval.body+'\n\n<!-- workbench-request:'+i.id+' -->',marker:'<!-- workbench-request:'+i.id+' -->',matches:1,observedAt:now,evidenceUrl:repo+'/issues/'+n,prUrl:repo+'/pull/4',prNumber:4,prHead:head,prIssueId:String(5000+n),checksUrl:repo+'/pull/4/checks',checksHead:head,...over});
 const report=async(s,p)=>applyReport(s,{projectId,observedAt:now,...p},grant,{now});

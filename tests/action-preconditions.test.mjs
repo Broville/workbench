@@ -1,5 +1,6 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {applyAction,demoState} from '../core/state.mjs';import {guardedAction,actionGuards} from '../core/action-preconditions.mjs';import {createWorker} from '../server/worker.mjs';import {LocalDatabase} from '../server/local-store.mjs';import {SqlStore} from '../server/store.mjs';
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload});
 const make=(revision,type,payload,guardToken,actionId=crypto.randomUUID())=>({revision,type,payload,guardToken,actionId});
 test('exact target versions reconcile unrelated heartbeat and other project updates; changed targets cannot approve',async()=>{
  let s=demoState();s.projects[0].identity={provider:'github',externalId:'12345'};s.projects[0].sourceUrl='https://github.com/example/atlas';s=act(s,'intake.request',{projectId:'atlas',channel:'chat',sourceId:'test-scope',text:'Exact test scope'});const i=s.issues[0],guards=await actionGuards(s),approval=make(s.revision,'issue.approve',{projectId:'atlas',issueId:i.id,draftRevision:1,title:i.title,body:i.body},guards['issue:'+i.id]);

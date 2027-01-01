@@ -1,3 +1,6 @@
+import {duplicateFixtureReport} from './fixtures/duplicate-qualified.mjs';
+import {applyReport} from '../core/report.mjs';
+import {reportSelectors} from '../server/store.mjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {demoState} from "../core/state.mjs";
@@ -49,7 +52,7 @@ test("approval race, wrong project and exact retry fail closed without deleting 
  const f=await fixture();try{
   const before=await f.store.readSnapshot();assert.notEqual((await purge(f,{projectId:"foreign-project"})).status,200);
   assert.equal((await f.post("issue.revise",{projectId:"atlas",issueId:f.target.id,draftRevision:2,title:"Approved scope",body:body("Approved scope"),artifactIds:[]})).status,200);
-  const i=(await f.store.readSnapshot()).issues.find(x=>x.id===f.target.id);assert.equal((await f.post("issue.approve",{projectId:"atlas",issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body})).status,200);
+  const i=(await f.store.readSnapshot()).issues.find(x=>x.id===f.target.id),now=new Date().toISOString(),proof=duplicateFixtureReport(i,"draft",now,"purge-race-proof"),g={id:"synthetic",label:"Synthetic Agent",projects:["atlas"],types:["issue.duplicate_check"],workstreams:[]},beforeProof=await f.store.readMutation(reportSelectors(proof,g)),checked=await applyReport(beforeProof,proof,g,{now});assert.ok(await f.store.commit(beforeProof,checked.state));assert.equal((await f.post("issue.approve",{projectId:"atlas",issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body})).status,200);
   assert.equal((await purge(f,{draftRevision:i.draftRevision})).status,409);assert.ok((await f.store.readSnapshot()).issues.some(x=>x.id===f.sibling.id));assert.ok(before.issues.some(x=>x.id===i.id));
  }finally{f.db.close()}
 });

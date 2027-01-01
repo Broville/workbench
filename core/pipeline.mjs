@@ -1,3 +1,4 @@
+import {markDuplicatePending,checkDuplicate,requireDuplicateDraft,requireDuplicateCreate,requireUniqueLocalScope} from "./duplicate-check.mjs";
 import {purgeDraft} from "./draft-purge.mjs";
 import {observeCompletedRecovery,confirmCompletedRecovery,recordTerminalAlert} from "./terminal-recovery.mjs";
 import {trackGuideCandidate} from "./delivery-guide.mjs";
@@ -177,7 +178,7 @@ function proposalList(raw,scopes){
  return [initialDraft(raw)];
 }
 function makeIssue(s,p,request,d,now,uuid){
- const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};const summary=draftSummary(i.body,d.ownerSummary,1);if(summary)i.ownerSummary=summary;s.issues.push(i);return i;
+ const i={id:uuid(),projectId:p.id,requestId:request.id,target:target(p),draftRevision:1,title:d.title,body:d.body,status:"draft",queued:false,pmRequired:true,createdAt:now,updatedAt:now};const summary=draftSummary(i.body,d.ownerSummary,1);if(summary)i.ownerSummary=summary;markDuplicatePending(p,i);s.issues.push(i);return i;
 }
 // An attributed CI finding is an unapproved intake, never an owner request or a provider creation permit.
 export function createCIRemediationDraft(s,p,f,now,uuid){
@@ -205,7 +206,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   if(s.intakes.some(r=>r.id===id))fail("Adoption request already recorded",409);
   const raw="Adopt existing GitHub issue #"+number+"; prior dispatch stopped. "+handoffNote;
   const r={id,projectId:p.id,source:{channel:"workbench",sourceId,authority:"authenticated-instance-owner",receivedAt:now},input:{text:raw,artifactIds:[]},createdAt:now};s.intakes.push(r);
-  const i=makeIssue(s,p,r,{title:"Adopt GitHub Issue #"+number,body:raw},now,uuid);i.status="adoption_pending";i.legacyReconcileOnly=true;i.adoption={number,handoffUrl,handoffNote,requestedAt:now,priorDispatchStopped:true};queue(p);
+  const i=makeIssue(s,p,r,{title:"Adopt GitHub Issue #"+number,body:raw},now,uuid);i.status="adoption_pending";i.legacyReconcileOnly=true;delete i.duplicatePreflight;i.adoption={number,handoffUrl,handoffNote,requestedAt:now,priorDispatchStopped:true};queue(p);
   return record(p,i,"Receipt-only adoption requested; awaiting scoped source observation",{status:"verification_pending",evidenceUrl:handoffUrl});
  }
  if(type==="intake.request"){
@@ -222,8 +223,8 @@ export function pipelineAction(s,type,payload,now,uuid){
   if(previous){if(!same(previous.input,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
   const r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,createdAt:now};
   if(legacyMarker&&s.issues.some(i=>i.projectId===p.id&&marker(i)===legacyMarker))fail("Legacy issue marker already bound",409);
-  s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;}}
-  queue(p);return record(p,null,"Owner request captured; "+proposals.length+" draft(s) awaiting Issue Draft Approval",{entityId:r.id,status:"pending"});
+  s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;i.status="draft";delete i.duplicatePreflight;}}
+  queue(p);return record(p,null,"Owner request captured; "+proposals.length+(p.identity.provider==="github"&&!legacyMarker?" provisional scope(s) awaiting repository duplicate check":" draft(s) awaiting Issue Draft Approval"),{entityId:r.id,status:"pending"});
  }
  if(type==="queue.batch_group"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return groupBatch(s,p,x,now,uuid)}
  if(type==="queue.batch_select"){allowed(x,["projectId","queueRevision","issueIds","reason"]);return selectBatch(s,p,x,now,"owner") }
@@ -268,7 +269,7 @@ export function pipelineAction(s,type,payload,now,uuid){
  }
  if(type==="intake.split"){
   allowed(x,["projectId","issueId","draftRevision","scopes"]);draftExact(i,x);
-  if(!["draft","changes_requested"].includes(i.status)||!scopeCurrent(p,i)||i.legacyReconcileOnly)fail("Only an unapproved non-legacy current draft can split",409);
+  if(!["draft","changes_requested","duplicate_pending"].includes(i.status)||!scopeCurrent(p,i)||i.legacyReconcileOnly)fail("Only an unapproved non-legacy current draft can split",409);
   const r=s.intakes.find(a=>a.id===i.requestId);if(!r)fail("Source receipt missing",409);
   const proposals=proposalList(r.input.text,x.scopes);if(proposals.length<2)fail("Split needs at least two scopes");
   i.status="superseded";i.updatedAt=now;for(const d of proposals)makeIssue(s,p,r,d,now,uuid);
@@ -277,7 +278,7 @@ export function pipelineAction(s,type,payload,now,uuid){
  if(type==="issue.revise"||type==="issue.feedback"||type==="issue.approve"){
   allowed(x,type==="issue.feedback"?["projectId","issueId","draftRevision","feedback","artifactIds"]:type==="issue.revise"?["projectId","issueId","draftRevision","title","body","artifactIds","ownerSummary"]:["projectId","issueId","draftRevision","title","body",...(i.adoption?["confirmHandoff"]:[])]);
   draftExact(i,x);if(!scopeCurrent(p,i))fail("Project source changed; new request required",409);
-  if(!["draft","changes_requested"].includes(i.status))fail("Draft already decided or superseded",409);
+  if(!["draft","changes_requested","duplicate_pending"].includes(i.status))fail("Draft already decided or superseded",409);
   if(i.adoption){
    if(type==="issue.revise")fail("Adopted draft must be refreshed by independently observed provider receipt; no manual body rewrite",409);
    if(type==="issue.approve"){
@@ -290,8 +291,8 @@ export function pipelineAction(s,type,payload,now,uuid){
   }
   if(type==="issue.feedback"){const prior={feedback:i.feedback??null,artifactIds:i.feedbackArtifacts??[]};i.feedback=need(x.feedback,"actionable feedback",4000);i.feedbackArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_feedback",sourceId:i.id+":"+i.draftRevision});i.status="changes_requested";i.updatedAt=now;return record(p,i,"Draft changes requested",{nextStep:i.feedback,prior,artifactIds:i.feedbackArtifacts})}
   const d=draft(x.title,x.body,x.ownerSummary);
-  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,ownerSummary:i.ownerSummary??null,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};i.draftArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_draft",sourceId:i.id+":"+i.draftRevision});i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;delete i.feedbackArtifacts;return record(p,i,"Draft revised; fresh approval required",{prior})}
-  if(i.status!=="draft"||i.title!==d.title||i.body!==d.body)fail("Approval must match exact presented draft",409);
+  if(type==="issue.revise"){const prior={title:i.title,body:i.body,draftRevision:i.draftRevision,ownerSummary:i.ownerSummary??null,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};i.draftArtifacts=boundArtifacts(s,x.artifactIds??[],{projectId:p.id,kind:"issue_draft",sourceId:i.id+":"+i.draftRevision});i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;markDuplicatePending(p,i);const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;delete i.feedbackArtifacts;return record(p,i,"Draft revised; fresh approval required",{prior})}
+  requireDuplicateDraft(p,i);if(i.status!=="draft"||i.title!==d.title||i.body!==d.body)fail("Approval must match exact presented draft",409);
   i.approval={draftRevision:i.draftRevision,approvedAt:now,authority:"authenticated-instance-owner",title:i.title,body:i.body,target:i.target,...i.ownerSummary?{ownerSummary:structuredClone(i.ownerSummary)}:{}};
   i.updatedAt=now;
   if(p.identity.provider==="local"||p.identity.provider==="site"){
@@ -424,7 +425,7 @@ function retirementReport(s,p,i,x,grant,now,uuid){
  return finalizeRetirement(s,p,i,r,ext,now);
 }
 
-export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","ci.due","ci.health","ci.observe"].includes(type)}
+export function isPipelineReport(type){return ["issue.adopt","issue.adapter","issue.order","issue.draft","issue.batch","issue.plan","issue.duplicate_check","ci.due","ci.health","ci.observe"].includes(type)}
 export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=null}={}){
  const p=root(s,payload);requireIdentity(p);s.issues??=[];s.intakes??=[];
  if(!grant.projects.includes(p.id)||!grant.types.includes(payload.type))fail("Report outside scope",403);
@@ -443,6 +444,7 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
  }
  const i=issue(s,payload);
  if(!scopeCurrent(p,i))fail("Project source changed; reconciliation required",409);
+ if(payload.type==="issue.duplicate_check"){allowed(payload,["type","projectId","issueId","reportId","observedAt","draftRevision","stage","record"]);const proof=checkDuplicate(s,p,i,payload,grant,now);return {event:record(p,i,"Repository duplicate check: "+proof.outcome,{evidenceUrl:proof.evidenceUrl}),receipt:{duplicatePreflight:proof,status:i.status,createPermit:false}};}
  if(payload.type==="issue.adapter"&&["retire_scope","retire_lookup"].includes(payload.op))return retirementReport(s,p,i,payload,grant,now,uuid);
  if(payload.type==="issue.adapter"&&payload.op==="recover_observe"){
   allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","receipt","recovery"]);fresh(payload.observedAt,now);if(i.approval?.draftRevision!==payload.draftRevision)fail("Exact approved draft required",403);
@@ -463,9 +465,9 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
  }
  if(payload.type==="issue.draft"){
   allowed(payload,["type","projectId","reportId","observedAt","issueId","draftRevision","title","body","ownerSummary"]);fresh(payload.observedAt,now);
-  draftExact(i,payload);if(i.adoption||!["draft","changes_requested"].includes(i.status))fail("Cannot revise approved or adopted source scope",409);
+  draftExact(i,payload);if(i.adoption||!["draft","changes_requested","duplicate_pending"].includes(i.status))fail("Cannot revise approved or adopted source scope",409);
   const d=draft(payload.title,payload.body,payload.ownerSummary),prior={title:i.title,body:i.body,draftRevision:i.draftRevision,ownerSummary:i.ownerSummary??null,feedback:i.feedback??null,feedbackArtifacts:i.feedbackArtifacts??[],draftArtifacts:i.draftArtifacts??[]};
-  i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;
+  i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;markDuplicatePending(p,i);const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;
   return {event:record(p,i,"Agent draft revision ready for owner approval",{prior}),receipt:{draftRevision:i.draftRevision}};
  }
  allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","attemptId","receipt"]);fresh(payload.observedAt,now);
@@ -477,6 +479,7 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
  if(payload.op==="reserve"){
   if(i.legacyReconcileOnly)fail("Legacy receipt-only root cannot reserve a creation attempt",409);
   if(i.status!=="approved"||i.attempt)fail("Creation already reserved; lookup only, never retry POST",409);
+  requireDuplicateCreate(p,i,now);requireUniqueLocalScope(s,p,i);
   i.attempt={id:uuid(),reporterId:grant.id,reservedAt:now};i.status="verification_pending";i.updatedAt=now;
   return {event:record(p,i,"Exactly one provider creation attempt reserved; awaiting verified receipt"),receipt:{createPermit:true,attemptId:i.attempt.id,target:i.target,title:i.approval.title,body:approvedBody(i),marker:marker(i)}};
  }
@@ -546,4 +549,4 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
  return {event:record(p,i,"Verified provider issue "+external.state+"; canonical identity retained"),receipt:{issueId:i.id,status:i.status,externalId:external.externalId}};
 }
 
-export function refreshPipelineSummary(s,p,now=new Date().toISOString()){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending");p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if((r?.releasePlan||r?.normalDelivery&&r?.source?.provider==="github")&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:r.decision?.promotionRestricted&&selected.release?.phase!=="verified"?"restricted":selected.release?.phase??(r.releasePlan?"awaiting_merge":"target_unverified"),reason:r.decision?.promotionRestricted?r.decision.notes:!r.releasePlan?"Actual normal delivery target or source-only policy must be verified; no owner action or destination inferred":selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;recordTerminalAlert(s,p,now);}
+export function refreshPipelineSummary(s,p,now=new Date().toISOString()){if(!p.queueControl)return;const issues=(s.issues||[]).filter(i=>i.projectId===p.id);p.queueControl.pendingDrafts=issues.filter(i=>i.status==="draft").length;p.queueControl.approvedDrafts=issues.filter(i=>i.status==="approved").length;p.queueControl.changesRequested=issues.filter(i=>i.status==="changes_requested").length;p.queueControl.verificationPending=issues.some(i=>i.status==="verification_pending"||i.status==="adoption_pending"||i.status==="duplicate_pending"||i.status==="approved"&&i.duplicatePreflight?.create&&["match","ambiguous","unavailable"].includes(i.duplicatePreflight.create.outcome));p.queueControl.queuedCount=issues.filter(i=>i.status==="open"&&i.queued).length;const selected=issues.find(i=>i.id===p.queueControl.activeIssueId);if(selected?.pm)p.queueControl.selectedPMStatus=selected.pm.status;else delete p.queueControl.selectedPMStatus;const r=s.pmReviews?.find(v=>v.id===selected?.pm?.id);if((r?.releasePlan||r?.normalDelivery&&r?.source?.provider==="github")&&r.status==="approved"&&selected?.pm?.status==="approved"){p.queueControl.selectedRelease={issueId:selected.id,reviewId:r.id,phase:r.decision?.promotionRestricted&&selected.release?.phase!=="verified"?"restricted":selected.release?.phase??(r.releasePlan?"awaiting_merge":"target_unverified"),reason:r.decision?.promotionRestricted?r.decision.notes:!r.releasePlan?"Actual normal delivery target or source-only policy must be verified; no owner action or destination inferred":selected.release?.blocker?.reason??null,evidenceUrl:selected.release?.[({merged:"merge",qualified:"qualification",prepared:"preparation",publishing:"publication",verified:"verification",blocked:"blocker"})[selected.release?.phase]]?.evidenceUrl??null};}else delete p.queueControl.selectedRelease;recordTerminalAlert(s,p,now);}

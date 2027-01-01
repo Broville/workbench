@@ -1,10 +1,11 @@
+import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAction,demoState} from '../core/state.mjs';
 import {applyReport} from '../core/report.mjs';
 import {presentState} from '../core/status.mjs';
 const now='2026-12-31T00:00:00.000Z',projectId='atlas',repo='https://github.com/example/atlas',q=s=>s.projects[0].queueControl;
-const act=(s,type,payload)=>applyAction(s,{revision:s.revision,type,payload},{now});
+const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now});
 const grant={id:'fixture-agent',label:'Fictional Agent',projects:[projectId],types:['issue.adapter','worker.lifecycle'],workstreams:[]};
 async function fixture(count=4,auto=true){
  let s=demoState();s.projects[0].identity={provider:'github',externalId:'123456'};s.projects[0].sourceUrl=repo;s=act(s,'queue.settings',{projectId,queueRevision:0,autoImplementation:auto,autoOrder:true});

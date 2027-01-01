@@ -88,6 +88,13 @@ struct IssueLibraryDetail:View{
             if i.adoption==nil{ButtonP(title:"Revise Draft",prominent:true,disabled:!m.writable){op(i,"revise")}}
             ButtonP(title:"View Draft History"){m.selectHistory(i.id)}.restoreDetailFocus(m,i.id)
         }}
+        if i.status=="duplicate_pending" || i.status=="duplicate_match" || ["match","ambiguous","unavailable"].contains((i.duplicatePreflight?.create ?? i.duplicatePreflight?.draft)?.outcome ?? "") {
+            let proof=i.duplicatePreflight?.create ?? i.duplicatePreflight?.draft
+            Text(proof?.reason ?? "Repository duplicate check required before draft review.").small()
+            ForEach((proof?.candidates ?? []).filter{["duplicate","uncertain"].contains($0.relation)},id:\.number){candidate in ButtonP(title:"#"+String(candidate.number)+" · "+candidate.title){m.openURL(candidate.url)}}
+            if let linked=proof?.linkedIssueId{ButtonP(title:"Open Existing Issue"){m.selectIssue(linked,projectId:p.id)}}
+            else if i.status=="duplicate_match"{Text("Use Import Issue for existing untracked work; no new issue will be created.").small()}
+        }
         if i.status=="approved"{Text("Draft approved; await scoped adapter creation reservation.").small()}
         if i.status=="verification_pending"{Text("One reserved attempt. Verify provider receipt; never retry creation blindly.").small()}
         if i.queuePending==true{Text("Queue Full · awaiting available queue slot").small()}
@@ -250,7 +257,7 @@ struct IssueRequestSheet:View{
     @State var sourceId:String
     @StateObject var attachments=NativeAttachmentDraft()
     init(m:WorkbenchStore,projectId:String,capture:Capture?=nil){self.m=m;self.capture=capture;_projectId=State(initialValue:projectId);_raw=State(initialValue:capture?.text ?? "");_sourceId=State(initialValue:capture?.id ?? UUID().uuidString)}
-    var body:some View{SheetShell(title:"Request Issue",help:"Immediately prepare a reviewable draft. No provider creation until exact Issue Draft Approval; attachments stay private."){
+    var body:some View{SheetShell(title:"Request Issue",help:"Record your request. GitHub projects check for matching issues before draft review. No provider creation without exact Issue Draft Approval; attachments stay private."){
         Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil)
         LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil).accessibilityLabel("Issue Request")
         ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)
