@@ -7,6 +7,14 @@ struct ManagerOfficeExperimental:View {
     @ObservedObject var m:WorkbenchStore
     var now:Date
     @State private var view="Today"
+    #if WORKBENCH_CAPTURE_QUALIFICATION
+    // Only the isolated CI proof binary can choose a starting pane. The
+    // ordinary application keeps its existing synthesized initializer/Today state.
+    init(m:WorkbenchStore,now:Date,proofInitialView:String?=nil){
+        self.m=m;self.now=now
+        _view=State(initialValue:proofInitialView ?? "Today")
+    }
+    #endif
     private let tabs=["Today","Roadmap","Decisions","Completed"]
     private var limit:Int{view=="Today" ? 3:12}
     private var fresh:Bool {

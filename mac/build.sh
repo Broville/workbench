@@ -2,7 +2,13 @@
 set -euo pipefail
 cd "${0:A:h}"
 mkdir -p build/Workbench.app/Contents/MacOS build/Workbench.app/Contents/Resources evidence proofs
-swiftc -O -parse-as-library -swift-version 5 Sources/*.swift -framework AppKit -framework SwiftUI -o build/Workbench.app/Contents/MacOS/Workbench
+typeset -a qualification_flags
+qualification_flags=()
+if [[ "${WORKBENCH_CAPTURE_QUALIFICATION:-0}" == 1 ]]; then
+  [[ "${WORKBENCH_NATIVE_DISTRIBUTION:-0}" != 1 ]] || { print -u2 "Qualification-only capture instrumentation cannot enter distribution"; exit 1; }
+  qualification_flags=(-D WORKBENCH_CAPTURE_QUALIFICATION)
+fi
+swiftc -O -parse-as-library -swift-version 5 "${qualification_flags[@]}" Sources/*.swift -framework AppKit -framework SwiftUI -o build/Workbench.app/Contents/MacOS/Workbench
 cp Info.plist build/Workbench.app/Contents/Info.plist
 if [[ -f ../web/assets/workbench-icon.png ]]; then
   cp ../web/assets/workbench-icon-accent.png ../web/assets/workbench-icon-neutral.png build/Workbench.app/Contents/Resources/

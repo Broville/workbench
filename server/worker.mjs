@@ -7,6 +7,7 @@ import {SqlStore,actionSelectors,reportSelectors} from "./store.mjs";
 import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
 import {guardedAction,actionGuards} from "../core/action-preconditions.mjs";
 import {presentState} from "../core/status.mjs";
+import {workshopLiveRoute,requireWorkshopMode,workshopProviderProjection} from "../core/workshop-live.mjs";
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'","Permissions-Policy":"microphone=(),camera=(),geolocation=()"};
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8"}});
 async function readAction(request){
@@ -18,7 +19,7 @@ async function readAction(request){
   const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length;}
   try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw new APIError("Invalid JSON");}
 }
-export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisionReader=verifyDecisionReader,storeFactory=db=>new SqlStore(db)}={}){return {async fetch(request,env){
+export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisionReader=verifyDecisionReader,storeFactory=db=>new SqlStore(db),workshopFetch=globalThis.fetch,workshopDisabled=false}={}){return {async fetch(request,env){
   try{
     const url=new URL(request.url),origin=request.headers.get("origin");
     if(url.pathname==="/api/decisions"){
@@ -40,21 +41,25 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(!await verify(request,env))return json({error:"Authentication required"},403);
     if(origin&&origin!==url.origin)return json({error:"Forbidden origin"},403);
     if(request.method==="POST"&&request.headers.get("sec-fetch-site")==="cross-site")return json({error:"Forbidden origin"},403);
+    if(["/api/workshop/provider","/api/workshop/live","/api/workshop/live/cancel"].includes(url.pathname)){
+      if(request.method==="POST"&&origin!==url.origin)return json({error:"Same-origin owner Live request required"},403);
+      return await workshopLiveRoute({pathname:url.pathname,method:request.method,store:storeFactory(env.DB),env,disposable:workshopDisabled,readBody:()=>readAction(request),fetcher:workshopFetch,signal:request.signal});
+    }
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
     if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readWorkspace()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
     if(url.pathname==="/api/state"&&request.method==="GET"){
-      const snapshot=await storeFactory(env.DB).readWorkspace(),view={...presentState(snapshot),actionGuards:await actionGuards(snapshot)};return json(await reviewIdentifiers(env.DB,view));
+      const snapshot=await storeFactory(env.DB).readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot)},env,workshopDisabled);return json(await reviewIdentifiers(env.DB,view));
     }
     if(url.pathname==="/api/v2/records"&&request.method==="GET")return json(await storeFactory(env.DB).page(url));
     if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
-      const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";
+      const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";requireWorkshopMode(action,env,workshopDisabled);
       for(let attempt=0;attempt<(action.guardToken?3:1);attempt++){
        if(!await verify(request,env))return json({error:"Authentication required"},403);
        const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));
-       const next=await guardedAction(current,action);let response=legacy?{...presentState(next),actionGuards:await actionGuards(next)}:{schemaVersion:2,revision:next.revision};
+       const next=await guardedAction(current,action);let response=legacy?workshopProviderProjection({...presentState(next),actionGuards:await actionGuards(next)},env,workshopDisabled):{schemaVersion:2,revision:next.revision};
        if(next.revision!==current.revision&&!await store.commit(current,next))continue;
-       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response={...presentState(full),actionGuards:await actionGuards(full)};}
+       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full)},env,workshopDisabled);}
        return json(legacy?await reviewIdentifiers(env.DB,response):response);
       }
       return json({error:"Concurrent update; review exact scope and retry",revision:await store.currentRevision()},409);

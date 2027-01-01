@@ -69,6 +69,7 @@ import UniformTypeIdentifiers
     verify(nativePMExternalURL("https://github.com/Broville/workbench/issues/1") && nativePMExternalURL("https://github.com/Broville/workbench/pull/2") && !nativePMExternalURL("https://github.com/Broville/workbench/actions/runs/1") && !nativePMExternalURL("https://github.com.evil.test/Broville/workbench/pull/2"),"Native PM only genuine issue and PR references leave Workbench")
     verify(nativePMExternalURL("https://qa.example.test",destination:true) && !nativePMExternalURL("https://qa.example.test"),"Native PM direct testing destination remains available")
     verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
+    verify(Section.workshops.rawValue=="Workshop","Native singular Workshop navigation")
     for name in Section.allCases.map(\.navAsset)+["action-save","action-edit","action-archive","action-restore","action-request-issue","action-delete","action-notes","action-download","action-paperclip"]{
         guard let url=Bundle.main.url(forResource:name,withExtension:"png"),let data=try? Data(contentsOf:url),let bitmap=NSBitmapImageRep(data:data),let mark=NavigationRaster.asset(name) else{fatalError("Missing native navigation raster "+name)}
         verify(!mark.isTemplate,"Native navigation raster is not accent-tinted: "+name)
@@ -221,6 +222,22 @@ import UniformTypeIdentifiers
     m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
     if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.changeSection(.workshops);m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
+    #if WORKBENCH_CAPTURE_QUALIFICATION
+    // Real AppKit-hosted RootView against the existing isolated synthetic service.
+    // Each proof initializes the exact same screen state as its user-facing tab.
+    await m.refresh();m.changeSection(.today)
+    verify(m.link == .connected && m.lastSynced != nil && m.state.commandDeck?.schemaVersion == 1,"Manager Office proof requires current fictional service")
+    for pane in ["Today","Roadmap","Decisions","Completed"]{
+        await renderHosted(RootView(m:m,managerProofView:pane),"Native-Manager-"+pane,1360,930)
+    }
+    guard let decision=m.reviewAttention.first(where:{$0.kind=="pm_testing"}) else{fatalError("Manager Office fictional PM decision missing")}
+    m.openAttention(decision);verify(m.currentDetail == .review(decision.targetId),"Manager Office exact current PM detail route")
+    await renderHosted(RootView(m:m,managerProofView:"Decisions"),"Native-Manager-Existing-Review-Detail",1360,930)
+    m.closeDetail();verify(!m.detailPresented,"Manager Office close returns to same pane without decision")
+    await renderHosted(RootView(m:m,managerProofView:"Decisions"),"Native-Manager-Decision-Return",1360,930)
+    await renderHosted(RootView(m:m,managerProofView:"Today",managerProofClock:Date().addingTimeInterval(121)),"Native-Manager-Stale-Snapshot",1360,930)
+    await renderHosted(RootView(m:m),"Native-Manager-Advanced-Return",1360,930)
+    #endif
 }
 @MainActor func guideNativeTest(_ base:String)async {
     let m=WorkbenchStore();await m.configure(base,"")
@@ -428,6 +445,15 @@ import UniformTypeIdentifiers
     }
     if let p=m.state.projects.first(where:{$0.name=="Workshop Fixture"}),let review=m.state.reviews.first(where:{$0.mode=="workshop"}),let option=review.options.first,let meta=m.state.artifactBindings?.first(where:{$0.id==option.artifactId}){
         do{
+            let initialWorkshopRows=m.workshopRows
+            let linked=initialWorkshopRows.first(where:{$0.id=="fixture-chat-one"})
+            verify(linked?.projectId==p.id && linked?.reviewIds.contains(review.id)==true && linked?.status.contains("Awaiting Visual Direction")==true && !initialWorkshopRows.contains(where:{$0.id==review.id}),"Native workshop list deduplicates exact linked visual review and retains owner attention")
+            verify(initialWorkshopRows.filter{$0.projectId==p.id}.count==2,"Native single list retains both project conversations")
+            m.changeSection(.workshops);m.selectWorkshop("fixture-chat-one")
+            verify(m.currentDetail == .workshop("fixture-chat-one"),"Native unified conversation row opens current tab detail")
+            m.selectWorkshop(review.id)
+            verify(m.currentDetail == .workshop(review.id),"Native linked exact visual review remains accessible from conversation")
+            m.closeAllDetails()
             let client=try m.client(),bytes=try await client.privateArtifact(meta,download:true)
             verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil && bytes.suffix(64).allSatisfy{$0==255},"native sealed padded private image exact download")
             let scratch=FileManager.default.temporaryDirectory.appendingPathComponent("fictional-picker-"+UUID().uuidString,isDirectory:true)
@@ -473,8 +499,12 @@ import UniformTypeIdentifiers
             verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
+            let standalone=m.workshopRows.first(where:{$0.id==n.id})
+            verify(standalone?.projectId==p.id && standalone?.status=="Awaiting Visual Direction" && standalone?.isConversation==false && m.workshopRows.first?.id==n.id,"Native unified workshop list retains newest legitimate standalone visual session")
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
             verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
+            verify(m.state.workshopProvider?.configured == false && m.state.workshopProvider?.liveAvailable == false,"native unconfigured Workshop provider has no Live mode")
+            if let req=try? m.client().workshopRequest(["live"],payload:["requestId":"fictional"]){verify(req.value(forHTTPHeaderField:"Origin")==m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/")),"native Live request binds exact owner origin")}else{verify(false,"native Live request origin")}
             verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
             m.changeSection(.workshops);m.selectReview(review.id)
             if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .workshops && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native decided visual history opens exact read-only detail over Workshops")}else{verify(false,"native historical detail available")}
@@ -483,16 +513,16 @@ import UniformTypeIdentifiers
             let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
             verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
             m.selectWorkshop(sid);verify(m.section == .workshops && m.detailStack == [.workshop(n.id),.workshop(sid)],"native nested workshop conversation preserves prior visual layer")
-            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","agreed":true,"artifactIds":[String]()])
-            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==true})==true,"native explicit agreed decision message")
+            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","artifactIds":[String]()])
+            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==nil})==true,"native natural owner message without manual classification")
             nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
             guard let ws=m.state.workshopSessions?.first(where:{$0.id==sid}) else{fatalError("Native Workshop missing")}
             verify(ws.responseStatus=="Agent Replied" && m.state.workshopMessages?.filter({$0.sessionId==sid}).count==2,"native scoped actual reply and reload")
-            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString])
+            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString,"scope":"conversation"])
             verify(gen,"native explicit Generate Issues")
             nativeFixtureStep("workshop-generate",project:p.id,issue:sid);await m.refresh()
             guard let finished=m.state.workshopSessions?.first(where:{$0.id==sid}),let link=finished.generated.first else{fatalError("Native generated workshop draft missing")}
-            verify(finished.newDecisions==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
+            verify(finished.newDiscussion==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
 
 
         }catch{fatalError("native attachments: "+error.localizedDescription)}

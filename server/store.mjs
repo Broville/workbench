@@ -1,4 +1,4 @@
-import {isChatAction,isChatReport} from "../core/workshop-chat.mjs";
+import {isChatAction,isChatReport,workshopSessionPublicRecord} from "../core/workshop-chat.mjs";
 import {isGuideAction,isGuideReport,guideProjection} from "../core/field-guide.mjs";
 import {isAdapterAction,isAdapterReport} from "../core/reconciliation.mjs";
 import {isStructuredAction,isStructuredReport} from "../core/pm-review.mjs";
@@ -233,7 +233,7 @@ export class SqlStore {
      context=await this.readMutation(ids.flatMap(id=>[["projects",id],["projectPipeline",id],["projectStructured",id]]));
      if(context.revision!==meta.revision)throw new APIError("Page revision changed; restart",409,{revision:context.revision});
    }
-   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:values.map((value,n)=>presentRecord(kind,value,now,Boolean(page[n].pending),context)),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
+   return {schemaVersion:2,revision:meta.revision,observedAt:now,records:values.map((value,n)=>kind==="workshopSessions"?workshopSessionPublicRecord(value,now):presentRecord(kind,value,now,Boolean(page[n].pending),context)),nextCursor:all.length>page.length?{after:page.at(-1).ordinal,revision:meta.revision}:null};
  }
 }
 export function actionSelectors(action){
