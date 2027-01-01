@@ -33,14 +33,14 @@ try{
   const capture=async(state)=>{assert.ok(await fit(),name+' horizontal overflow: '+state);const filename=name+'-'+state+'.png',bytes=await page.screenshot({path:path.join(out,filename),animations:'disabled'});assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');captures.push({profile:name,viewport:{width,height},state,filename,sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,pixelWidth:bytes.readUInt32BE(16),pixelHeight:bytes.readUInt32BE(20),fixtureMode,source,tree})};
   const section=async(heading,state)=>{const h=page.getByRole('heading',{name:heading}).first();await h.waitFor();await h.scrollIntoViewIfNeeded();await capture(state)};
   await page.goto(base+"/#today");await head('Command Deck');await capture('advanced-today');
-  const entry=width<=780?page.locator("#manager-entry-mobile"):page.locator("#manager-entry-desktop");await entry.click();
+  const entry=page.locator("#manager-entry-mobile");await entry.click();
   await head('Manager’s Office');await page.locator(".manager-counts").waitFor();
   assert.equal(await page.locator("main form").count(),0);
   const state=await page.request.get(base+"/api/state").then(r=>r.json());fixtureState=state;
   assert.equal(await page.locator("[data-manager-decision]").count(),Math.min(state.commandDeck.attention.length,3));
   await capture('manager-today');
   for(const [title,id] of [[/^Waiting on you/,'decisions'],[/^Currently working/,'active'],[/^Up next/,'queued'],[/^What was done/,'completed'],[/^Selected but not actively working/,'selected']])await section(title,'manager-today-'+id);
-  const nav=page.locator(width<=780?"#mobile-nav":"#desktop-nav");
+  const nav=page.locator("#mobile-nav");
   await nav.getByRole("button",{name:"Roadmap",exact:true}).click();await page.getByRole("heading",{name:/^Up next/}).waitFor();await capture('manager-roadmap');await section(/^Selected but not actively working/,'manager-roadmap-selected');
   await nav.getByRole("button",{name:"Completed",exact:true}).click();await page.getByRole("heading",{name:/^What was done/}).waitFor();await capture('manager-completed');
   await nav.getByRole("button",{name:"Decisions",exact:true}).click();await page.getByRole("heading",{name:/^Waiting on you/}).waitFor();await capture('manager-decisions');
@@ -52,7 +52,7 @@ try{
   await page.goto(base+"/#manager");await head('Manager’s Office');
   await page.getByRole("link",{name:"Advanced workspace",exact:true}).click();await head('Command Deck');await capture('advanced-return');
   for(const [route,heading] of [['projects','Projects'],['issues','Issue Library'],['reviews','Review Studio'],['workshops','Workshop'],['activity','Activity']]){await page.goto(base+'/#'+route);await head(heading);await capture('advanced-'+route)}
-  await page.locator(width<=780?'#settings-mobile':'#settings-desktop').click();await page.locator('#detail-layer[open]').waitFor();await capture('advanced-settings');await page.locator('#detail-close').click();await page.locator('#detail-layer').waitFor({state:'hidden'});
+  await page.locator('#settings-mobile').click();await page.locator('#detail-layer[open]').waitFor();await capture('advanced-settings');await page.locator('#detail-close').click();await page.locator('#detail-layer').waitFor({state:'hidden'});
   // Test-only network and time fixtures: same actual application and existing
   // synthetic snapshot, no production state or claim of a real outage.
   await page.goto(base+'/#manager');await head('Manager’s Office');fixtureMode='disconnected';await page.evaluate(()=>window.dispatchEvent(new Event('online')));await page.getByText('Status unavailable',{exact:true}).waitFor();assert.equal(await page.locator('.manager-counts').count(),0);await capture('manager-disconnected');

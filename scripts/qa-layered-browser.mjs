@@ -30,13 +30,13 @@ for(const [name,width,height] of [['desktop',1440,900],['compact-desktop',1050,7
  await route('today','Command Deck');
  const mark=page.locator('.brand-mark:visible'),pulse=mark.locator('.brand-accent'),fixed=mark.locator('img');
  for(const [accent,rgb] of [["violet","rgb(184, 160, 255)"],["blue","rgb(159, 203, 255)"],["sage","rgb(167, 209, 182)"],["amber","rgb(232, 198, 142)"]]){
-  if(await page.locator('#accent').isVisible()){await page.locator('#accent').selectOption(accent)}else{await page.locator('#settings-mobile').click();await layer().getByLabel('Accent',{exact:true}).selectOption(accent);await close()}
+  await page.locator('#settings-mobile').click();await layer().getByLabel('Accent',{exact:true}).selectOption(accent);await close()
   assert.equal(await pulse.evaluate(e=>getComputedStyle(e).backgroundColor),rgb);assert.match(await pulse.evaluate(e=>getComputedStyle(e).maskImage),/workbench-icon-accent.png/);
   assert.ok(await fixed.evaluate(async e=>{await e.decode();return e.naturalWidth===512&&e.naturalHeight===512}));assert.equal(await fixed.getAttribute('src'),'/assets/workbench-icon-neutral.png');
   const box=await mark.boundingBox();assert.ok(box.width>=24&&box.width<=40&&box.height===box.width);await page.screenshot({path:path.join(output,name+'-D4-'+accent+'.png')});
  }
  // Test the real Settings surface on every viewport and retain existing evidence.
- const settings=await page.locator('#settings-desktop').isVisible()?'#settings-desktop':'#settings-mobile';await page.locator(settings).click();await oneLayer(layer());
+ const settings='#settings-mobile';await page.locator(settings).click();await oneLayer(layer());
  await layer().getByRole('combobox',{name:'Project',exact:true}).selectOption(fixture.pm.pid);await layer().getByRole('button',{name:'Queue Settings',exact:true}).waitFor();assert.equal(await layer().getByRole('button',{name:'Configure Field Guide',exact:true}).count(),0);assert.equal(await layer().getByText('Expected Current Environments',{exact:true}).count(),0);await layer().getByRole('button',{name:'CI Settings',exact:true}).waitFor();
  assert.equal(await layer().getByRole('button',{name:'Evidence Settings',exact:true}).count(),0);assert.equal(await layer().getByText('Evidence Reconciliation',{exact:true}).count(),0);
  await layer().getByText('Issue · Unavailable · No observation submitted',{exact:true}).waitFor();

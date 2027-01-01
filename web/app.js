@@ -100,23 +100,19 @@ function parseRoute(){const [r,...rest]=location.hash.replace(/^#/,'').split('/'
 const navRaster={today:'command-deck',projects:'projects',issues:'issues',reviews:'review',workshops:'workshops',activity:'activity'};
 function navigationGlyph(id){return el('img',{class:'navigation-raster',src:'/assets/nav-'+navRaster[id]+'.png',width:28,height:28,alt:'','aria-hidden':'true'});}
 function nav(){
+  const container=$('mobile-nav');
   document.body.classList.toggle('manager-mode',current==='manager');
-  for(const id of ['manager-entry-desktop','manager-entry-mobile']){const node=$(id);node.setAttribute('aria-pressed',String(current==='manager'));}
+  $('manager-entry-mobile').setAttribute('aria-pressed',String(current==='manager'));
   if(current==='manager'){
     const views=[['today','Today','today'],['roadmap','Roadmap','issues'],['decisions','Decisions','reviews'],['completed','Completed','activity']];
-    for(const id of ['desktop-nav','mobile-nav']){
-      syncChildren($(id),views.map(([key,name,glyph])=>el('button',{type:'button',class:'nav-item','aria-label':name,title:name,'aria-current':managerSection===key?'page':undefined,onClick:()=>{managerSection=key;render();window.scrollTo(0,0)}},navigationGlyph(glyph),el('span',{class:'nav-label',text:name}))));
-    }
+    syncChildren(container,views.map(([key,name,glyph])=>el('button',{type:'button',class:'nav-item','aria-label':name,title:name,'aria-current':managerSection===key?'page':undefined,onClick:()=>{managerSection=key;render();window.scrollTo(0,0)}},navigationGlyph(glyph),el('span',{class:'nav-label',text:name}))));
     return;
   }
   const n=data?pendingReviewEntries(data).length:0;
-  for(const [id,mobile] of [['desktop-nav',false],['mobile-nav',true]]){
-    const next=routes.filter(r=>r.id!=='manager').map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-label':r.mobile,title:r.mobile,'aria-current':current===r.id?'page':undefined},navigationGlyph(r.id),el('span',{class:'nav-label',text:mobile?r.mobile:r.name}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null));syncChildren($(id),next);
-  }
-
+  syncChildren(container,routes.filter(r=>r.id!=='manager').map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-label':r.mobile,title:r.mobile,'aria-current':current===r.id?'page':undefined},navigationGlyph(r.id),el('span',{class:'nav-label',text:r.mobile}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null)));
 }
 function toast(text,error=false){clearTimeout(noticeTimer);const n=$('notice');n.className='notice'+(error?' error':'');n.textContent=text;n.hidden=false;noticeTimer=setTimeout(()=>n.hidden=true,error?9000:3500);}
-function connection(){for(const id of ['connection-status','sidebar-connection']){const c=$(id);c.className='connection '+(online?'online':problem?'offline':'');c.lastElementChild.textContent=online?'Connected':problem?'Disconnected':'Connecting…';}}
+function connection(){const c=$('connection-status');c.className='connection '+(online?'online':problem?'offline':'');c.lastElementChild.textContent=online?'Connected':problem?'Disconnected':'Connecting…';}
 function setProblem(message){problem=message;online=false;connection();}
 function validateState(x){if(!x||x.schemaVersion!==1||!Number.isInteger(x.revision)||!['projects','workstreams','reviews','captures','events'].every(k=>Array.isArray(x[k])))throw Error('The service returned an unexpected state format.');return x;}
 async function load({quiet=false}={}){
@@ -807,11 +803,10 @@ function ciSettings(p){
 function workshopProviderSettings(){const p=data?.workshopProvider;return el('section',{class:'layer-section'},el('h3',{text:'Workshop Provider'}),el('p',{text:p?.configured?'Ollama Cloud Configured':'No Live Provider Configured'}),p?.configured?el('p',{class:'row-meta',text:'Configured Model: '+p.model+' · Authorization verified only when a Live reply is requested.'}):el('p',{class:'row-meta',text:p?.disposable?'Live provider execution is disabled in disposable Canary.':'Workshop uses the existing connected agent. Live requires an authorized host secret and model.'}),el('p',{class:'fineprint',text:'Configure or revoke WORKSHOP_OLLAMA_API_KEY through authorized secure host settings and WORKSHOP_OLLAMA_MODEL as the model. Never paste credentials into chat.'}),el('p',{class:'row-meta',text:'Codex unavailable: '+(p?.codex?.reason||'No verified eligible authorization path is connected.')}));}
 function settingsDialog(){openDetail('Settings',()=>{const eligible=data?.projects.filter(p=>p.identity)||[];if(!eligible.some(p=>p.id===settingsProject))settingsProject=eligible[0]?.id||'';const p=project(settingsProject),sel=el('select',{'aria-label':'Settings Project',onChange:e=>{settingsProject=e.target.value;drawDetail()}},eligible.map(p=>el('option',{value:p.id,text:p.name,selected:p.id===settingsProject})));
  return el('div',{class:'layer-section'},field('Accent',el('select',{onChange:e=>setAccent(e.target.value)},['violet','blue','sage','amber'].map(v=>el('option',{value:v,text:v[0].toUpperCase()+v.slice(1),selected:v===document.documentElement.dataset.accent})))),document.body.hasAttribute('data-hosted-site')?el('a',{href:'/site-agent-access.html',class:'button-link'},'Agent Access'):null,workshopProviderSettings(),el('h3',{text:'Project Configuration'}),eligible.length?field('Project',sel):null,p?button('Queue Settings',()=>queueSettings(p),{disabled:!online}):null,p?button('CI Settings',()=>ciSettings(p),{disabled:!online}):null,p?reconciliationPanel(p):null);});}
-$('manager-entry-desktop').addEventListener('click',()=>page('manager'));$('manager-entry-mobile').addEventListener('click',()=>page('manager'));
-$('capture-global').addEventListener('click',openCapture);$('settings-mobile').addEventListener('click',settingsDialog);$('settings-desktop').addEventListener('click',settingsDialog);
-function setAccent(v){if(!['violet','blue','sage','amber'].includes(v))v='violet';document.documentElement.dataset.accent=v;$('workbench-favicon').href='/assets/workbench-icon'+(v==='violet'?'':'-'+v)+'.png';$('accent').value=v;const m=$('mobile-accent');if(m)m.value=v;try{localStorage.setItem('workbench-accent',v);}catch{}}
+$('manager-entry-mobile').addEventListener('click',()=>page('manager'));
+$('capture-global').addEventListener('click',openCapture);$('settings-mobile').addEventListener('click',settingsDialog);
+function setAccent(v){if(!['violet','blue','sage','amber'].includes(v))v='violet';document.documentElement.dataset.accent=v;$('workbench-favicon').href='/assets/workbench-icon'+(v==='violet'?'':'-'+v)+'.png';try{localStorage.setItem('workbench-accent',v);}catch{}}
 try{setAccent(localStorage.getItem('workbench-accent')||'violet');}catch{setAccent('violet');}
-$('accent').addEventListener('change',e=>setAccent(e.target.value));
 
 $('close-dialog').append(icon('close'));$('close-dialog').addEventListener('click',()=>{if(!busy)$('dialog').close()});$('dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 window.addEventListener('hashchange',()=>{const prev=current,hadDetail=!!detailState,origin=detailOrigin,originScroll=restoreScroll;const priorScroll=window.scrollY;closeDetail({navigate:true});parseRoute();if(prev!==current){render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}else window.scrollTo(0,priorScroll);if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else openReviewRoute();if(prev===current&&hadDetail){detailOrigin=origin;restoreScroll=originScroll;if(!detailState)requestAnimationFrame(()=>{window.scrollTo(0,originScroll);restoreFocus(origin);});}});

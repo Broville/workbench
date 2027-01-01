@@ -25,5 +25,5 @@ test('safe prospective group behind active selection preserves current root, exp
 });
 test('responsive web/native owner setting and durable default coexist without navigation changes',async()=>{
  const {readFileSync}=await import('node:fs'),web=readFileSync(new URL('../web/app.js',import.meta.url),'utf8'),native=readFileSync(new URL('../mac/Sources/Views.swift',import.meta.url),'utf8'),contract=readFileSync(new URL('../mac/Sources/Contract.swift',import.meta.url),'utf8');
- assert.match(web,/name:'autoBatch'/);assert.match(native,/Toggle\("Auto-Batch"/);assert.match(contract,/autoBatch:Bool\?/);assert.match(web,/desktop-nav/);assert.match(web,/manager-entry-desktop/);
+ assert.match(web,/name:'autoBatch'/);assert.match(native,/Toggle\("Auto-Batch"/);assert.match(contract,/autoBatch:Bool\?/);assert.match(web,/mobile-nav/);assert.match(web,/manager-entry-mobile/);assert.doesNotMatch(web,/desktop-nav|manager-entry-desktop/);
 });
