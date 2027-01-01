@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LocalDatabase} from '../server/local-store.mjs';
+import {SqlStore} from '../server/store.mjs';
+import {demoState} from '../core/state.mjs';
+import {createWorker} from '../server/worker.mjs';
+import {mkdtemp} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+const origin='https://workbench.fixture.test',future=()=>new Date(Date.now()+86400000).toISOString();
+async function fixture(t){
+ const dir=await mkdtemp(path.join(os.tmpdir(),'wb-rest-resources-')),db=new LocalDatabase(path.join(dir,'state.sqlite'));t.after(()=>db.close());
+ const seed=demoState();db.seedLegacy(seed);await new SqlStore(db).migrate();const a=seed.projects[0].id,b=seed.projects[1].id;
+ const worker=createWorker({verify:req=>req.headers.get('fixture-owner')==='1',reporter:async()=>null,decisionReader:async()=>null});
+ const env={DB:db,REST_API_ENABLED:'1'};
+ const request=(route,{method='GET',token,owner=false,body,key,revision,originHeader}={})=>worker.fetch(new Request(origin+route,{method,headers:{...(owner?{'fixture-owner':'1'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...(owner&&method!=='GET'?{Origin:origin}:{}),...(originHeader?{Origin:originHeader}:{}),...(key?{'Idempotency-Key':key}:{}),...(revision!==undefined?{'If-Match':'"'+revision+'"'}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env);
+ const issue=async(scopes,projects=[a])=>{const result=await request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Synthetic REST account',projects,scopes,expiresAt:future()}});assert.equal(result.status,201);return result.json()};
+ return {db,a,b,seed,request,issue};
+}
+test('independent bearer project/resource access, pagination and unauthorized owner routes',async t=>{
+ const f=await fixture(t);let r=await f.request('/api/v1/projects');assert.equal(r.status,401);
+ const g=await f.issue(['projects:read','issues:read'],[f.a,f.b]);r=await f.request('/api/v1/projects?limit=1',{token:g.token});assert.equal(r.status,200);const page=await r.json();assert.equal(page.items.length,1);assert.ok(page.nextCursor);r=await f.request('/api/v1/projects?limit=1&cursor='+encodeURIComponent(page.nextCursor),{token:g.token});assert.equal(r.status,200);assert.notEqual((await r.json()).items[0].id,page.items[0].id);
+ const scoped=await f.issue(['projects:read','issues:read']);r=await f.request('/api/v1/projects/'+f.b,{token:scoped.token});assert.equal(r.status,403);
+ r=await f.request('/api/v1/projects/'+f.a+'/reviews',{token:scoped.token});assert.equal(r.status,403);
+ r=await f.request('/api/v1/projects/'+f.a+'/issues',{token:scoped.token});assert.equal(r.status,200);
+ r=await f.request('/api/actions',{method:'POST',token:scoped.token,body:{type:'pm.decide'}});assert.equal(r.status,403);
+ r=await f.request('/api/v1/projects/'+f.a+'/pm/approve',{method:'POST',token:scoped.token,body:{}});assert.equal(r.status,404);
+ r=await f.request('/api/v1/projects',{token:scoped.token,originHeader:'https://external.test'});assert.equal(r.status,403);
+});
+test('machine note creation is attributed, idempotent and conflict bounded; revocation ends bearer authority',async t=>{
+ const f=await fixture(t);const g=await f.issue(['notes:read','notes:write','activity:read']);
+ let r=await f.request('/api/v1/projects/'+f.a+'/notes',{token:g.token});assert.equal(r.status,200);const rev=(await r.json()).revision;
+ const route='/api/v1/projects/'+f.a+'/notes',opts={method:'POST',token:g.token,key:'fixture-note-once',revision:rev,body:{text:'Fictional note'}};
+ r=await f.request(route,opts);assert.equal(r.status,201);const first=await r.json();assert.equal(first.note.text,'Fictional note');assert.equal(first.note.reporterId,g.credential.principalId);
+ r=await f.request(route,opts);assert.equal(r.status,200);assert.equal((await r.json()).note.id,first.note.id);
+ r=await f.request(route,{...opts,body:{text:'Changed note'}});assert.equal(r.status,409);
+ r=await f.request(route,{...opts,key:'new-key',body:{text:'Stale revision'}});assert.equal(r.status,409);
+ r=await f.request('/api/v1/access/credentials/'+g.credential.id+'/revoke',{method:'POST',owner:true,body:{version:g.credential.version}});assert.equal(r.status,200);
+ r=await f.request(route,{token:g.token});assert.equal(r.status,401);
+ const audit=(await f.db.prepare('SELECT action,outcome FROM workbench_rest_audit').bind().all()).results;assert.ok(audit.some(x=>x.outcome==='denied'));assert.ok(audit.some(x=>x.action==='notes.create'&&x.outcome==='allowed'));
+});
+test('scoped evidence read and safe machine report allowlist; durable rate limit',async t=>{
+ const f=await fixture(t);const g=await f.issue(['attachments:read','reports:write','projects:read']);
+ let r=await f.request('/api/v1/projects/'+f.a+'/attachments',{token:g.token});assert.equal(r.status,200);assert.ok(Array.isArray((await r.json()).items));
+ r=await f.request('/api/v1/projects/'+f.b+'/attachments',{token:g.token});assert.equal(r.status,403);
+ r=await f.request('/api/v1/projects/'+f.a+'/reports',{method:'POST',token:g.token,body:{type:'pm.decide'},key:'forbidden-owner'});assert.equal(r.status,403);
+ const route='/api/v1/projects/'+f.a+'/reports',opts={method:'POST',token:g.token,key:'event-one',body:{type:'event',summary:'Fictional machine event'}};
+ r=await f.request(route,opts);assert.equal(r.status,201);r=await f.request(route,opts);assert.equal(r.status,200);
+ await f.db.prepare('UPDATE workbench_rest_rate SET count=120 WHERE credential_id=?').bind(g.credential.id).run();r=await f.request('/api/v1/projects',{token:g.token});assert.equal(r.status,429);assert.ok(r.headers.get('retry-after'));
+});

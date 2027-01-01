@@ -1,3 +1,6 @@
+import {isRestResource,restResource} from './rest-resources.mjs';
+import {createLocalHumanAuth} from './local-human-auth.mjs';
+import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
 import {reviewHistoryDetail} from "../core/review-history.mjs";
 import {reviewIdentifiers} from "./review-ids.mjs";
 import http from "node:http";
@@ -31,10 +34,11 @@ const store=localStore(data+".sqlite",JSON.parse(legacyRaw));
 await chmod(data+".sqlite",0o600);
 await store.migrate();
 const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
+const localAuth=createLocalHumanAuth();
 let chain=Promise.resolve();
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
-function respond(res,status,body,contentType="application/json; charset=utf-8"){
-  res.writeHead(status,{...headers,"Content-Type":contentType});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
+function respond(res,status,body,contentType="application/json; charset=utf-8",extraHeaders={}){
+  res.writeHead(status,{...headers,"Content-Type":contentType,...extraHeaders});res.end(typeof body==="string"||Buffer.isBuffer(body)?body:JSON.stringify(body));
 }
 async function readJSON(req){
   if(!(req.headers["content-type"]||"").startsWith("application/json"))throw new APIError("Expected application/json",415);
@@ -50,6 +54,21 @@ const endpoint=http.createServer(async(req,res)=>{
     const origin=req.headers.origin;
     if(origin&&!["http://127.0.0.1:"+port,"http://localhost:"+port].includes(origin))return respond(res,403,{error:"Forbidden origin"});
     const u=new URL(req.url,"http://127.0.0.1:"+port);
+    if(localAuth&&await localAuth.route(req,res,u,respond))return;
+    const human=localAuth?.human(req)??null;
+    if(isRestManagement(u.pathname)||isRestResource(u.pathname)){
+      await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
+      const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
+      if(body!==undefined)rawHeaders.delete('content-length');
+      const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
+      const r=await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
+    }
+    if(localAuth&&!human){
+      if(u.pathname.startsWith('/api/'))return respond(res,401,{error:'Local sign-in required'});
+      if(u.pathname==='/'){res.writeHead(303,{Location:'/login','Cache-Control':'no-store'});res.end();return}
+      return respond(res,401,{error:'Local sign-in required'});
+    }
+
     if(["/api/workshop/provider","/api/workshop/live","/api/workshop/live/cancel"].includes(u.pathname)){
       if(req.method==="POST"&&origin!=="http://"+host)return respond(res,403,{error:"Same-origin owner Live request required"});
       await verifyLegacy();const abort=new AbortController(),guardedStore={readMutation:async(...args)=>{await verifyLegacy();return store.readMutation(...args)},commit:async(...args)=>{await verifyLegacy();return store.commit(...args)}};
@@ -59,13 +78,13 @@ const endpoint=http.createServer(async(req,res)=>{
     if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.guideProject(u.pathname.slice(12),u.searchParams.get("archive")))}
     if(u.pathname.startsWith("/api/review-history/")&&req.method==="GET"){await verifyLegacy();const view=await reviewIdentifiers(store.db,presentState(await store.readWorkspace()));return respond(res,200,reviewHistoryDetail(view,decodeURIComponent(u.pathname.slice(20))));}
-    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot)},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
+    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){
       const action=await readJSON(req),legacy=u.pathname==="/api/actions";requireWorkshopMode(action,process.env);
       const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));const update=await guardedAction(before,action);
-        let response=legacy?workshopProviderProjection({...presentState(update),actionGuards:await actionGuards(update)},process.env):{schemaVersion:2,revision:update.revision};
-        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full)},process.env)};return legacy?await reviewIdentifiers(store.db,response):response;});
+        let response=legacy?workshopProviderProjection({...presentState(update),actionGuards:await actionGuards(update),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env):{schemaVersion:2,revision:update.revision};
+        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env)};return legacy?await reviewIdentifiers(store.db,response):response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});

@@ -1,3 +1,4 @@
+import {ensureRestSchema} from '../../server/rest-identity.mjs';
 // Only an explicitly configured disposable Site may seed/reset. Never infer from URL.
 import {SqlStore,reportSelectors} from "../../server/store.mjs";
 import {AttachmentStore} from "../../server/attachments.mjs";
@@ -186,7 +187,8 @@ async function fixture(db,sourceCommit){
  });
  return {projects:Object.keys(ids).length};
 }
-export async function ensureCanary(db,config,sourceCommit){
+export async function ensureCanary(db,config,sourceCommit,{restPreview=false}={}){
+ if(restPreview)await ensureRestSchema(db);
  if(!config||config.mode!=="disposable"||!Array.isArray(config.initialProjectIds))fail("Exact disposable Site configuration required",403);
  const store=new SqlStore(db),now=new Date().toISOString(),prior=await stmt(db,"SELECT * FROM workbench_canary_seed WHERE id=1").first();
  if(prior?.source_commit===sourceCommit&&prior.status==="ready"){
@@ -201,7 +203,7 @@ export async function ensureCanary(db,config,sourceCommit){
  if(!prior&&(before.projects.some(p=>!p.name.startsWith("Fictional "))||JSON.stringify(before.projects.map(p=>p.id).sort())!==JSON.stringify([...config.initialProjectIds].sort())))fail("Canary initial exact synthetic registry does not match",403);
  const gen=sourceCommit.slice(0,12)+"-fixture-v1",guard="EXISTS(SELECT 1 FROM workbench_canary_seed WHERE id=1 AND generation=? AND status='seeding')";
  const claim=stmt(db,"INSERT INTO workbench_canary_seed(id,source_commit,generation,status,started_at) VALUES(1,?,?, 'seeding',?) ON CONFLICT(id) DO UPDATE SET source_commit=excluded.source_commit,generation=excluded.generation,status=excluded.status,started_at=excluded.started_at WHERE workbench_canary_seed.started_at=?",sourceCommit,gen,now,prior?.started_at??"");
- const plan=[claim,...privateTables.map(t=>stmt(db,"DELETE FROM "+t+" WHERE "+guard+" AND EXISTS(SELECT 1 FROM workbench_canary_seed WHERE started_at=?)",gen,now))];const claimed=await db.batch(plan);if(claimed[0].meta.changes!==1)fail("Another Canary seed is preparing",503);
+ const plan=[claim,...[...privateTables,...restPreview?["workbench_rest_credentials","workbench_rest_audit","workbench_rest_rate"]:[]].map(t=>stmt(db,"DELETE FROM "+t+" WHERE "+guard+" AND EXISTS(SELECT 1 FROM workbench_canary_seed WHERE started_at=?)",gen,now))];const claimed=await db.batch(plan);if(claimed[0].meta.changes!==1)fail("Another Canary seed is preparing",503);
  await fixture(db,sourceCommit);
  const ready=await stmt(db,"UPDATE workbench_canary_seed SET status='ready' WHERE id=1 AND generation=? AND started_at=?",gen,now).run();if(ready.meta.changes!==1)fail("Canary seed generation changed",409);
  return {sourceCommit,seedGeneration:gen,status:"ready"};

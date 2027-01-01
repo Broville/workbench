@@ -57,3 +57,7 @@ Agents can report work and submit scoped evidence or requests without taking eit
 | Validation | [Disposable Canary](docs/canary.md) · [Current Test Workflow](.github/workflows/verify.yml) · [Local and Browser QA](docs/usage.md#validation-and-fictional-qa) |
 
 License: [MIT](LICENSE). Source and fictional test assets are public; personal identities, credentials, private workspace records and attachments are not.
+
+## REST API
+
+The self-hosted optional owner-managed [REST API v1](docs/rest-api.md) supports independent personal keys and scoped service accounts. The [OpenAPI reference](docs/openapi.json) defines the endpoints and explicit human-only boundaries. Disabled by default.
