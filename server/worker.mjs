@@ -1,3 +1,4 @@
+import {createGitHubCoordinationReader} from "../core/coordinated-delivery.mjs";
 import {isRestResource,restResource} from './rest-resources.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
 import {reviewHistoryDetail} from "../core/review-history.mjs";
@@ -34,7 +35,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
       const grant=await reporter(request,env);if(!grant)return json({error:"Reporter authentication required"},403);
       const report=await readAction(request);
       for(let attempt=0;attempt<3;attempt++){
-        const store=storeFactory(env.DB),current=await store.readMutation(reportSelectors(report,grant)),applied=await applyReport(current,report,grant);
+        const store=storeFactory(env.DB),current=await store.readMutation(reportSelectors(report,grant)),applied=await applyReport(current,report,grant,{coordinationReader:env.WORKBENCH_COORDINATION_READ_TOKEN?createGitHubCoordinationReader({token:env.WORKBENCH_COORDINATION_READ_TOKEN}):undefined});
         if(applied.readOnly||applied.receipt.duplicate)return json(applied.receipt);
         if(await store.commit(current,applied.state))return json(applied.receipt,201);
       }

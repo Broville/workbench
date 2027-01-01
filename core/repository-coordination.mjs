@@ -41,7 +41,7 @@ function fingerprints(paths,hash){
 const UNKNOWN_PATH='5c8344da0fa67838fbec1b76b0edb3b8edf89075fc1c56364ac6b2ac029aea0a';
 const conflicts=(a,b,unknown)=>a.some(x=>b.some(y=>x.exact===unknown||y.exact===unknown||x.exact===y.exact||x.ancestors.includes(y.exact)||y.ancestors.includes(x.exact)));
 const specific={
- 'work.claim':['main','issueIds','paths'],'work.renew':['fence','main','checkpoint'],'work.release':['fence','closure'],
+ 'work.claim':['main','issueIds','paths'],'work.continue':['priorRunId','fence','main','checkpoint'],'work.renew':['fence','main','checkpoint'],'work.release':['fence','closure'],
  'stage.claim':['fence','target','candidate','tree'],'stage.release':['fence','target','candidate'],
  'release.enqueue':['fence','target','main','candidate','tree','review'],'release.claim':['fence','main'],
  'release.defer':['fence','review','reason'],'release.merged':['fence','candidate','merged'],
@@ -65,6 +65,13 @@ export function transitionCoordination(prior,c,{main,now,hash}){
    checkout();if(work)bad('Team already has an active work claim');if(!bounded(c.issueIds,5)||!c.issueIds.length||!unique(c.issueIds)||c.issueIds.some(x=>!repoToken(x)))bad('Exact provider issue IDs required');
    const paths=fingerprints(c.paths,hash);if(s.work.some(w=>w.issueIds.some(id=>c.issueIds.includes(id))||conflicts(paths,w.paths,hash('path:*'))))bad('Overlapping work reserved by another team');
    s.work.push({teamId,runId,fence:revision,main,issueIds:c.issueIds,paths,expiresAt:new Date(Date.parse(now)+LEASE_MS).toISOString(),checkpoint:null});break;
+  }
+  case 'work.continue':{
+   checkout();need(c.priorRunId,hashToken,'Exact prior worker identity required');need(c.checkpoint,hashToken,'Exact prior terminal or reconciliation proof required');
+   if(!work||work.runId!==c.priorRunId||work.fence!==c.fence||runId===work.runId)bad('Exact prior retained work fence required');
+   const priorOwn=x=>x.teamId===teamId&&x.runId===c.priorRunId;
+   if(s.staging.some(priorOwn)||s.queue.some(priorOwn)||s.release&&priorOwn(s.release))bad('Release or defer exact prior Staging and release reservations before continuation');
+   work.runId=runId;work.fence=revision;work.main=main;work.checkpoint=c.checkpoint;work.expiresAt=new Date(Date.parse(now)+LEASE_MS).toISOString();break;
   }
   case 'work.renew':{
    sameWork();checkout();need(c.checkpoint,hashToken,'Exact reconciliation checkpoint required');

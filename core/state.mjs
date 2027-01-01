@@ -61,7 +61,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
     case "project.update":{
       const x=find(state.projects,p.id,"Project");projectId=x.id;
       x.name=text(p.name,"name",120,true);x.description=text(p.description,"description",2000);x.objective=text(p.objective,"objective",1000);x.sourceUrl=url(p.sourceUrl,"sourceUrl");
-      registerSource(x,p,state.projects,now);summary="Updated project: "+x.name;context={entityId:x.id,title:x.name,status:"reported"};break;
+      registerSource(x,p,state.projects,now);if(p.identity&&x.workflowTeam?.legacyDemo===true)ensureWorkflowTeam(x,now);summary="Updated project: "+x.name;context={entityId:x.id,title:x.name,status:"reported"};break;
     }
     case "project.shelf":
     case "project.unshelf":{
@@ -145,7 +145,7 @@ export function applyAction(current, action, {now=new Date().toISOString(),uuid=
 }
 export function demoState(){
   const state=emptyState(), now=new Date().toISOString();
-  state.projects=[{id:"atlas",name:"Atlas",description:"Fictional demo: trail map editor",status:"active",objective:"Ship an accessible map style",sourceUrl:"https://example.com/project"},{id:"forge",name:"Forge",description:"Fictional demo: build helper",status:"waiting",objective:"Validate export on another machine",sourceUrl:""}];
+  state.projects=[{id:"atlas",workflowTeam:{version:1,id:"team:atlas",legacyDemo:true},name:"Atlas",description:"Fictional demo: trail map editor",status:"active",objective:"Ship an accessible map style",sourceUrl:"https://example.com/project"},{id:"forge",workflowTeam:{version:1,id:"team:forge",legacyDemo:true},name:"Forge",description:"Fictional demo: build helper",status:"waiting",objective:"Validate export on another machine",sourceUrl:""}];
   state.workstreams=[{id:"map",projectId:"atlas",title:"Map rendering",status:"running",nextStep:"Check labels on small screens",updatedAt:now,evidenceUrl:""},{id:"export",projectId:"forge",title:"Export format",status:"waiting",nextStep:"Review sample output",updatedAt:now,evidenceUrl:""}];
   state.reviews=[{id:"style",projectId:"atlas",title:"Choose map styling",description:"Fictional sample: compare contrast and legibility, then record a preference.",status:"pending",options:[{id:"a",label:"A — Paper",description:"High contrast and warm background",mediaUrl:"/assets/paper.svg"},{id:"b",label:"B — Night",description:"Muted palette and luminous paths",mediaUrl:"/assets/night.svg"}],decision:null}];
   state.captures=[{id:"idea",projectId:null,text:"Try a shorter onboarding flow",createdAt:now}];

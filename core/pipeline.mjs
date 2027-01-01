@@ -268,6 +268,7 @@ export function pipelineAction(s,type,payload,now,uuid){
   return record(p,i,"Deleted unapproved draft (content removed; replay identity retained)",{title:"Deleted Draft",status:"purged",draftPurged:true});
  }
  if(type==="issue.reconcile_completed"){
+  if(s.issues.find(i=>i.id===x.issueId&&i.projectId===p.id)?.workflow?.coordinationRequired)fail("Coordinated work requires its exact verified provider closure; legacy completion reconciliation is not available",409);
   allowed(x,["projectId","issueId","queueRevision","draftRevision","candidate","sourceId","confirm"]);exactQueue(p,x.queueRevision);
   if(ciSelected(p,i.id).some(o=>o.providerRequired||o.status==="failed"||o.priorFailure))fail("Current required CI remediation remains unresolved",409);
   if((s.issues||[]).some(v=>v.id!==i.id&&v.manualRecovery?.decision?.priorApproval?.sourceId===x.sourceId))fail("Prior owner decision source is already bound",409);
