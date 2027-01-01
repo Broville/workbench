@@ -1,3 +1,4 @@
+import {patchNotes,patchNotesView} from "./patch-notes.mjs";
 // Experimental read-only presentation of the already-authorized owner snapshot.
 // Never makes network requests, mutates policy, infers approval, or dispatches work.
 const arr=x=>Array.isArray(x)?x:[];
@@ -19,7 +20,7 @@ function exactChecks(state,a,issues,projects){
   const passed=required.filter(c=>c.status==="passed").length;
   return {current:true,summary:required.length?passed+" of "+required.length+" required checks reported passed. Safety beyond those checks is not established.":"No required checks recorded; safety not established.",artifacts:arr(r.artifactIds).length,evidence:href(r.evidenceUrl),research:"Research sources are not structured in this snapshot. Open the review for any citations."};
 }
-export function managerOffice(state,{connected=false,now=Date.now(),freshMs=120_000}={}){
+export function managerOffice(state,{connected=false,now=Date.now(),freshMs=120_000,includePatchNotes=false}={}){
   const deck=state?.commandDeck, observed=stamp(state?.observedAt);
   if(!connected||!deck||deck.schemaVersion!==1||!Number.isFinite(observed)||observed>now||now-observed>freshMs)return {available:false,reason:"Current owner snapshot unavailable or stale. Return to Advanced or refresh; no current work status inferred."};
   const projects=new Map(arr(state.projects).filter(p=>id(p.id)).map(p=>[p.id,p]));
@@ -42,13 +43,14 @@ export function managerOffice(state,{connected=false,now=Date.now(),freshMs=120_
   const completed=[...issues.values()].filter(i=>i.status==="closed"&&i.presentationStatus?.key==="closed").sort(newest)
     .map(i=>({id:i.id,project:label(projects.get(i.projectId).name),title:label(i.title),status:"Closed",reason:"Closure recorded in the authorized Workbench snapshot. Open issue for evidence.",source:href(i.external?.url)}));
   const recommendation=owner.length?["Review the first owner decision",owner[0].title]:selected.some(x=>x.status==="Blocked")?["Inspect the blocked selection",selected.find(x=>x.status==="Blocked").title]:active.length?["Let verified work continue",active[0].title]:upcoming.length?["Review the next queued issue",upcoming[0].title]:["No immediate action","No current selection or queue item is reported."];
-  return {available:true,observedAt:state.observedAt,revision:state.revision,active:cap(active),selected:cap(selected.filter(x=>!active.some(a=>a.id===x.id))),decisions:cap(owner),upcoming:cap(upcoming),completed:cap(completed),recommendation};
+  return {available:true,observedAt:state.observedAt,revision:state.revision,active:cap(active),selected:cap(selected.filter(x=>!active.some(a=>a.id===x.id))),decisions:cap(owner),upcoming:cap(upcoming),completed:cap(completed),recommendation,...includePatchNotes?{patchNotes:patchNotes(state,{connected,now,freshMs})}:{}};
 }
 
-export function managerOfficeView(model,{el,head,section,empty,link,routeHref,view}){
+export function managerOfficeView(model,{el,head,section,empty,link,routeHref,view,selectedProject,onProjectChange}){
   const back=el("a",{class:"button-link",href:"#today"},"Advanced workspace");
-  const title=head("Manager’s Office","Experimental · What happened, what is next, and what needs you.",back);
+  const title=view==="patchNotes"?head("Patch notes","Manager’s Office · What changed, with exact delivery evidence.",back):head("Manager’s Office","Experimental · What happened, what is next, and what needs you.",back);
   if(!model.available)return [title,empty("Status unavailable",model.reason)];
+  if(view==="patchNotes")return [title,el("p",{class:"row-meta",text:"Owner snapshot · "+new Date(model.observedAt).toLocaleString()+" · Revision "+model.revision}),patchNotesView(model.patchNotes,{el,section,empty,routeHref,selectedProject,onProjectChange})];
   const count=(value,text)=>el("div",{class:"manager-number"},el("strong",{text:value}),el("span",{text}));
   const header=el("div",{class:"manager-header"},el("span",{class:"row-meta",text:"Owner snapshot · "+new Date(model.observedAt).toLocaleString()+" · Revision "+model.revision}),el("div",{class:"manager-counts"},count(model.active.total,"Verified active"),count(model.upcoming.total,"Queued / blocked"),count(model.decisions.total,"Needs you"),count(model.completed.total,"Closed")));
   const issueRow=r=>el("article",{class:"manager-row","data-manager-issue":r.id},el("div",{class:"manager-row-head"},el("div",{},el("span",{class:"row-meta",text:r.project}),el("h3",{text:r.title})),el("span",{class:"manager-status",text:r.status})),r.reason?el("p",{text:r.reason}):null,el("div",{class:"manager-actions"},el("a",{class:"button-link",href:routeHref("issues",r.id)},"Open issue"),r.reviewId?el("a",{class:"button-link",href:routeHref("reviews",r.reviewId)},"Review"):null,r.source?link("Source",r.source):null,r.evidence?link("Checks / evidence",r.evidence):null));

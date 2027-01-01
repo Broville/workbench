@@ -28,7 +28,7 @@ try{
   const activate=async item=>{if(hasTouch)await item.tap();else await item.click()};
   const check=async mode=>{
    assert.equal(await nav.count(),1);assert.equal(await page.locator('aside.sidebar,#desktop-nav').count(),0);
-   assert.equal(await nav.locator('.nav-item').count(),mode==='Manager'?4:6);
+   assert.equal(await nav.locator('.nav-item').count(),mode==='Manager'?5:6);
    assert.equal(await nav.locator('[aria-current=page]').count(),1);
    const metrics=await page.evaluate(()=>{const n=document.querySelector('#mobile-nav'),m=document.querySelector('main'),h=document.querySelector('.topbar'),nr=n.getBoundingClientRect(),mr=m.getBoundingClientRect(),hr=h.getBoundingClientRect();return {viewportWidth:document.documentElement.clientWidth,viewportHeight:innerHeight,scrollWidth:document.documentElement.scrollWidth,nav:{left:nr.left,right:nr.right,bottom:nr.bottom,height:nr.height,position:getComputedStyle(n).position},main:{left:mr.left,right:mr.right,padding:parseFloat(getComputedStyle(m).paddingBottom)},header:{left:hr.left,right:hr.right,scrollWidth:h.scrollWidth,clientWidth:h.clientWidth},controls:['manager-entry-mobile','capture-global','settings-mobile'].map(id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height}})}});
    assert.equal(metrics.nav.position,'fixed');assert.ok(Math.abs(metrics.nav.bottom-metrics.viewportHeight)<=1,JSON.stringify(metrics));
@@ -49,7 +49,7 @@ try{
   await activate(page.getByRole('button',{name:'Settings',exact:true}));await layer.waitFor({state:'visible'});await layer.getByLabel('Accent',{exact:true}).waitFor();await screenshot('settings');await activate(layer.getByRole('button',{name:'Close',exact:true}));await layer.waitFor({state:'hidden'});
   await activate(page.getByRole('button',{name:'Capture',exact:true}));await layer.waitFor({state:'visible'});await layer.getByRole('heading',{name:'Capture',exact:true}).waitFor();await screenshot('capture');await activate(layer.getByRole('button',{name:'Close',exact:true}));await layer.waitFor({state:'hidden'});
   await activate(page.getByRole('button',{name:'Manager’s Office',exact:true}));await head('Manager’s Office');await check('Manager');await screenshot('manager');
-  for(const [button,heading] of [['Roadmap',/^Up next/],['Decisions',/^Waiting on you/],['Completed',/^What was done/],['Today',/^Waiting on you/]]){const target=nav.getByRole('button',{name:button,exact:true});await activate(target);await page.getByRole('heading',{name:heading}).first().waitFor();assert.equal(await target.getAttribute('aria-current'),'page');await check('Manager')}
+  for(const [button,heading] of [['Roadmap',/^Up next/],['Decisions',/^Waiting on you/],['Completed',/^What was done/],['Patch Notes',/^Patch notes/],['Today',/^Waiting on you/]]){const target=nav.getByRole('button',{name:button,exact:true});await activate(target);await page.getByRole('heading',{name:heading}).first().waitFor();assert.equal(await target.getAttribute('aria-current'),'page');await check('Manager')}
   if(profile==='desktop'){
    for(const w of [779,780,781]){await page.setViewportSize({width:w,height:900});await check('Manager');assert.equal(await nav.getByRole('button',{name:'Today',exact:true}).getAttribute('aria-current'),'page');await screenshot('manager-boundary-'+w)}
    await page.getByRole('link',{name:'Advanced workspace',exact:true}).click();await head('Command Deck');
