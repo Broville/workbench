@@ -22,7 +22,7 @@ async function readAction(request){
   const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length;}
   try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw new APIError("Invalid JSON");}
 }
-export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisionReader=verifyDecisionReader,storeFactory=db=>new SqlStore(db),workshopFetch=globalThis.fetch,workshopDisabled=false,humanProvider="cloudflare",restMachineEnabled=true}={}){return {async fetch(request,env){
+export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisionReader=verifyDecisionReader,storeFactory=db=>new SqlStore(db),workshopFetch=globalThis.fetch,workshopDisabled=false,humanProvider="cloudflare",restMachineEnabled=true,restCoordinationReader}={}){return {async fetch(request,env){
   try{
     const url=new URL(request.url),origin=request.headers.get("origin");
     if(url.pathname==="/api/decisions"){
@@ -41,7 +41,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
       }
       return json({error:"Concurrent update; retry same report ID"},409);
     }
-    if(isRestResource(url.pathname))return await restResource(request,env.DB,{enabled:restMachineEnabled&&restEnabled(env)&&env.REST_MACHINE_ENABLED!=="0",store:storeFactory(env.DB)});
+    if(isRestResource(url.pathname))return await restResource(request,env.DB,{enabled:restMachineEnabled&&restEnabled(env)&&env.REST_MACHINE_ENABLED!=="0",store:storeFactory(env.DB),coordinationReader:restCoordinationReader??(env.WORKBENCH_COORDINATION_READ_TOKEN?createGitHubCoordinationReader({token:env.WORKBENCH_COORDINATION_READ_TOKEN}):undefined)});
     if(isRestManagement(url.pathname))return await restManagement(request,env.DB,{enabled:restEnabled(env),human:await verify(request,env)?{provider:humanProvider,id:'owner:'+humanProvider}:null,store:storeFactory(env.DB)});
     if(!await verify(request,env))return json({error:"Authentication required"},403);
     if(origin&&origin!==url.origin)return json({error:"Forbidden origin"},403);

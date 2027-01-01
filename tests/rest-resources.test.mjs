@@ -49,3 +49,15 @@ test('scoped evidence read and safe machine report allowlist; durable rate limit
  r=await f.request(route,opts);assert.equal(r.status,201);r=await f.request(route,opts);assert.equal(r.status,200);
  await f.db.prepare('UPDATE workbench_rest_rate SET count=120 WHERE credential_id=?').bind(g.credential.id).run();r=await f.request('/api/v1/projects',{token:g.token});assert.equal(r.status,429);assert.ok(r.headers.get('retry-after'));
 });
+test('full preset can acknowledge exact owner shelf request, not start or mutate shelved work',async t=>{
+ const f=await fixture(t),owner=await f.request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Synthetic stop agent',preset:'full_agent',expiresAt:future()}});assert.equal(owner.status,201);const key=(await owner.json()).token,store=new SqlStore(f.db),act=async(type,payload)=>{const r=await f.request('/api/v2/actions',{method:'POST',owner:true,body:{type,payload,revision:await store.currentRevision()}});assert.equal(r.status,200,await r.clone().text())};
+ const state=await store.readWorkspace(),p=state.projects.find(x=>x.id===f.a);await act('project.update',{id:p.id,name:p.name,description:p.description,objective:p.objective,sourceUrl:'',identity:{provider:'local',externalId:'fixture-stop-local'}});
+ await act('queue.settings',{projectId:f.a,queueRevision:0,autoImplementation:true,autoOrder:false,autoBatch:true});
+ const route='/api/v1/projects/'+f.a+'/workflow',intake=await f.request(route+'/intakes',{method:'POST',token:key,key:'stop-fixture',revision:await store.currentRevision(),body:{text:'Fictional scoped stop'}});assert.equal(intake.status,201);const issue=(await intake.json()).issues[0];await act('issue.approve',{projectId:f.a,issueId:issue.id,draftRevision:issue.draftRevision,title:issue.title,body:issue.body});
+ const life=(op,seq,extra={})=>({type:'worker.lifecycle',projectId:f.a,workstreamId:'issue:'+issue.id,taskId:issue.id,runId:'stop-run',generation:1,op,seq,reportId:'stop-'+op+seq,summary:'Fictional stop proof',observedAt:new Date().toISOString(),evidenceUrl:'https://example.test/stop',...extra});
+ const report=async(body,status)=>{const r=await f.request(route+'/reports',{method:'POST',token:key,body});assert.equal(r.status,status,await r.clone().text());return r.json()};
+ await report(life('start',0),201);await act('project.shelf',{id:f.a});const pending=(await store.readWorkspace()).projects.find(x=>x.id===f.a);assert.equal(pending.shelfRequested,true);
+ await report({type:'event',projectId:f.a,reportId:'not-stop',observedAt:new Date().toISOString(),summary:'Not a stopping acknowledgement'},403);
+ await report(life('pause_ack',1,{controlId:pending.worker.control.id,checkpointId:'fixture-cp'}),201);const stopped=(await store.readWorkspace()).projects.find(x=>x.id===f.a);assert.equal(stopped.status,'shelved');assert.equal(stopped.worker.phase,'paused');
+ await report(life('start',0),403);
+});

@@ -3,6 +3,7 @@ import {APIError,applyAction} from '../core/state.mjs';
 import {applyReport} from '../core/report.mjs';
 import {SqlStore,actionSelectors,reportSelectors} from './store.mjs';
 import {AttachmentStore,attachmentResponse} from './attachments.mjs';
+import {workflowRead,workflowIntake,workflowReport,restIntakeSourceId} from './rest-workflow.mjs';
 import {authenticateRest,ensureRestSchema,restAudit,projectBinding,tokenDigest,decodeRestJSON,restRate} from './rest-identity.mjs';
 const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
@@ -47,7 +48,7 @@ async function noteWrite(request,db,store,g,p,at){
  if(!exact(input,['text','artifactIds'])||typeof input.text!=='string'||input.text.length>4000||!input.text.trim()&&!input.artifactIds?.length||input.artifactIds!==undefined&&(!Array.isArray(input.artifactIds)||input.artifactIds.length>12||input.artifactIds.some(x=>!validId(x))))fail('Invalid note');
  const sourceId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,key])),bodyDigest=await tokenDigest(JSON.stringify([input.text,input.artifactIds??[]]));
  const action={type:'capture.create',payload:{projectId:p.id,sourceId,channel:'workbench',text:input.text,artifactIds:input.artifactIds??[]}};
- const before=await store.readMutation(actionSelectors(action)),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project))fail('Project binding changed',403);
+ const before=await store.readMutation(actionSelectors(action)),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project)||projectBinding(project)!==projectBinding(p))fail('Project binding changed',403);
  const prior=before.captures.find(x=>x.id==='note:'+sourceId);
  if(prior){if(prior.reporterId!==g.principalId||prior.restDigest!==bodyDigest||prior.noteStatus==='deleted')fail('Idempotency key reused with changed note or deleted result',409);return {value:{revision:before.revision,note:projected('captures',prior)},status:200}}
  if(matchRevision(request)!==before.revision)fail('Workspace changed',409);
@@ -64,7 +65,7 @@ async function reportWrite(request,db,store,g,p,at){
  if(!exact(input,['type','summary','evidenceUrl'])||input.type!=='event')fail('Only scoped event observations are available through REST',403);
  const reportId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,key])),digest=await tokenDigest(JSON.stringify([input.type,input.summary,input.evidenceUrl??'']));
  const report={type:'event',reportId,projectId:p.id,observedAt:at,summary:input.summary,evidenceUrl:input.evidenceUrl??''},grant={id:g.principalId,label:g.reporterLabel,projects:[p.id],types:['event'],workstreams:[]};
- const before=await store.readMutation(reportSelectors(report,grant)),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project))fail('Project binding changed',403);
+ const before=await store.readMutation(reportSelectors(report,grant)),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project)||projectBinding(project)!==projectBinding(p))fail('Project binding changed',403);
  const prior=before.reportReceipts?.find(x=>x.reporterId===g.principalId&&x.reportId===reportId);
  if(prior){if(prior.restDigest!==digest)fail('Idempotency key reused with changed report',409);return {value:{accepted:true,duplicate:true,reportId},status:200}}
  const applied=await applyReport(before,report,grant),receipt=applied.state.reportReceipts.find(x=>x.reporterId===g.principalId&&x.reportId===reportId);receipt.restDigest=digest;
@@ -75,18 +76,26 @@ async function reportWrite(request,db,store,g,p,at){
 async function attachmentWrite(request,db,g,p,op,at){
  scope(g,'attachments:write');const input=await decodeRestJSON(request);const guard=guardFor(g,p,at),a=new AttachmentStore(db,{apiGrant:guard});
  const prefix='rest:'+g.id+':';
+ const evidenceKinds=['request','review','pm_showcase','guide_capture','issue_draft','capture','workshop_message'];
  if(op==='prepare'){
+  if(g.preset==='full_agent'&&input?.scope!==undefined){
+   if(!exact(input,['scope','key','files','intakeKey'])||!validId(input.key)||!Array.isArray(input.files)||!exact(input.scope,['projectId','kind','sourceId'])||input.scope.projectId!==p.id||!evidenceKinds.includes(input.scope.kind))fail('Exact scoped evidence manifest required');
+   let scope=input.scope;
+   if(scope.kind==='request'){if(!validId(input.intakeKey)||input.intakeKey.length>100||scope.sourceId!==undefined)fail('Exact intake key required for request evidence');scope={...scope,sourceId:await restIntakeSourceId(g,p,input.intakeKey)}}
+   else if(input.intakeKey!==undefined||!validId(scope.sourceId))fail('Exact attachment source required');
+   return a.prepare({key:prefix+await tokenDigest(JSON.stringify([p.id,input.key])),scope,files:input.files});
+  }
   if(!exact(input,['noteKey','files'])||!validId(input.noteKey)||input.noteKey.length>100||!Array.isArray(input.files))fail('Exact note key and file manifests required');
   const sourceId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,input.noteKey]));
   const key=prefix+await tokenDigest(JSON.stringify([p.id,input.noteKey]));
   const result=await a.prepare({key,scope:{projectId:p.id,kind:'capture',sourceId},files:input.files});return result;
  }
- if(!['chunk','finish','seal'].includes(op)||!validId(input?.setId))fail('Unknown attachment operation',404);
- const row=await a.row(input.setId);if(!row.request_key.startsWith(prefix)||row.manifest.scope.projectId!==p.id||row.manifest.scope.kind!=='capture')fail('Attachment upload outside account scope',403);
+ if(!['chunk','finish','seal',...(g.preset==='full_agent'?['abandon']:[])].includes(op)||!validId(input?.setId))fail('Unknown attachment operation',404);
+ const row=await a.row(input.setId);if(!row.request_key.startsWith(prefix)||row.manifest.scope.projectId!==p.id||(g.preset==='full_agent'?!evidenceKinds.includes(row.manifest.scope.kind):row.manifest.scope.kind!=='capture'))fail('Attachment upload outside account scope',403);
  return a[op](input);
 }
 export const isRestResource=pathname=>pathname.startsWith('/api/v1/')&&!pathname.startsWith('/api/v1/access');
-export async function restResource(request,db,{enabled,store=new SqlStore(db),now=nowISO}={}){
+export async function restResource(request,db,{enabled,store=new SqlStore(db),now=nowISO,coordinationReader}={}){
  if(!enabled)return json({error:'Not found'},404);
  const url=new URL(request.url),at=now();await ensureRestSchema(db);
  if(request.headers.get('origin')||request.headers.get('sec-fetch-site')==='cross-site'||request.headers.get('cookie')){if(await restRate(db,'unauthenticated',at,120))await restAudit(db,'unauthenticated',null,'resource.request','denied',at);return json({error:'Machine requests must be independent of browser sessions'},403)}
@@ -104,7 +113,20 @@ export async function restResource(request,db,{enabled,store=new SqlStore(db),no
   if(segments.length<2)fail('Not found',404);
   const id=segments[1],state=await projectState(store,id),p=state.projects.find(x=>x.id===id);if(!p||!projectAllowed(g,p))fail('Project outside credential scope',403);
   const resource=segments[2];
-  if(request.method!=='GET'&&g.preset==='full_agent'&&(p.status==='shelved'||p.shelfRequested))fail('Project is shelved or pending suspension',403);
+  if(request.method!=='GET'&&g.preset==='full_agent'&&(p.status==='shelved'||p.shelfRequested&&!(resource==='workflow'&&segments.length===4&&segments[3]==='reports')))fail('Project is shelved or pending suspension',403);
+  if(resource==='workflow'){
+   if(url.search)fail('Unsupported query');
+   if(segments.length===3&&request.method==='GET'){action='workflow.get';const value=await workflowRead(store,g,p);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(value)}
+   if(segments.length===4&&request.method==='POST'&&['intakes','reports'].includes(segments[3])){
+    action='workflow.'+segments[3];const result=segments[3]==='intakes'?await workflowIntake(request,store,g,p):await workflowReport(request,store,g,p,{coordinationReader});
+    if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result.value,result.status);
+   }fail('Unknown workflow operation',404);
+  }
+  if(segments.length===5&&resource==='attachments'&&segments[3]==='sets'&&request.method==='GET'){
+   if(g.preset!=='full_agent'||url.search)fail('Full Agent Access required',403);action='attachments.status';
+   const a=new AttachmentStore(db),row=await a.row(segments[4]);if(!row.request_key.startsWith('rest:'+g.id+':')||row.manifest.scope.projectId!==p.id)fail('Attachment upload outside account scope',403);
+   const result=await a.status(row.id);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result);
+  }
   if(segments.length===2&&request.method==='GET'){scope(g,'projects:read');if(url.search)fail('Unsupported query');action='projects.get';if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json({revision:state.revision,project:projectFields(p)})}
   if(segments.length===3&&request.method==='GET'&&['queues','settings'].includes(resource)){scope(g,resource+':read');if(url.search)fail('Unsupported query');action=resource+'.get';const q=p.queueControl??{};const value=resource==='queues'?{activeIssueId:q.activeIssueId??null,activeBatch:q.activeBatch??null,revision:q.revision??0,autoImplementation:q.autoImplementation===true,autoOrder:q.autoOrder===true,autoBatch:q.autoBatch!==false}:{ciPolicy:p.ciPolicy??null,automation:{autoImplementation:q.autoImplementation===true,autoOrder:q.autoOrder===true,autoBatch:q.autoBatch!==false}};if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json({revision:state.revision,[resource]:value})}
   if(segments.length===3&&request.method==='GET'&&mapping[resource]){scope(g,resource+':read');action=resource+'.list';const r=await readScopedRows(db,store,id,mapping[resource],url,g.id+':'+id+':'+resource,state.revision);if(r.revision!==state.revision)fail('Workspace changed; retry',409);const value=paginate(r.rows,url,g.id+':'+id+':'+resource,r.revision);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(value)}

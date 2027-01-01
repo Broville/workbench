@@ -195,7 +195,8 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
 export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.agree","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
-export function pipelineAction(s,type,payload,now,uuid){
+export function pipelineAction(s,type,payload,now,uuid,machine=null){
+ if(machine&&(type!=="intake.request"||machine.kind!=="scoped-rest-agent"||typeof machine.reporterId!=="string"||typeof machine.actorId!=="string"||typeof machine.credentialId!=="string"))fail("Invalid internal machine intake scope",403);
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
  const x=payload;
  if(type==="issue.adopt_request"){
@@ -236,7 +237,7 @@ export function pipelineAction(s,type,payload,now,uuid){
    if(!same(previous.input,base)||legacyMarker)fail("Source receipt reused with changed scope or content",409);
    r=previous;r.input=input;r.agreement={...r.agreement,status:"refined",refinedAt:now};
   }else if(previous){if(!same(previous.input,input))fail("Source receipt reused with changed scope or content",409);return {duplicate:true}}
-  else r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:"authenticated-instance-owner",receivedAt:now},input,createdAt:now};
+  else r={id,projectId:p.id,source:{channel,sourceId:x.sourceId,authority:machine?"scoped-rest-agent":"authenticated-instance-owner",receivedAt:now,...machine?{reporterId:machine.reporterId,actorId:machine.actorId,credentialId:machine.credentialId}:{}},input,createdAt:now};
   if(legacyMarker&&s.issues.some(i=>i.projectId===p.id&&marker(i)===legacyMarker))fail("Legacy issue marker already bound",409);
   if(!previous)s.intakes.push(r);for(const d of proposals){const i=makeIssue(s,p,r,d,now,uuid);if(legacyMarker){i.legacyMarker=legacyMarker;i.legacyReconcileOnly=true;i.status="draft";delete i.duplicatePreflight;}}
   queue(p);return record(p,null,"Owner request captured; "+proposals.length+(p.identity.provider==="github"&&!legacyMarker?" provisional scope(s) awaiting repository duplicate check":" draft(s) awaiting Issue Draft Approval"),{entityId:r.id,status:"pending"});
