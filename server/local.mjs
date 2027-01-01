@@ -95,7 +95,7 @@ const endpoint=http.createServer(async(req,res)=>{
     if(req.method!=="GET"&&req.method!=="HEAD")return respond(res,405,{error:"Method not allowed"});
     const file=path.resolve(root,"web","."+ (u.pathname==="/"?"/index.html":decodeURIComponent(u.pathname)));
     if(!file.startsWith(path.join(root,"web")+path.sep))return respond(res,403,{error:"Forbidden path"});
-    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext],u.pathname==="/github-connection.html"?{"Content-Security-Policy":headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com")}:{});}catch{return respond(res,404,{error:"Not found"});}
+    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext],["/","/index.html","/github-connection.html"].includes(u.pathname)?{"Referrer-Policy":"same-origin",...u.pathname==="/github-connection.html"?{"Content-Security-Policy":headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com")}:{}}:{});}catch{return respond(res,404,{error:"Not found"});}
   }catch(e){return respond(res,e instanceof APIError?e.status:500,{error:e instanceof APIError?e.message:"Internal error",...(e.details||{})});}
 });
 endpoint.listen(port,"127.0.0.1",()=>console.log("Workbench listening at http://127.0.0.1:"+port+" (local only)"));

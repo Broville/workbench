@@ -306,9 +306,10 @@ test('guided import rejects wrong signed App and old permission scope, synthetic
 test('guided same-origin form handoff is specifically bounded, private and scoped to exact GitHub POST without widening main CSP',async()=>{
  const f=fixture({shared:true});try{
   const go=(origin=base,body='shared=true',humanIdentity=human)=>githubConnectionRoute(new Request(base+'/api/github-connection/begin-guided-page',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body}),f.db,{env,human:humanIdentity,provider:f.provider,clock:()=>time});
-  assert.equal((await go('https://evil.test')).status,403);assert.equal((await go(base,'shared=false')).status,400);assert.equal((await go(base,'shared=true',null)).status,403);
+  assert.equal((await go('https://evil.test')).status,403);assert.equal((await go('null')).status,403);assert.equal((await go(base,'shared=false')).status,400);assert.equal((await go(base,'shared=true',null)).status,403);
   const r=await go();assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/text\/html/);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('referrer-policy'),'no-referrer');assert.match(r.headers.get('content-security-policy'),/form-action https:\/\/github.com;/);
   const h=await r.text();assert.match(h,/action="https:\/\/github.com\/settings\/apps\/new\?state=[A-Za-z0-9_-]{43}"/);assert.match(h,/github-redirect\.js/);assert.match(h,/&quot;public&quot;:true/);assert.doesNotMatch(h,/PRIVATE KEY|fixture_token|organizations\//);
+  const assets=createWorker({verify:()=>true});for(const path of ['/','/index.html','/github-connection.html','/styles.css']){const result=await assets.fetch(new Request(base+path),{ASSETS:{fetch:()=>new Response('fixture')}});assert.equal(result.headers.get('referrer-policy'),path==='/styles.css'?'no-referrer':'same-origin');if(path==='/')assert.match(result.headers.get('content-security-policy'),/form-action 'self'$/);}
   assert.equal((await go()).status,409);
  }finally{f.db.close()}
 });
