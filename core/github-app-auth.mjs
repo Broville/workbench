@@ -48,9 +48,19 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   let r;try{r=await fetcher('https://api.github.com'+path,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000),headers:{Accept:'application/vnd.github+json','User-Agent':'Workbench-Verification','X-GitHub-Api-Version':'2022-11-28',...jwt?{Authorization:'Bearer '+jwt}:{},...body?{'Content-Type':'application/json'}:{}},...body?{body:JSON.stringify(body)}:{}})}catch{fail('GitHub connection temporarily unavailable',503,{reason:'github_unavailable',retryable:true,ownerInputRequired:false})}
   if(!r.ok)throw githubReadError(r,clock(),!!jwt);return bounded(r);
  }
- function appIdentity(a,owner,type){if(!providerId(a?.id)||!accountName(a.owner?.login)||a.owner.login.toLowerCase()!==owner||a.owner.type!==type||!providerId(a.owner.id)||!exactReadPermissions(a.permissions)||a.events?.length||a.public!==false||typeof a.slug!=='string'||! /^[a-z0-9-]{1,100}$/.test(a.slug))fail('GitHub App owner or read-only permissions do not match the requested connection',409);return {id:a.id,owner,ownerId:a.owner.id,type,slug:a.slug}}
+ // GitHub's REST integration response schema does not declare public, and
+ // slug is optional. Never treat omission as a different owner or permission
+ // grant: independently authenticate the App and require its own installation.
+ function appIdentity(a,owner,type){
+  let canonical=null;if(typeof a?.html_url==='string'){try{const u=new URL(a.html_url),m=u.pathname.match(/^\/apps\/([a-z0-9-]{1,100})$/);if(u.origin==='https://github.com'&&!u.username&&!u.password&&!u.search&&!u.hash&&m)canonical=m[1]}catch{}}
+  const slug=a?.slug===undefined?canonical:a.slug;
+  if(!providerId(a?.id)||!accountName(a.owner?.login)||a.owner.login.toLowerCase()!==owner||a.owner.type!==type||!providerId(a.owner.id)||!exactReadPermissions(a.permissions)||!Array.isArray(a.events)||a.events.length||Object.hasOwn(a,'public')&&a.public!==false||typeof slug!=='string'||! /^[a-z0-9-]{1,100}$/.test(slug)||a.html_url!==undefined&&canonical!==slug)fail('GitHub App owner or read-only permissions do not match the requested connection',409);
+  return {id:a.id,owner,ownerId:a.owner.id,type,slug};
+ }
  async function conversion(code,owner,type){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=appIdentity(a,owner,type);await appJWT({...id,pem:a.pem},clock());return {...id,pem:a.pem}}
  async function inspect(app){const jwt=await appJWT(app,clock()),a=appIdentity(await api('/app',{jwt}),app.owner,app.type);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug)fail('GitHub App identity changed',409);return jwt}
+ async function recover(id,owner,type,pem){const jwt=await appJWT({id,pem},clock()),a=appIdentity(await api('/app',{jwt}),owner,type);if(a.id!==id)fail('GitHub App identity changed',409);return {...a,pem}}
+ async function verifyApp(app){await inspect(app)}
  function installation(v,app){if(!providerId(v?.id)||v.app_id!==app.id||v.account?.id!==app.ownerId||v.account?.login?.toLowerCase()!==app.owner||v.account?.type!==app.type||v.suspended_at||!exactReadPermissions(v.permissions)||!['all','selected'].includes(v.repository_selection))fail('GitHub installation owner, status or permissions do not match',409);return {id:v.id,selection:v.repository_selection}}
  async function verifyInstall(app,id){if(!providerId(id))fail('Invalid installation identity',400);const jwt=await inspect(app);return installation(await api('/app/installations/'+id,{jwt}),app)}
  async function verifyAccountInstall(app){const jwt=await inspect(app);return installation(await api('/'+(app.type==='Organization'?'orgs':'users')+'/'+app.owner+'/installation',{jwt}),app)}
@@ -61,5 +71,5 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   if(typeof r.token!=='string'||r.token.length<20||r.token.length>8192||!/^ghs_[A-Za-z0-9_.-]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
   return {token:r.token,expires};
  }
- return {conversion,verifyInstall,verifyAccountInstall,token};
+ return {conversion,verifyApp,recover,verifyInstall,verifyAccountInstall,token};
 }

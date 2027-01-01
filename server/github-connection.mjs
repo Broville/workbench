@@ -59,10 +59,10 @@ export function createConfiguredCoordinationReader({db,env={},fetcher=globalThis
   }
  };
 }
-async function readBody(request){
+async function readBody(request,max=4096){
  if(!request.headers.get('content-type')?.startsWith('application/json'))fail('Expected JSON',415);
  const r=request.body?.getReader();if(!r)fail('Missing JSON');let n=0,parts=[];
- for(;;){const {done,value}=await r.read();if(done)break;n+=value.length;if(n>4096){await r.cancel();fail('Request too large',413)}parts.push(value)}
+ for(;;){const {done,value}=await r.read();if(done)break;n+=value.length;if(n>max){await r.cancel();fail('Request too large',413)}parts.push(value)}
  const bytes=new Uint8Array(n);let at=0;for(const part of parts){bytes.set(part,at);at+=part.length}try{return JSON.parse(dec.decode(bytes))}catch{fail('Invalid JSON')}
 }
 function requireOwner(request,human,{callback=false}={}){
@@ -73,6 +73,22 @@ function validHashState(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.tes
 async function getFlow(db,human,state,phase,clock){if(!validHashState(state))fail('Invalid GitHub authorization state',403);const hash=await sha256(state),r=await flow(db,hash);if(!r||r.human_id!==human.id||r.phase!==phase||r.expires_at<=clock())fail('GitHub authorization expired, already used, or outside this owner',409);return {hash,r}}
 async function claimFlow(db,hash,phase,next){const a=await stmt(db,'UPDATE workbench_github_connection_flows SET phase=? WHERE state_hash=? AND phase=?',next,hash,phase).run();if(a.meta.changes!==1)fail('GitHub authorization already used',409)}
 function appManage(app){return 'https://github.com/apps/'+app.slug+'/installations/new'}
+async function activate(db,k,hash,r,app,inst,clock){
+ const {setupState,...credential}=app;
+ await claimFlow(db,hash,'install','activating');
+ const version=r.prior_version+1,cipher=await seal(k,label(r.owner_login,version),{...credential,installationId:inst.id}),at=new Date(clock()).toISOString();
+ const q=r.prior_version===0?await stmt(db,"INSERT OR IGNORE INTO workbench_github_connections VALUES(?,?,?,?,?,?,?,?)",r.owner_login,version,r.account_type,inst.id,inst.selection,cipher,'Connected',at).run():await stmt(db,"UPDATE workbench_github_connections SET version=?,account_type=?,installation_id=?,selection=?,cipher=?,status='Connected',verified_at=? WHERE owner_login=? AND version=?",version,r.account_type,inst.id,inst.selection,cipher,at,r.owner_login,r.prior_version).run();
+ if(q.meta.changes!==1)fail('Connection changed during setup; current connection retained',409);
+ await stmt(db,"UPDATE workbench_github_connection_flows SET phase='complete',cipher=NULL WHERE state_hash=? AND phase='activating'",hash).run();cache(db).clear();
+ // Supersede only unsuccessful empty flows for this same authenticated owner
+ // and account. Keep history; never erase a protected pending/active App.
+ await stmt(db,"UPDATE workbench_github_connection_flows SET phase='recovered' WHERE human_id=? AND owner_login=? AND account_type=? AND phase IN ('converting','recovery') AND cipher IS NULL",r.human_id,r.owner_login,r.account_type).run();
+}
+async function verifyPendingApp(db,k,hash,r,provider){
+ const app=await open(k,flowLabel(hash),r.cipher);
+ if(r.phase==='verify_app'){await provider.verifyApp(app);await claimFlow(db,hash,'verify_app','install')}
+ return app;
+}
 export async function githubConnectionRoute(request,db,{env={},human,preview=false,clock=()=>Date.now(),provider=createAppProvider({clock})}={}){
  try{
   const u=new URL(request.url),path=u.pathname.slice('/api/github-connection'.length),callback=['/manifest-callback','/installation-callback'].includes(path);
@@ -80,8 +96,13 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
   await schema(db);const k=await key(env),origin=originFor(env,u);
   if(path===''&&request.method==='GET'){
    const rs=(await stmt(db,"SELECT owner_login,version,account_type,selection,status,verified_at FROM workbench_github_connections WHERE status!='Disconnected' ORDER BY owner_login").all()).results||[];
-   const pending=(await stmt(db,"SELECT state_hash,owner_login,account_type FROM workbench_github_connection_flows WHERE human_id=? AND phase='install' AND expires_at>?",human.id,clock()).all()).results||[];
-   return json({available:!!k&&!!origin,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:pending.map(r=>({id:r.state_hash,account:r.owner_login,type:r.account_type,status:'Setup Needed'})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+   const pending=(await stmt(db,"SELECT state_hash,owner_login,account_type,phase,cipher FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('install','verify_app') AND expires_at>?",human.id,clock()).all()).results||[];
+   const recovery=(await stmt(db,"SELECT DISTINCT owner_login,account_type FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('converting','recovery') AND cipher IS NULL ORDER BY owner_login,account_type LIMIT 8",human.id).all()).results||[];
+   const waiting=[];for(const r of pending){const summary={id:r.state_hash,account:r.owner_login,type:r.account_type,status:r.phase==='verify_app'?'Verify App':'Setup Needed'};
+    if(k&&r.phase==='install')try{const app=await open(k,flowLabel(r.state_hash),r.cipher);summary.installUrl=appManage(app)+(validHashState(app.setupState)?'?state='+app.setupState:'')}catch{}
+    waiting.push(summary);
+   }
+   return json({available:!!k&&!!origin,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
   }
   if(!k||!origin)fail('GitHub Connection setup is unavailable on this installation',503);
   if(path==='/begin'&&request.method==='POST'){
@@ -89,7 +110,7 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    const account=b.account.toLowerCase(),prior=await row(db,account),state=randomState(),hash=await sha256(state);
    // Bounded pending state. Expired flow secret ciphertext is removed only from the transient setup table.
    await stmt(db,'DELETE FROM workbench_github_connection_flows WHERE expires_at<=?',clock()).run();
-   const pending=await stmt(db,"SELECT count(*) AS count FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('manifest','converting','install','activating')",human.id).first();
+   const pending=await stmt(db,"SELECT count(*) AS count FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('manifest','converting','verify_app','install','activating')",human.id).first();
    if(pending.count>=8)fail('Finish or wait for an existing GitHub setup before starting another',429);
    await stmt(db,'INSERT INTO workbench_github_connection_flows VALUES(?,?,?,?,?,?,?,NULL)',hash,human.id,account,b.type,prior?.version??0,'manifest',clock()+3600000).run();
    const manifest={url:origin,description:'Read-only independent Workbench repository verification',public:false,hook_attributes:{url:origin+'/api/github-connection/unused-hook',active:false},redirect_url:origin+'/api/github-connection/manifest-callback',setup_url:origin+'/api/github-connection/installation-callback',setup_on_update:false,request_oauth_on_install:false,default_events:[],default_permissions:githubPermissions};
@@ -97,9 +118,33 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
   }
   if(path==='/manifest-callback'&&request.method==='GET'){
    const {hash,r}=await getFlow(db,human,u.searchParams.get('state'),'manifest',clock);await claimFlow(db,hash,'manifest','converting');
-   const app=await provider.conversion(u.searchParams.get('code'),r.owner_login,r.account_type),cipher=await seal(k,flowLabel(hash),app);
-   const a=await stmt(db,"UPDATE workbench_github_connection_flows SET phase='install',cipher=?,expires_at=? WHERE state_hash=? AND phase='converting'",cipher,clock()+7*86400000,hash).run();if(a.meta.changes!==1)fail('GitHub setup changed',409);
+   let app;
+   try{
+    app=await provider.conversion(u.searchParams.get('code'),r.owner_login,r.account_type);
+    // The manifest exchange is a one-use POST. Persist only protected exact
+    // response material before the additional signed verification can fail.
+    const cipher=await seal(k,flowLabel(hash),{...app,setupState:u.searchParams.get('state')});
+    const a=await stmt(db,"UPDATE workbench_github_connection_flows SET phase='verify_app',cipher=?,expires_at=? WHERE state_hash=? AND phase='converting'",cipher,clock()+7*86400000,hash).run();if(a.meta.changes!==1)fail('GitHub setup changed',409);
+   }catch{
+    await stmt(db,"UPDATE workbench_github_connection_flows SET phase='recovery' WHERE state_hash=? AND phase='converting' AND cipher IS NULL",hash).run();
+    return redirect('/github-connection.html?setup=recovery');
+   }
+   try{await provider.verifyApp(app);await claimFlow(db,hash,'verify_app','install')}
+   catch{return redirect('/github-connection.html?setup=verify')}
    return redirect(appManage(app)+'?state='+u.searchParams.get('state'));
+  }
+  if(path==='/recover'&&request.method==='POST'){
+   // Exceptional existing-App recovery: owner uploads a bounded official PEM
+   // file; only the exact signed App/owner/permissions is accepted. This
+   // path never creates Apps or installations, and never writes provider data.
+   const b=await readBody(request,24000);if(!exact(b,['account','type','appId','pem'])||!accountName(b.account)||!['Organization','User'].includes(b.type)||!providerId(b.appId)||typeof b.pem!=='string'||b.pem.length>16000)fail('Choose the existing GitHub App and its private key file');
+   const account=b.account.toLowerCase(),app=await provider.recover(b.appId,account,b.type,b.pem),prior=await row(db,account),state=randomState(),hash=await sha256(state);
+   const pending=(await stmt(db,"SELECT count(*) AS count FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('verify_app','install','activating') AND expires_at>?",human.id,clock()).first()).count;
+   if(pending>=8)fail('Finish or wait for an existing GitHub setup before starting another',429);
+   const cipher=await seal(k,flowLabel(hash),{...app,setupState:state}),r={human_id:human.id,owner_login:account,account_type:b.type,prior_version:prior?.version??0};
+   await stmt(db,"INSERT INTO workbench_github_connection_flows VALUES(?,?,?,?,?,'install',?,?)",hash,r.human_id,account,b.type,r.prior_version,clock()+7*86400000,cipher).run();
+   let inst;try{inst=await provider.verifyAccountInstall(app)}catch{return json({status:'Setup Needed',id:hash,installUrl:appManage(app)+'?state='+state})}
+   await activate(db,k,hash,r,app,inst,clock);return json({status:'Connected'});
   }
   if(path==='/installation-callback'&&request.method==='GET'||path==='/finish'&&request.method==='POST'){
    let hash,r,id,app,inst;const fromCallback=path==='/installation-callback';
@@ -111,17 +156,13 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
     if(!providerId(id)||String(id)!==u.searchParams.get('installation_id')||u.searchParams.get('setup_action')!=='install')fail('Exact GitHub installation confirmation required',409);
    }else{
     const b=await readBody(request);if(!exact(b,['id'])||typeof b.id!=='string'||! /^[a-f0-9]{64}$/.test(b.id))fail('Exact pending connection required');
-    hash=b.id;r=await flow(db,hash);if(!r||r.human_id!==human.id||r.phase!=='install'||r.expires_at<=clock())fail('Pending connection unavailable',409);
+    hash=b.id;r=await flow(db,hash);if(!r||r.human_id!==human.id||!['install','verify_app'].includes(r.phase)||r.expires_at<=clock())fail('Pending connection unavailable',409);
    }
-   app=await open(k,flowLabel(hash),r.cipher);
+   app=await verifyPendingApp(db,k,hash,r,provider);
    inst=fromCallback?await provider.verifyInstall(app,id):await provider.verifyAccountInstall(app);if(fromCallback&&inst.id!==id)fail('GitHub installation identity changed',409);id=inst.id;
    // Claim only after actual provider proof, so a pending organization approval
    // can be completed later without consuming or replacing a live credential.
-   await claimFlow(db,hash,'install','activating');
-   const version=r.prior_version+1,cipher=await seal(k,label(r.owner_login,version),{...app,installationId:id}),at=new Date(clock()).toISOString();
-   const q=r.prior_version===0?await stmt(db,"INSERT OR IGNORE INTO workbench_github_connections VALUES(?,?,?,?,?,?,?,?)",r.owner_login,version,r.account_type,id,inst.selection,cipher,'Connected',at).run():await stmt(db,"UPDATE workbench_github_connections SET version=?,account_type=?,installation_id=?,selection=?,cipher=?,status='Connected',verified_at=? WHERE owner_login=? AND version=?",version,r.account_type,id,inst.selection,cipher,at,r.owner_login,r.prior_version).run();
-   if(q.meta.changes!==1)fail('Connection changed during setup; current connection retained',409);
-   await stmt(db,"UPDATE workbench_github_connection_flows SET phase='complete',cipher=NULL WHERE state_hash=? AND phase='activating'",hash).run();cache(db).clear();
+   await activate(db,k,hash,r,app,inst,clock);
    return fromCallback?redirect('/github-connection.html'):json({status:'Connected'});
   }
   if(['/renew','/disconnect'].includes(path)&&request.method==='POST'){
