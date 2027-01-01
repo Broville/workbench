@@ -43,7 +43,7 @@ try{
   const child=spawn(process.execPath,['server/local.mjs','--data',file,'--port',String(port)],{stdio:['ignore','pipe','pipe']});
   await new Promise((r,j)=>{const t=setTimeout(()=>j(Error('fixture startup')),10000);child.stdout.once('data',()=>{clearTimeout(t);r()});child.stderr.on('data',v=>process.stderr.write(v));child.once('exit',c=>j(Error('Fixture exit '+c)))});
   const page=await browser.newPage({viewport:{width,height},isMobile:name.startsWith('phone'),hasTouch:name!=='desktop'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const base='http://127.0.0.1:'+port,gear=page.locator('#settings-desktop:visible,#settings-mobile:visible').first(),layer=page.locator('#detail-layer');
+  const base='http://127.0.0.1:'+port,gear=page.locator('#settings-mobile:visible').first(),layer=page.locator('#detail-layer');
   try{
    await page.goto(base+'/#issues');await page.getByRole('heading',{name:'Issue Library',exact:true}).waitFor();await page.getByLabel('Issue Project',{exact:true}).selectOption(pid);
    await page.getByText('Repository duplicate check required before draft review.',{exact:true}).waitFor();
