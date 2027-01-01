@@ -27,7 +27,7 @@ const icons = {
 const routes = [{id:'manager',name:'Manager’s Office',mobile:'Manager'}, {id:'today',name:'Command Deck',mobile:'Command Deck'},{id:'projects',name:'Projects',mobile:'Projects'},{id:'issues',name:'Issue Library',mobile:'Issues'},{id:'reviews',name:'Review Studio',mobile:'Review'},{id:'workshops',name:'Workshop',mobile:'Workshop'},{id:'activity',name:'Activity',mobile:'Activity'}];
 const states = ['queued','running','waiting','blocked','verified','paused'];
 const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
-let legacyCapture=false,showArchivedNotes=false,managerSection='today';
+let legacyCapture=false,showArchivedNotes=false,managerSection='today',managerPatchProject='all';
 let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', selectedHistory = '', selectedWorkshop = '', detailRoute = null, requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
 const drafts = new Map();
 const draftStorageKey=k=>'workbench.session.draft.'+k;
@@ -106,7 +106,7 @@ function nav(){
   document.body.classList.toggle('manager-mode',current==='manager');
   $('manager-entry-mobile').setAttribute('aria-pressed',String(current==='manager'));
   if(current==='manager'){
-    const views=[['today','Today','today'],['roadmap','Roadmap','issues'],['decisions','Decisions','reviews'],['completed','Completed','activity']];
+    const views=[['today','Today','today'],['roadmap','Roadmap','issues'],['decisions','Decisions','reviews'],['completed','Completed','activity'],['patchNotes','Patch Notes','activity']];
     syncChildren(container,views.map(([key,name,glyph])=>el('button',{type:'button',class:'nav-item','aria-label':name,title:name,'aria-current':managerSection===key?'page':undefined,onClick:()=>{managerSection=key;render();window.scrollTo(0,0)}},navigationGlyph(glyph),el('span',{class:'nav-label',text:name}))));
     return;
   }
@@ -693,7 +693,7 @@ function syncChildren(container,next){
  }
  for(const old of existing)if(!used.has(old)&&old.parentNode===container)old.remove();
 }
-function manager(){return managerOfficeView(managerOffice(data,{connected:online}),{el,head,section,empty,link,routeHref,view:managerSection});}
+function manager(){return managerOfficeView(managerOffice(data,{connected:online,includePatchNotes:managerSection==='patchNotes'}),{el,head,section,empty,link,routeHref,view:managerSection,selectedProject:managerPatchProject,onProjectChange:value=>{managerPatchProject=value;render();document.querySelector('.patch-notes-filter select')?.focus({preventScroll:true});}});}
 function render({quiet=false}={}){
   nav(); connection();const main=$('main');main.setAttribute('aria-busy','false');
   if(!data){main.replaceChildren(el('div',{class:'error-panel'},el('h1',{text:'Workbench is unavailable.'}),el('p',{text:problem||'Connecting to the workspace.'}),button('Try again',()=>load(),{kind:'primary',symbol:'refresh'})));return;}

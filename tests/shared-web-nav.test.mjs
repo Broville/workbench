@@ -17,7 +17,7 @@ test('shared layout uses available width and fixed safe-area bottom navigation o
  assert.match(css,/\.shell\s*\{[^}]*display:block/);
  assert.match(css,/\.mobile-nav\s*\{[^}]*position:fixed[^}]*bottom:0[^}]*safe-area-inset-bottom/);
  assert.match(css,/main\s*\{[^}]*max-width:none[^}]*padding-bottom:[^}]*safe-area-inset-bottom/);
- assert.match(css,/body\.manager-mode #mobile-nav\s*\{[^}]*repeat\(4,minmax\(0,1fr\)\)/);
+ assert.match(css,/body\.manager-mode #mobile-nav\s*\{[^}]*repeat\(5,minmax\(0,1fr\)\)/);
 });
 test('single nav rendering and common accessible controls preserve routes, Manager, accent and in-place detail',()=>{
  assert.doesNotMatch(app,/desktop-nav|manager-entry-desktop|settings-desktop|sidebar-connection|\$\('accent'\)/);
