@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,existsSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import path from 'node:path';import {execFileSync,spawn} from 'node:child_process';import {createHash} from 'node:crypto';
+const H=x=>createHash('sha256').update(x).digest('hex');
+test('two isolated processes genuinely race one real Git provider ref from the same parent; one exact append wins',async()=>{
+ const d=mkdtempSync(path.join(tmpdir(),'wb-cas-race-')),remote=path.join(d,'provider.git');const env={...process.env,GIT_AUTHOR_NAME:'Synthetic',GIT_AUTHOR_EMAIL:'synthetic@example.invalid',GIT_COMMITTER_NAME:'Synthetic',GIT_COMMITTER_EMAIL:'synthetic@example.invalid'};
+ const g=(...args)=>execFileSync('git',args,{encoding:'utf8',env,input:''}).trim();let children=[];
+ try{
+  g('init','--bare','--quiet',remote);const tree=g('--git-dir',remote,'mktree'),main=g('--git-dir',remote,'commit-tree',tree,'-m','Synthetic');g('--git-dir',remote,'update-ref','refs/heads/main',main);
+  const code="import {createGitCoordinator} from "+JSON.stringify(new URL('../server/repository-coordinator.mjs',import.meta.url).href)+";import {writeFileSync,existsSync} from 'node:fs';const [d,r,main,a,t,run]=process.argv.slice(1);const c=createGitCoordinator({repositoryId:'1234',remote:r,workspace:d+'/'+a,allowLocalTest:true,clock:()=> '2027-01-01T00:00:00.000Z'});const p=c.prepare({op:'work.claim',teamId:t,runId:run,seq:1,main,paths:['core'],issueIds:['5001']});writeFileSync(d+'/ready-'+a,'1');while(!existsSync(d+'/go'))await new Promise(r=>setTimeout(r,5));console.log(JSON.stringify({parent:p.parent,result:c.publish(p)}));";
+  const start=name=>new Promise((resolve,reject)=>{const c=spawn(process.execPath,['--input-type=module','-e',code,d,remote,main,name,H(name),H(name+':run')],{env,stdio:['ignore','pipe','pipe']});children.push(c);let o='',e='';c.stdout.on('data',x=>o+=x);c.stderr.on('data',x=>e+=x);c.on('exit',n=>n===0?resolve(JSON.parse(o)):reject(Error(e||'child failed '+n)))});
+  const results=[start('alpha'),start('beta')];for(let i=0;(!existsSync(path.join(d,'ready-alpha'))||!existsSync(path.join(d,'ready-beta')))&&i<500;i++)await new Promise(r=>setTimeout(r,10));assert(existsSync(path.join(d,'ready-alpha'))&&existsSync(path.join(d,'ready-beta')));writeFileSync(path.join(d,'go'),'1');
+  const rows=await Promise.all(results);assert(rows.every(x=>x.parent===null));assert.equal(rows.filter(x=>x.result.accepted).length,1);assert.equal(rows.filter(x=>x.result.conflict).length,1);const winner=rows.find(x=>x.result.accepted);assert.equal(g('--git-dir',remote,'rev-parse','refs/heads/workbench-coordination/v1'),winner.result.head);assert.equal(winner.result.state.work.length,1);
+ }finally{for(const c of children)if(c.exitCode===null)c.kill();rmSync(d,{recursive:true,force:true})}
+});
