@@ -16,7 +16,7 @@ const human={id:'owner:fixture'},env={WORKBENCH_GITHUB_CONNECTION_KEY:b64url(new
 const project=(owner='alpha',repo='fixture',id='1234')=>({id:'project-1',name:'Synthetic',status:'active',identity:{provider:'github',externalId:id},sourceUrl:'https://github.com/'+owner+'/'+repo});
 const j=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json',...headers}});
 const request=(p,body,headers={})=>new Request(base+p,{method:body===undefined?'GET':'POST',headers:{...body===undefined?{}:{origin:base,'content-type':'application/json'},...headers},...body===undefined?{}:{body:JSON.stringify(body)}});
-function fixture(){
+function fixture({shared=false}={}){
  const db=new LocalDatabase(':memory:'),apps=new Map([['alpha',app()],['beta',app('beta',12)]]);let t=time,pendingBeta=true,denyAlpha=false,failRead=null,failAppRead=null,calls=[],tokenNumber=0;
  const state=transitionCoordination(emptyCoordination('1234'),{teamId:H('workbench-team-v1:team:project-1'),runId:H('workbench-run-v1:run-1'),seq:1,op:'work.claim',main,issueIds:['5001'],paths:['core']},{main,now,hash:H}).state;
  const records=repoID=>{const v=repoID==='1234'?state:emptyCoordination(repoID),raw=Buffer.from(JSON.stringify(v)),blob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');return {v,raw,blob}};
@@ -31,12 +31,17 @@ function fixture(){
    const data=JSON.parse(Buffer.from(bits[1],'base64url'));const a=[...apps.values()].find(a=>String(a.id)===data.iss);assert.ok(a);
    if(path==='/app'){if(failAppRead){const status=failAppRead;failAppRead=null;return j({},status)}return j(a);}
    if(path.endsWith('/access_tokens')){assert.equal(method,'POST');assert.deepEqual(JSON.parse(init.body).permissions,githubPermissions);assert.equal(JSON.parse(init.body).repository_ids.length,1);const id=JSON.parse(init.body).repository_ids[0];tokenNumber++;return j({token:'ghs_fixture_token_'+String(tokenNumber).padStart(16,'0')+(tokenNumber%2===0?'.'+('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_-'.repeat(20))+'.fictional_signature':''),expires_at:new Date(t+3600000).toISOString(),permissions:githubPermissions,repositories:[{id}]},201)}
+   if(shared&&a.id===11){
+    const m=path.match(/^\/(?:orgs|users)\/([^/]+)\/installation$|^\/repos\/([^/]+)\/[^/]+\/installation$/),target=m?.[1]||m?.[2]||({'/app/installations/211':'alpha','/app/installations/212':'beta','/app/installations/213':'gamma'})[path];
+    if(target==='beta'&&pendingBeta||target==='alpha'&&denyAlpha||!['alpha','beta','gamma'].includes(target))return j({},404);
+    if(target!=='alpha')return j({...inst(a,target==='beta'?'selected':'all'),id:target==='beta'?212:213,account:{login:target,id:target==='beta'?112:113,type:'Organization'}});
+   }
    if(a.owner.login==='beta'&&pendingBeta||a.owner.login==='alpha'&&denyAlpha)return j({},404);
    return j(inst(a,a.owner.login==='alpha'?'all':'selected'));
   }
   const m=path.match(/^\/repos\/([^/]+)\/([^/]+)(.*)$/);assert.ok(m);const [,owner,repo,suffix]=m;
   const id=repo==='future'?'2345':owner==='public'?'3456':'1234';lastRepo=id;
-  if(owner==='alpha')assert.ok(auth?.startsWith('Bearer ghs_fixture_token_'),'configured repo must never downgrade');
+  if(owner==='alpha'||shared&&['beta','gamma'].includes(owner))assert.ok(auth?.startsWith('Bearer ghs_fixture_token_'),'configured repo must never downgrade');
   if(owner==='public')assert.ok(auth===null||auth==='Bearer legacy-fictional','legacy explicit auth or anonymous');
   if(failRead&&failRead.path===suffix){const x=failRead;failRead=null;return j({},x.status,x.headers??{})}
   const {raw,blob}=records(id);if(!suffix)return j({id:Number(id)});
@@ -188,5 +193,59 @@ test('personal account recovery authenticates the exact User App and only its pe
   const v=await f.route('/recover',{account:'person',type:'User',appId:13,pem});assert.equal(v.status,200,await v.clone().text());assert.equal((await v.json()).status,'Connected');
   const summary=(await(await f.route('')).json()).connections[0];assert.deepEqual([summary.account,summary.type,summary.status],['person','User','Connected']);
   assert.ok(f.calls.some(x=>x.path==='/users/person/installation'&&x.authenticated));assert.ok(!f.calls.some(x=>x.path==='/orgs/person/installation'||x.path.startsWith('/app-manifests/')));
+ }finally{f.db.close()}
+});
+
+test('single existing App explicitly enabled: same encrypted registration, distinct org installations, no new PEM or manifest and no foreign consent',async()=>{
+ const f=fixture({shared:true});try{
+  await f.connect('alpha');
+  const old=f.db.sqlite.prepare('select cipher from workbench_github_connections where owner_login=?').get('alpha').cipher;
+  assert.equal((await f.route('/enable-shared',{account:'alpha',version:1},null)).status,403);
+  assert.equal((await f.route('/enable-shared',{account:'alpha',version:1})).status,200);
+  assert.equal(f.db.sqlite.prepare('select cipher from workbench_github_connections where owner_login=?').get('alpha').cipher,old);
+  f.mutateApp('alpha',{...app(),public:true});
+  let status=await(await f.route('')).json();assert.equal(status.sharedApp.account,'alpha');assert.equal(status.sharedApp.appId,11);
+  const beta=await f.route('/add-account',{account:'beta',type:'Organization'});assert.equal(beta.status,200);const b=await beta.json();assert.match(b.installUrl,/^https:\/\/github.com\/apps\/fixture-alpha\/installations\/new\?state=/);assert.doesNotMatch(JSON.stringify(b),/PRIVATE KEY|fixture_token/);
+  const state=new URL(b.installUrl).searchParams.get('state');assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=213&state='+state,undefined,{id:'other'})).status,409);assert.equal((await f.route('/installation-callback?setup_action=install&installation_id=213&state='+state)).status,409);
+  assert.equal((await f.route('/installation-callback?setup_action=request&state='+state)).status,303);
+  status=await(await f.route('')).json();assert.equal(status.connections.length,1);assert.equal(status.pending[0].account,'beta');
+  assert.equal((await f.route('/finish',{id:status.pending[0].id})).status,503);
+  f.allowBeta();assert.equal((await f.route('/finish',{id:status.pending[0].id})).status,200);
+  assert.equal((await f.route('/finish',{id:status.pending[0].id})).status,409);
+  const gamma=await(await f.route('/add-account',{account:'gamma',type:'Organization'})).json();assert.deepEqual(gamma,{status:'Connected'});
+  status=await(await f.route('')).json();assert.deepEqual(status.connections.map(x=>[x.account,x.access]),[['alpha','All Repositories'],['beta','Selected Repositories'],['gamma','All Repositories']]);
+  const reader=f.reader();await reader(project('alpha'));await reader(project('beta'));await reader(project('gamma','future','2345'));await reader(project('public','repo','3456'));
+  assert.equal(f.calls.filter(c=>c.path.startsWith('/app-manifests/')).length,1);
+  assert.deepEqual(f.calls.filter(c=>c.path.endsWith('/access_tokens')).map(c=>c.path),['/app/installations/211/access_tokens','/app/installations/212/access_tokens','/app/installations/213/access_tokens']);
+  assert.equal((await f.route('/disconnect',{account:'alpha',version:1})).status,200);
+  await reader(project('gamma'));assert.equal((await f.route('/forget-shared',{})).status,409);
+  assert.equal((await f.route('/disconnect',{account:'beta',version:1})).status,200);
+  assert.equal((await(await f.route('')).json()).connections.length,1);
+  assert.equal((await f.route('/disconnect',{account:'gamma',version:1})).status,200);
+  assert.equal((await f.route('/forget-shared',{})).status,200);
+  assert.equal((await(await f.route('')).json()).sharedApp,null);
+ }finally{f.db.close()}
+});
+
+test('shared opt-in and account additions reject stale or overprivileged App, wrong target and agent; preview never writes',async()=>{
+ const f=fixture({shared:true});try{
+  await f.connect('alpha');
+  assert.equal((await f.route('/enable-shared',{account:'alpha',version:9})).status,409);
+  assert.equal((await f.route('/enable-shared',{account:'alpha',version:1},human,{authorization:'Bearer fictional'})).status,403);
+  assert.equal((await f.route('/add-account',{account:'beta',type:'Organization'})).status,409);
+  assert.equal((await f.route('/enable-shared',{account:'alpha',version:1})).status,200);
+  f.mutateApp('alpha',{...app(),public:true,permissions:{...githubPermissions,contents:'write'}});
+  assert.equal((await f.route('/add-account',{account:'beta',type:'Organization'})).status,409);
+  assert.equal(f.db.sqlite.prepare('select count(*) count from workbench_github_connection_flows').get().count,1);
+  f.mutateApp('alpha',{...app(),public:true});
+  assert.equal((await f.route('/add-account',{account:'beta',type:'Organization'},human,{origin:'https://evil.test'})).status,403);
+  assert.equal((await f.route('/begin',{account:'beta',type:'Organization'})).status,409);
+  assert.equal((await f.route('/recover',{account:'beta',type:'Organization',appId:12,pem})).status,409);
+  const reader=f.reader();await reader(project());f.advance(3600000);
+  f.mutateApp('alpha',{...app(),public:true,owner:{...app().owner,id:999}});
+  await assert.rejects(reader(project()),/identity changed/);assert.equal((await(await f.route('')).json()).connections[0].status,'Access Missing');
+  const preview=createWorker({verify:()=>true,githubConnectionPreview:true,githubConnectionProvider:f.provider});
+  for(const [route,body] of [['enable-shared',{account:'alpha',version:1}],['add-account',{account:'beta',type:'Organization'}],['forget-shared',{}]])assert.equal((await preview.fetch(request('/api/github-connection/'+route,body),{DB:f.db,...env})).status,403);
+  assert.equal((await f.route('/forget-shared',{})).status,409);
  }finally{f.db.close()}
 });

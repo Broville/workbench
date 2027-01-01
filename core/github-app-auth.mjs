@@ -51,21 +51,22 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
  // GitHub's REST integration response schema does not declare public, and
  // slug is optional. Never treat omission as a different owner or permission
  // grant: independently authenticate the App and require its own installation.
- function appIdentity(a,owner,type){
+ function appIdentity(a,owner,type,allowPublic=false){
   let canonical=null;if(typeof a?.html_url==='string'){try{const u=new URL(a.html_url),m=u.pathname.match(/^\/apps\/([a-z0-9-]{1,100})$/);if(u.origin==='https://github.com'&&!u.username&&!u.password&&!u.search&&!u.hash&&m)canonical=m[1]}catch{}}
   const slug=a?.slug===undefined?canonical:a.slug;
-  if(!providerId(a?.id)||!accountName(a.owner?.login)||a.owner.login.toLowerCase()!==owner||a.owner.type!==type||!providerId(a.owner.id)||!exactReadPermissions(a.permissions)||!Array.isArray(a.events)||a.events.length||Object.hasOwn(a,'public')&&a.public!==false||typeof slug!=='string'||! /^[a-z0-9-]{1,100}$/.test(slug)||a.html_url!==undefined&&canonical!==slug)fail('GitHub App owner or read-only permissions do not match the requested connection',409);
+  if(!providerId(a?.id)||!accountName(a.owner?.login)||a.owner.login.toLowerCase()!==owner||a.owner.type!==type||!providerId(a.owner.id)||!exactReadPermissions(a.permissions)||!Array.isArray(a.events)||a.events.length||Object.hasOwn(a,'public')&&a.public!==false&&!(allowPublic&&a.public===true)||typeof slug!=='string'||! /^[a-z0-9-]{1,100}$/.test(slug)||a.html_url!==undefined&&canonical!==slug)fail('GitHub App owner or read-only permissions do not match the requested connection',409);
   return {id:a.id,owner,ownerId:a.owner.id,type,slug};
  }
  async function conversion(code,owner,type){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=appIdentity(a,owner,type);await appJWT({...id,pem:a.pem},clock());return {...id,pem:a.pem}}
- async function inspect(app){const jwt=await appJWT(app,clock()),a=appIdentity(await api('/app',{jwt}),app.owner,app.type);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug)fail('GitHub App identity changed',409);return jwt}
+ async function inspect(app){const jwt=await appJWT(app,clock()),a=appIdentity(await api('/app',{jwt}),app.owner,app.type,app.shared===true);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug)fail('GitHub App identity changed',409);return jwt}
  async function recover(id,owner,type,pem){const jwt=await appJWT({id,pem},clock()),a=appIdentity(await api('/app',{jwt}),owner,type);if(a.id!==id)fail('GitHub App identity changed',409);return {...a,pem}}
  async function verifyApp(app){await inspect(app)}
- function installation(v,app){if(!providerId(v?.id)||v.app_id!==app.id||v.account?.id!==app.ownerId||v.account?.login?.toLowerCase()!==app.owner||v.account?.type!==app.type||v.suspended_at||!exactReadPermissions(v.permissions)||!['all','selected'].includes(v.repository_selection))fail('GitHub installation owner, status or permissions do not match',409);return {id:v.id,selection:v.repository_selection}}
+ function targetAccount(app){return app.shared===true&&app.installationAccount?app.installationAccount:{login:app.owner,id:app.ownerId,type:app.type}}
+ function installation(v,app){const target=targetAccount(app);if(!providerId(v?.id)||v.app_id!==app.id||!providerId(v.account?.id)||target.id!==undefined&&v.account.id!==target.id||v.account.login?.toLowerCase()!==target.login||v.account.type!==target.type||v.target_id!==undefined&&v.target_id!==v.account.id||v.target_type!==undefined&&v.target_type!==target.type||v.suspended_at||!exactReadPermissions(v.permissions)||!['all','selected'].includes(v.repository_selection))fail('GitHub installation owner, status or permissions do not match',409);return {id:v.id,selection:v.repository_selection,accountId:v.account.id}}
  async function verifyInstall(app,id){if(!providerId(id))fail('Invalid installation identity',400);const jwt=await inspect(app);return installation(await api('/app/installations/'+id,{jwt}),app)}
- async function verifyAccountInstall(app){const jwt=await inspect(app);return installation(await api('/'+(app.type==='Organization'?'orgs':'users')+'/'+app.owner+'/installation',{jwt}),app)}
+ async function verifyAccountInstall(app){const jwt=await inspect(app),target=targetAccount(app);return installation(await api('/'+(target.type==='Organization'?'orgs':'users')+'/'+target.login+'/installation',{jwt}),app)}
  async function token(app,repo){
-  const jwt=await appJWT(app,clock()),v=installation(await api('/repos/'+repo.owner+'/'+repo.repo+'/installation',{jwt}),app);
+  if(repo.owner!==targetAccount(app).login)fail('Repository outside the connected GitHub installation',403);const jwt=app.shared===true?await inspect(app):await appJWT(app,clock()),v=installation(await api('/repos/'+repo.owner+'/'+repo.repo+'/installation',{jwt}),app);
   if(v.id!==app.installationId)fail('Repository outside the connected GitHub installation',403);
   const r=await api('/app/installations/'+v.id+'/access_tokens',{jwt,method:'POST',body:{repository_ids:[repo.id],permissions:allowed}}),expires=Date.parse(r.expires_at);
   if(typeof r.token!=='string'||r.token.length<20||r.token.length>8192||!/^ghs_[A-Za-z0-9_.-]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
