@@ -74,6 +74,9 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(!["GET","HEAD"].includes(request.method))return json({error:"Method not allowed"},405);
     const asset=await env.ASSETS.fetch(request), h=new Headers(asset.headers);
     for(const [k,v] of Object.entries(headers))h.set(k,v);
+    // The same-origin owner form must carry its real Origin (no-referrer
+    // causes browser navigation POST to send Origin:null). No outside referrer.
+    if(["/","/index.html","/github-connection.html"].includes(url.pathname))h.set("Referrer-Policy","same-origin");
     if(url.pathname==="/github-connection.html")h.set("Content-Security-Policy",headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com"));
     return new Response(asset.body,{status:asset.status,headers:h});
   }catch(e){return json({error:e instanceof APIError?e.message:"Internal error",...(e instanceof APIError?e.details:{})},e instanceof APIError?e.status:500);}

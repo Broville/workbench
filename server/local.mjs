@@ -62,7 +62,7 @@ const endpoint=http.createServer(async(req,res)=>{
     const human=localAuth?.human(req)??null;
     if(isRestManagement(u.pathname)||isRestResource(u.pathname)||githubConnectionPath(u.pathname)){
       await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
-      const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
+      let body;if(req.method==='POST'){if(u.pathname==='/api/github-connection/begin-guided-page'){let size=0,parts=[];for await(const part of req){size+=part.length;if(size>128)throw new APIError('Invalid App setup form',413);parts.push(part)}body=Buffer.concat(parts)}else body=JSON.stringify(await readJSON(req));}
       if(body!==undefined)rawHeaders.delete('content-length');
       const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
       const r=githubConnectionPath(u.pathname)?await githubConnectionRoute(request,store.db,{env:connectionEnv,human}):await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store,coordinationReader});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
@@ -95,7 +95,7 @@ const endpoint=http.createServer(async(req,res)=>{
     if(req.method!=="GET"&&req.method!=="HEAD")return respond(res,405,{error:"Method not allowed"});
     const file=path.resolve(root,"web","."+ (u.pathname==="/"?"/index.html":decodeURIComponent(u.pathname)));
     if(!file.startsWith(path.join(root,"web")+path.sep))return respond(res,403,{error:"Forbidden path"});
-    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext],u.pathname==="/github-connection.html"?{"Content-Security-Policy":headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com")}:{});}catch{return respond(res,404,{error:"Not found"});}
+    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext],["/","/index.html","/github-connection.html"].includes(u.pathname)?{"Referrer-Policy":"same-origin",...u.pathname==="/github-connection.html"?{"Content-Security-Policy":headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com")}:{}}:{});}catch{return respond(res,404,{error:"Not found"});}
   }catch(e){return respond(res,e instanceof APIError?e.status:500,{error:e instanceof APIError?e.message:"Internal error",...(e.details||{})});}
 });
 endpoint.listen(port,"127.0.0.1",()=>console.log("Workbench listening at http://127.0.0.1:"+port+" (local only)"));

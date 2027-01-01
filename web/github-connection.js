@@ -1,44 +1,80 @@
-const byId=id=>document.getElementById(id),message=text=>byId('github-status').textContent=text;
-const panel=byId('github-connections'),connect=byId('connect-github'),form=byId('github-connect-form'),recover=byId('recover-github'),recoverForm=byId('github-recover-form');
-let busy=false,sharedApp=null;
+const panelMarkup=`<p class="fineprint">One read-only GitHub App for the accounts and repositories you approve.</p><p id="github-status" role="status" class="row-meta">Loading…</p><div id="github-connections"></div><div class="github-actions"><button id="connect-github" class="primary" type="button" hidden>Connect GitHub</button><button id="recover-github" type="button" hidden>Use Existing GitHub App</button></div><form id="github-recover-form" class="github-form" hidden autocomplete="off"><h2>Use Existing App</h2><p class="fineprint">Choose the App ID and downloaded private key file. Workbench identifies the owner for you. The App can be installed across accounts; each account approves access.</p><label class="field">App ID <input name="appId" required inputmode="numeric" pattern="[1-9][0-9]{0,15}" placeholder="From GitHub App Settings"></label><label class="field">Private Key File <input name="privateKey" required type="file" accept=".pem,application/x-pem-file"></label><p id="github-import-error" class="form-feedback error" role="alert" hidden></p><div class="submit-row"><button class="primary" type="submit">Verify App</button><button id="github-recover-cancel" type="button">Cancel</button></div></form><p id="github-action-error" class="form-feedback error" role="alert" hidden></p><a class="text-button github-help" href="/field-guide/">Field Guide</a>`;
+export function mountGithubConnection(root,{onBack}={}){
+ root.classList.add('github-connection-panel');root.innerHTML=panelMarkup;
+ if(onBack){const b=document.createElement('button');b.type='button';b.className='text-button';b.textContent='Back To Settings';b.addEventListener('click',onBack);root.prepend(b)}
+const byId=id=>root.querySelector('#'+id),message=text=>byId('github-status').textContent=text;
+const panel=byId('github-connections'),connect=byId('connect-github'),recover=byId('recover-github'),form=byId('github-recover-form'),importError=byId('github-import-error'),actionError=byId('github-action-error');
+let busy=false,sharedApp=null,preview=false;
 const element=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
-const button=(text,fn)=>{const b=element('button',text,'button');b.type='button';b.addEventListener('click',fn);return b};
-async function request(path='',body){const preview=path===''&&new URLSearchParams(location.search).get('preview')==='shared'?'?preview=shared':'';const r=await fetch('/api/github-connection'+path+preview,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...body?{'Content-Type':'application/json'}:{}},...body?{body:JSON.stringify(body)}:{}});const v=await r.json().catch(()=>({}));if(!r.ok)throw new Error(v.error||'Connection Unavailable');return v}
-async function act(path,body){if(busy)return;busy=true;try{await request(path,body);await load()}catch(e){await load();message(e.message)}finally{busy=false}}
-const settingsLink=url=>{try{const u=new URL(url);if(u.origin!=='https://github.com'||u.username||u.password||u.search||u.hash||!/^\/(?:organizations\/[a-z0-9-]+\/)?settings\/apps\/[a-z0-9-]{1,100}$/.test(u.pathname))return null;const a=element('a','Open GitHub App Settings','button-link');a.href=u.href;return a}catch{return null}};
-const installLink=url=>{try{const u=new URL(url);if(u.origin!=='https://github.com'||u.username||u.password||u.hash||[...u.searchParams.keys()].some(k=>k!=='state')||u.searchParams.has('state')&&!/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state'))||!/^\/apps\/[a-z0-9-]{1,100}\/installations\/new$/.test(u.pathname))return null;const a=element('a','Open GitHub Installation','button-link');a.href=u.href;return a}catch{return null}};
-function openRecovery(account='',type='Organization'){form.hidden=true;recoverForm.hidden=false;recoverForm.elements.account.value=account;recoverForm.elements.type.value=type;recoverForm.elements.appId.focus()}
-function card(title,status,access,actions){const n=element('article',undefined,'api-access-card'),row=element('div',undefined,'api-access-buttons');n.append(element('h2',title),element('p',status+(access?' · '+access:'')));for(const a of actions)row.append(a);n.append(row);panel.append(n)}
-async function load(){try{const v=await request();sharedApp=v.sharedApp||null;panel.replaceChildren();connect.hidden=!v.available&&!v.preview;connect.textContent=sharedApp?'Add Account':'Connect GitHub';recover.hidden=connect.hidden||!!sharedApp;form.hidden=true;recoverForm.hidden=true;form.querySelector('button[type=submit]').disabled=!!v.preview;recoverForm.querySelector('button[type=submit]').disabled=!!v.preview;message(v.preview?(sharedApp?'One App · Staging Preview':'Setup Needed · Staging Preview'):v.available?(sharedApp?'One App · Manage Accounts':v.connections.length?'Manage Connections':'Setup Needed'):v.legacyConfigured?'Existing Connection Configured':'Setup Needed');
- if(sharedApp){
-  const actions=[],settings=settingsLink(sharedApp.settingsUrl);if(settings&&v.available)actions.push(settings);
-  if(v.available&&!v.connections.length&&!(v.pending||[]).length)actions.push(button('Forget Shared App',()=>{if(window.confirm('Forget the saved App registration? This does not uninstall it on GitHub.'))act('/forget-shared',{})}));
-  card('One GitHub App','Use the same App for multiple accounts','Make this App installable across accounts in GitHub settings once, then Add Account. Each account grants its own read-only access.',actions);
- }
- for(const c of v.connections){
-  const buttons=[button('Verify Connection',()=>act('/renew',{account:c.account,version:c.version})),button('Disconnect',()=>{if(window.confirm('Disconnect '+c.account+' from Workbench?'))act('/disconnect',{account:c.account,version:c.version})})];
-  if(!sharedApp&&c.status==='Connected'&&v.available)buttons.push(button('Use One App',()=>{if(window.confirm('Use this existing App across accounts? You will make it installable across accounts in GitHub settings and approve each account separately. No access is granted automatically.'))act('/enable-shared',{account:c.account,version:c.version})}));
-  card(c.account,c.status,c.access,v.available?buttons:[]);
- }
- for(const p of v.pending||[]){const a=installLink(p.installUrl);card(p.account,p.status,'Pending GitHub Authorization',v.available?[...a?[a]:[],button('Finish Setup',()=>act('/finish',{id:p.id}))]:[])}
- for(const p of sharedApp?[]:v.recovery||[])card(p.account,'Setup Interrupted','Use the App you already created',v.available?[button('Recover Existing App',()=>openRecovery(p.account,p.type))]:[]);
- if(v.recovery?.length&&!sharedApp)message('Setup interrupted. Recover the existing App instead of creating another.');
- }catch(e){message(e.message);connect.hidden=true;recover.hidden=true;form.hidden=true;recoverForm.hidden=true}}
-connect.addEventListener('click',()=>{recoverForm.hidden=true;form.hidden=false;form.querySelector('input').focus()});
-byId('github-cancel').addEventListener('click',()=>{form.hidden=true});
-form.addEventListener('submit',async e=>{
- e.preventDefault();if(busy)return;busy=true;
- try{const f=new FormData(form),body={account:f.get('account').trim(),type:f.get('type')};
-  if(sharedApp){const v=await request('/add-account',body);if(v.status==='Connected'){form.reset();await load();message('Account Connected');busy=false;return}const link=installLink(v.installUrl);if(!link)throw Error('GitHub Installation Unavailable');window.location.assign(link.href);return}
-  const v=await request('/begin',body);const url=new URL(v.action);if(url.origin!=='https://github.com'||!/^\/(?:organizations\/[a-z0-9-]+\/)?settings\/apps\/new$/.test(url.pathname))throw Error('GitHub Setup Unavailable');
-  const redirect=document.createElement('form');redirect.method='POST';redirect.action=url.href;const manifest=document.createElement('input');manifest.type='hidden';manifest.name='manifest';manifest.value=JSON.stringify(v.manifest);redirect.append(manifest);document.body.append(redirect);redirect.submit();
- }catch(e){message(e.message);busy=false}
+const button=(text,fn,disabled=preview)=>{const b=element('button',text,/^(Use This App|Confirm Connection|Verify App|Check Connection)$/.test(text)?'primary':'');b.type='button';b.disabled=disabled;b.addEventListener('click',fn);return b};
+const errorText=(n,text='')=>{n.textContent=text;n.hidden=!text};
+async function request(path='',body){
+ const mode=new URLSearchParams(location.search).get('preview'),q=path===''&&['shared','guided'].includes(mode)?'?preview='+mode:'';
+ const r=await fetch('/api/github-connection'+path+q,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...body?{'Content-Type':'application/json'}:{}},...body?{body:JSON.stringify(body)}:{}});
+ const v=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(v.reason==='github_access'?'GitHub has not granted access for this account yet. Complete installation or organization approval, then check again.':v.error||'Connection Unavailable');e.status=r.status;throw e}return v
+}
+async function act(path,body,success,feedback=actionError){if(busy||preview)return;busy=true;errorText(feedback);try{await request(path,body);await load();if(success)message(success)}catch(e){errorText(feedback,e.message)}finally{busy=false}}
+function safeLink(url,kind,label){try{const u=new URL(url);if(u.origin!=='https://github.com'||u.username||u.password||u.hash)return null;if(kind==='settings'){if(u.search||!/^\/(?:organizations\/[a-z0-9-]+\/)?settings\/apps\/[a-z0-9-]{1,100}$/.test(u.pathname))return null}else if([...u.searchParams.keys()].some(k=>k!=='state')||u.searchParams.has('state')&&!/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state'))||!/^\/apps\/[a-z0-9-]{1,100}\/installations\/new$/.test(u.pathname))return null;const a=element('a',label,'button-link');a.href=u.href;if(kind==='install'){a.target='_blank';a.rel='noopener noreferrer'}return a}catch{return null}}
+function card(title,text,actions=[]){const n=element('article',undefined,'github-card'),row=element('div',undefined,'github-actions');n.append(element('h2',title),element('p',text));for(const a of actions)row.append(a);n.append(row);panel.append(n);return n}
+const typeLabel=t=>t==='Organization'?'Organization':'Personal Account';
+async function load(){
+ try{
+  const v=await request();preview=!!v.preview;sharedApp=v.sharedApp||null;panel.replaceChildren();form.hidden=true;errorText(importError);
+  const registrations=v.registrations||[],waiting=v.guidedRegistrationWaiting||[],guidedPending=v.guidedPending||[],installations=v.installationConfirmations||[];
+  const setupAllowed=v.available||preview,active=v.connections||[];
+  connect.hidden=!setupAllowed||!sharedApp&&(registrations.length>0||waiting.length>0||active.length>0);connect.disabled=preview;connect.textContent=sharedApp?'Add Account':'Connect GitHub';
+  recover.hidden=!setupAllowed||!!sharedApp||registrations.length>0;recover.disabled=false;form.querySelector('button[type=submit]').disabled=preview;
+  message(preview?'Staging Preview':!v.available?(v.legacyConfigured?'Existing Connection Configured':'Setup Needed'):sharedApp?'One GitHub App':active.length?'Manage Connections':'Connect GitHub');
+  if(sharedApp){
+   const actions=[],settings=safeLink(sharedApp.settingsUrl,'settings','App Settings');if(settings&&v.available)actions.push(settings);
+   if(v.available&&!active.length&&!guidedPending.length&&!installations.length&&!(v.pending||[]).length)actions.push(button('Forget App',()=>{if(window.confirm('Forget this saved App? This does not uninstall it on GitHub.'))act('/forget-shared',{},'App Forgotten')}));
+   card('GitHub App Ready',sharedApp.account+' · One App, separate account approvals',actions)
+  }
+  for(const c of active){const actions=v.available?[button('Verify Connection',()=>act('/renew',{account:c.account,version:c.version},'Connection Verified')),button('Disconnect',()=>{if(window.confirm('Disconnect '+c.account+' from Workbench?'))act('/disconnect',{account:c.account,version:c.version},'Account Disconnected')})]:[];
+   if(!sharedApp&&c.status==='Connected'&&v.available)actions.push(button('Use One App',()=>{if(window.confirm('Reuse this App across accounts? Each account approves its own read-only access.'))act('/enable-shared',{account:c.account,version:c.version},'GitHub App Ready')}));
+   card(c.account,c.status+' · '+c.access,actions)
+  }
+  const dismiss=id=>button('Dismiss',()=>{if(window.confirm('Dismiss this unfinished setup in Workbench? Nothing is deleted on GitHub.'))act('/dismiss-setup',{id},'Setup Dismissed')});
+  for(const r of registrations)card((r.phase==='guided_verify'?'App Found: ':'Verified App: ')+r.slug,'Owner: '+r.owner+' · '+typeLabel(r.type)+' · Read-only', [r.phase==='guided_verify'?button('Verify App',()=>act('/verify-guided-app',{id:r.id})):button('Use This App',()=>act('/confirm-app',{id:r.id},'GitHub App Ready')),dismiss(r.id)]);
+  for(const r of sharedApp?[]:waiting)card('App Setup In Progress',r.phase==='guided_manifest'?'Complete App creation in the GitHub tab. If you already created it, use the existing App instead.':'If GitHub created your App, use the existing App instead of creating another.',[dismiss(r.id)]);
+  for(const p of guidedPending){
+   const actions=[],a=safeLink(p.installUrl,'install','Open GitHub');if(a&&v.available)actions.push(a);
+   const n=card('Waiting For GitHub','Choose the account and repositories on GitHub. If GitHub did not return here, check a registered account below.',actions);
+   const row=element('div',undefined,'github-actions'),select=element('select');select.setAttribute('aria-label','Registered GitHub Account');select.append(element('option','Choose Account'));select.options[0].value='';
+   for(const name of p.accounts||[]){const o=element('option',name);o.value=name;select.append(o)}
+   const feedback=element('p',undefined,'form-feedback error');feedback.setAttribute('role','alert');feedback.hidden=true;const check=button('Check Connection',()=>{if(select.value)act('/find-installation',{id:p.id,account:select.value},null,feedback);else errorText(feedback,'Select the account you approved on GitHub.')});row.append(select,check,dismiss(p.id));n.append(row,feedback)
+  }
+  for(const i of installations)card('Connect '+i.account,typeLabel(i.type)+' · '+i.access+' · Read-only', [button('Confirm Connection',()=>act('/confirm-installation',{id:i.id},i.account+' Connected')),dismiss(i.id)]);
+  // Older already-started private setup can still be finished safely.
+  for(const p of v.pending||[]){const a=safeLink(p.installUrl,'install','Open GitHub');card(p.account,p.status+' · Pending GitHub Authorization',v.available?[...a?[a]:[],button('Finish Setup',()=>act('/finish',{id:p.id})),dismiss(p.id)]:[dismiss(p.id)])}
+  const shown=new Set([...registrations,...(sharedApp?[]:waiting),...guidedPending,...installations,...(v.pending||[])].map(x=>x.id));
+  for(const p of v.partialSetups||[])if(!shown.has(p.id))card(p.expired?'Expired GitHub Setup':'Interrupted GitHub Setup',p.account||'App setup is not complete',[dismiss(p.id)]);
+  if((v.recovery||[]).length&&!sharedApp&&!registrations.length)message('Setup interrupted. Use your existing App instead of creating another.');
+ }catch(e){message('Connection Unavailable');errorText(actionError,e.message);connect.hidden=true;recover.hidden=true;form.hidden=true}
+}
+connect.addEventListener('click',async()=>{
+ if(busy||preview)return;busy=true;form.hidden=true;errorText(actionError);
+ let chooser=null;
+ try{
+  if(sharedApp){
+   // Open the chooser synchronously from the owner's click, keep Workbench
+   // visible for manual Apps without a setup URL, and sever opener access.
+   chooser=window.open('about:blank','_blank');if(chooser)chooser.opener=null;
+   const v=await request('/start-installation',{}),a=safeLink(v.installUrl,'install','Open GitHub');if(!a)throw Error('GitHub Installation Unavailable');await load();
+   if(chooser)chooser.location.replace(a.href);else message('Select Open GitHub To Continue');return
+  }
+  if(!window.confirm('Create one read-only GitHub App that is installable across your accounts? You approve access to each account separately on GitHub.'))return;
+  const redirect=document.createElement('form');redirect.method='POST';redirect.action='/api/github-connection/begin-guided-page';const choice=document.createElement('input');choice.type='hidden';choice.name='shared';choice.value='true';redirect.append(choice);document.body.append(redirect);redirect.submit()
+ }catch(e){if(chooser&&!chooser.closed)chooser.close();errorText(actionError,e.message)}finally{busy=false}
 });
-recover.addEventListener('click',()=>openRecovery());
-byId('github-recover-cancel').addEventListener('click',()=>{recoverForm.reset();recoverForm.hidden=true});
-recoverForm.addEventListener('submit',async e=>{
- e.preventDefault();if(busy)return;busy=true;const file=recoverForm.elements.privateKey.files[0],account=recoverForm.elements.account.value,type=recoverForm.elements.type.value,appId=Number(recoverForm.elements.appId.value);
- try{if(!file||file.size>16000||!Number.isSafeInteger(appId)||appId<1)throw Error('Choose the App ID and a valid private key file.');const result=await request('/recover',{account,type,appId,pem:await file.text()});recoverForm.reset();await load();if(result.status!=='Connected')message('App verified. Complete the GitHub installation, then Finish Setup.')}
- catch(e){recoverForm.elements.privateKey.value='';message(e.message)}finally{busy=false}
+recover.addEventListener('click',()=>{form.hidden=false;errorText(importError);form.elements.appId.focus()});
+byId('github-recover-cancel').addEventListener('click',()=>{form.reset();form.hidden=true;errorText(importError)});
+form.addEventListener('submit',async e=>{
+ e.preventDefault();if(busy||preview)return;busy=true;errorText(importError);const file=form.elements.privateKey.files[0],appId=Number(form.elements.appId.value);
+ try{if(!file||file.size>16000||!Number.isSafeInteger(appId)||appId<1){const e=new Error('Choose the App ID and a valid private key file.');e.status=400;throw e}await request('/inspect-app',{appId,pem:await file.text(),shared:true});form.reset();await load();message('Review The Verified App')}
+ catch(e){if(![400,409,422].includes(e.status))form.elements.privateKey.value='';errorText(importError,e.message)}finally{busy=false}
 });
 load();
+
+}
+const standalone=document.getElementById('github-connection-root');if(standalone){try{const a=localStorage.getItem('workbench-accent');if(['violet','blue','sage','amber'].includes(a))document.documentElement.dataset.accent=a}catch{}mountGithubConnection(standalone)}

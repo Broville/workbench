@@ -87,18 +87,35 @@ function validHashState(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.tes
 async function getFlow(db,human,state,phase,clock){if(!validHashState(state))fail('Invalid GitHub authorization state',403);const hash=await sha256(state),r=await flow(db,hash);if(!r||r.human_id!==human.id||r.phase!==phase||r.expires_at<=clock())fail('GitHub authorization expired, already used, or outside this owner',409);return {hash,r}}
 async function claimFlow(db,hash,phase,next){const a=await stmt(db,'UPDATE workbench_github_connection_flows SET phase=? WHERE state_hash=? AND phase=?',next,hash,phase).run();if(a.meta.changes!==1)fail('GitHub authorization already used',409)}
 function appManage(app){return 'https://github.com/apps/'+app.slug+'/installations/new'}
-async function activate(db,k,hash,r,app,inst,clock){
+async function activate(db,k,hash,r,app,inst,clock,expectedPhase='install'){
  const {setupState,...ordinaryCredential}=app;
  const credential=app.sharedRef?{sharedRef:app.sharedRef,installationAccount:{...app.installationAccount,id:inst.accountId}}:ordinaryCredential;
  if(app.sharedRef&&!providerId(inst.accountId))fail('Exact installation account identity required',409);
- await claimFlow(db,hash,'install','activating');
+ await claimFlow(db,hash,expectedPhase,'activating');
  const version=r.prior_version+1,cipher=await seal(k,label(r.owner_login,version),{...credential,installationId:inst.id}),at=new Date(clock()).toISOString();
  const q=r.prior_version===0?await stmt(db,"INSERT OR IGNORE INTO workbench_github_connections VALUES(?,?,?,?,?,?,?,?)",r.owner_login,version,r.account_type,inst.id,inst.selection,cipher,'Connected',at).run():await stmt(db,"UPDATE workbench_github_connections SET version=?,account_type=?,installation_id=?,selection=?,cipher=?,status='Connected',verified_at=? WHERE owner_login=? AND version=?",version,r.account_type,inst.id,inst.selection,cipher,at,r.owner_login,r.prior_version).run();
- if(q.meta.changes!==1)fail('Connection changed during setup; current connection retained',409);
+ if(q.meta.changes!==1){if(expectedPhase==='guided_install_confirm')await stmt(db,"UPDATE workbench_github_connection_flows SET phase='superseded',cipher=NULL WHERE state_hash=? AND phase='activating'",hash).run();fail('Connection changed during setup; current connection retained',409)}
  await stmt(db,"UPDATE workbench_github_connection_flows SET phase='complete',cipher=NULL WHERE state_hash=? AND phase='activating'",hash).run();cache(db).clear();
  // Supersede only unsuccessful empty flows for this same authenticated owner
  // and account. Keep history; never erase a protected pending/active App.
  await stmt(db,"UPDATE workbench_github_connection_flows SET phase='recovered' WHERE human_id=? AND owner_login=? AND account_type=? AND phase IN ('converting','recovery') AND cipher IS NULL",r.human_id,r.owner_login,r.account_type).run();
+}
+const dismissibleSetupPhases=['manifest','converting','recovery','verify_app','install','guided_manifest','guided_converting','guided_recovery','guided_verify','guided_confirm','guided_setup','guided_install_confirm'];
+const registrationSummary=(id,app,phase)=>({id,appId:app.id,owner:app.owner,type:app.type,slug:app.slug,phase});
+async function knownInstallationAccounts(db,app){
+ const names=new Set([app.owner]);const rs=(await stmt(db,"SELECT json_extract(record,'$.sourceUrl') sourceUrl,json_extract(record,'$.identity.provider') provider,json_extract(record,'$.identity.externalId') externalId FROM workbench_records WHERE kind='projects' ORDER BY ordinal LIMIT 500").all()).results||[];
+ for(const p of rs)try{const t=repositoryTarget({sourceUrl:p.sourceUrl,identity:{provider:p.provider,externalId:p.externalId}});names.add(t.owner)}catch{}
+ return [...names].sort();
+}
+async function ownGuided(db,human,id,phases,clock){
+ if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))fail('Exact setup confirmation required',400);const r=await flow(db,id);if(!r||r.human_id!==human.id||!phases.includes(r.phase)||r.expires_at<=clock())fail('Setup expired, already used, or outside this owner',409);return r;
+}
+async function guidedInstallationPreview(db,k,hash,r,saved,inst,clock){
+ if(!providerId(inst.id)||!providerId(inst.account?.id)||!accountName(inst.account?.login)||!['User','Organization'].includes(inst.account.type))fail('Exact installation identity required',409);
+ const account=inst.account.login.toLowerCase(),prior=await row(db,account);if(prior&&prior.status!=='Disconnected')fail('This account is already connected; use Verify Connection',409);
+ const protectedPreview={...saved,installationAccount:{login:account,type:inst.account.type,id:inst.account.id},installationId:inst.id,selection:inst.selection},cipher=await seal(k,flowLabel(hash),protectedPreview);
+ const a=await stmt(db,"UPDATE workbench_github_connection_flows SET owner_login=?,account_type=?,prior_version=?,phase='guided_install_confirm',cipher=? WHERE state_hash=? AND human_id=? AND phase='guided_setup' AND expires_at>?",account,inst.account.type,prior?.version??0,cipher,hash,r.human_id,clock()).run();if(a.meta.changes!==1)fail('Setup changed; refresh Workbench',409);
+ return {id:hash,account,type:inst.account.type,access:inst.selection==='all'?'All Repositories':'Selected Repositories'};
 }
 async function verifyPendingApp(db,k,hash,r,provider){
  const app=await openPending(db,k,hash,r);
@@ -108,7 +125,7 @@ async function verifyPendingApp(db,k,hash,r,provider){
 export async function githubConnectionRoute(request,db,{env={},human,preview=false,clock=()=>Date.now(),provider=createAppProvider({clock})}={}){
  try{
   const u=new URL(request.url),path=u.pathname.slice('/api/github-connection'.length),callback=['/manifest-callback','/installation-callback'].includes(path);
-  requireOwner(request,human,{callback});if(preview){if(path===''&&request.method==='GET')return json(u.searchParams.get('preview')==='shared'?{available:false,preview:true,connections:[{account:'fixture-owner',type:'User',access:'All Repositories',status:'Connected',version:1}],sharedApp:{account:'fixture-owner',type:'User',appId:12345,settingsUrl:'https://github.com/settings/apps/fixture-workbench'}}:{available:false,preview:true,connections:[]});fail('Synthetic Staging cannot authorize GitHub connections',403)}
+  requireOwner(request,human,{callback});if(preview){if(path===''&&request.method==='GET')return json(u.searchParams.get('preview')==='guided'?{available:false,preview:true,connections:[],registrations:[{id:'a'.repeat(64),appId:12345,owner:'fixture-owner',type:'User',slug:'fixture-workbench',phase:'guided_confirm'}]}:u.searchParams.get('preview')==='shared'?{available:false,preview:true,connections:[{account:'fixture-owner',type:'User',access:'All Repositories',status:'Connected',version:1}],sharedApp:{account:'fixture-owner',type:'User',appId:12345,settingsUrl:'https://github.com/settings/apps/fixture-workbench'},guidedPending:[{id:'c'.repeat(64),installUrl:'https://github.com/apps/fixture-workbench/installations/new?state='+'s'.repeat(43),accounts:['fixture-org','fixture-owner']}],installationConfirmations:[{id:'b'.repeat(64),account:'fixture-org',type:'Organization',access:'Selected Repositories'}]}:{available:false,preview:true,connections:[]});fail('Synthetic Staging cannot authorize GitHub connections',403)}
   await schema(db);const k=await key(env),origin=originFor(env,u);
   if(path===''&&request.method==='GET'){
    const rs=(await stmt(db,"SELECT owner_login,version,account_type,selection,status,verified_at FROM workbench_github_connections WHERE status!='Disconnected' ORDER BY owner_login").all()).results||[];
@@ -119,9 +136,69 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
     waiting.push(summary);
    }
    const anchor=await sharedRoot(db);let sharedApp=null;if(anchor&&k)try{const {app}=await sharedRegistration(db,k);sharedApp={account:app.owner,type:app.type,appId:app.id,settingsUrl:'https://github.com'+(app.type==='Organization'?'/organizations/'+app.owner:'')+'/settings/apps/'+app.slug}}catch{}
-   return json({available:!!k&&!!origin,sharedApp,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+   const registrations=[],guidedPending=[],installationConfirmations=[];const guidedRegistrationWaiting=((await stmt(db,"SELECT state_hash,phase FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_manifest','guided_converting','guided_recovery') AND expires_at>? ORDER BY expires_at LIMIT 8",human.id,clock()).all()).results||[]).map(r=>({id:r.state_hash,phase:r.phase}));
+   if(k){const active=(await stmt(db,"SELECT * FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_verify','guided_confirm','guided_setup','guided_install_confirm') AND expires_at>? ORDER BY expires_at LIMIT 16",human.id,clock()).all()).results||[];
+    for(const r of active)try{const saved=await open(k,flowLabel(r.state_hash),r.cipher);if(['guided_verify','guided_confirm'].includes(r.phase))registrations.push(registrationSummary(r.state_hash,saved,r.phase));else{const {app}=await sharedRegistration(db,k,saved.sharedRef);if(r.phase==='guided_setup')guidedPending.push({id:r.state_hash,installUrl:appManage(app)+'?state='+saved.setupState,accounts:await knownInstallationAccounts(db,app)});else installationConfirmations.push({id:r.state_hash,account:r.owner_login,type:r.account_type,access:saved.selection==='all'?'All Repositories':'Selected Repositories'})}}catch{}
+   }
+   const partialSetups=((await stmt(db,"SELECT state_hash,owner_login,phase,expires_at FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ("+dismissibleSetupPhases.map(()=>"?").join(",")+") ORDER BY expires_at LIMIT 64",human.id,...dismissibleSetupPhases).all()).results||[]).map(r=>({id:r.state_hash,account:r.owner_login||null,phase:r.phase,expired:r.expires_at<=clock()}));
+   return json({available:!!k&&!!origin,sharedApp,registrations,guidedRegistrationWaiting,guidedPending,installationConfirmations,partialSetups,connections:rs.map(r=>({...summary(r),...!k?{status:'Setup Needed'}:{}})),pending:waiting,recovery:recovery.map(r=>({account:r.owner_login,type:r.account_type})),legacyConfigured:!!env.WORKBENCH_COORDINATION_READ_TOKEN});
+  }
+  if(path==='/dismiss-setup'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id'])||typeof b.id!=='string'||!/^[a-f0-9]{64}$/.test(b.id))fail('Exact setup required');
+   const r=await flow(db,b.id);if(!r||r.human_id!==human.id||!dismissibleSetupPhases.includes(r.phase))fail('Setup changed or unavailable',409);
+   // Keep the historical setup row, destroy only the selected unfinished
+   // flow's transient secret. A callback that won the CAS is not eligible.
+   const q=await stmt(db,"UPDATE workbench_github_connection_flows SET phase='cancelled',cipher=NULL WHERE state_hash=? AND human_id=? AND phase=?",b.id,human.id,r.phase).run();if(q.meta.changes!==1)fail('Setup changed',409);
+   return json({dismissed:true});
   }
   if(!k||!origin)fail('GitHub Connection setup is unavailable on this installation',503);
+  if(['/begin-guided','/begin-guided-page'].includes(path)&&request.method==='POST'){
+   const page=path.endsWith('-page');let b;if(page){if(!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))fail('Invalid App setup form',415);const reader=request.body?.getReader(),chunks=[];let n=0;if(!reader)fail('Invalid App setup form');for(;;){const {done,value}=await reader.read();if(done)break;if((n+=value.length)>128){await reader.cancel();fail('Invalid App setup form',413)}chunks.push(value)}const bytes=new Uint8Array(n);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}const form=new URLSearchParams(dec.decode(bytes));if([...form].length!==1||form.get('shared')!=='true')fail('Choose the one-App read-only setup');b={shared:true}}else b=await readBody(request);
+   if(!exact(b,['shared'])||b.shared!==true)fail('Choose the one-App read-only setup');
+   if(await sharedRoot(db))fail('Use Add Account with your existing App',409);
+   const pending=await stmt(db,"SELECT count(*) AS n FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_manifest','guided_converting','guided_recovery','guided_verify','guided_confirm') AND expires_at>?",human.id,clock()).first();if(pending.n)fail('Finish or cancel the current App setup',409);
+   const state=randomState(),hash=await sha256(state);await stmt(db,"INSERT INTO workbench_github_connection_flows VALUES(?,?,?,'Pending',0,'guided_manifest',?,NULL)",hash,human.id,'',clock()+3600000).run();
+   const manifest={name:'Workbench-'+[...crypto.getRandomValues(new Uint8Array(5))].map(x=>x.toString(16).padStart(2,'0')).join(''),url:origin,description:'Read-only independent Workbench repository verification',public:true,hook_attributes:{url:origin+'/api/github-connection/unused-hook',active:false},redirect_url:origin+'/api/github-connection/manifest-callback',setup_url:origin+'/api/github-connection/installation-callback',setup_on_update:false,request_oauth_on_install:false,default_events:[],default_permissions:githubPermissions};
+   const action='https://github.com/settings/apps/new?state='+state;
+   if(page){const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Continue To GitHub · Workbench</title><link rel="stylesheet" href="/styles.css"><main><h1>Continue To GitHub</h1><form id="github-manifest-form" method="POST" action="'+esc(action)+'"><input type="hidden" name="manifest" value="'+esc(JSON.stringify(manifest))+'"><button type="submit" class="primary">Continue To GitHub</button></form></main><script type="module" src="/github-redirect.js"></script></html>',{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; form-action https://github.com; frame-ancestors 'none'; base-uri 'none'"}})}
+   return json({action,manifest});
+  }
+  if(path==='/inspect-app'&&request.method==='POST'){
+   const b=await readBody(request,24000);if(!exact(b,['appId','pem','shared'])||b.shared!==true||!providerId(b.appId)||typeof b.pem!=='string'||b.pem.length>16000)fail('Choose the App ID and its downloaded private key file');
+   if(await sharedRoot(db))fail('Use Add Account with your existing App',409);
+   const app=await provider.inspectRegistration(b.appId,b.pem),state=randomState(),hash=await sha256(state),cipher=await seal(k,flowLabel(hash),app);
+   const pending=await stmt(db,"SELECT count(*) AS n FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_verify','guided_confirm') AND expires_at>?",human.id,clock()).first();if(pending.n)fail('Finish or cancel the current App preview',409);
+   await stmt(db,"INSERT INTO workbench_github_connection_flows VALUES(?,?,?,?,0,'guided_confirm',?,?)",hash,human.id,app.owner,app.type,clock()+3600000,cipher).run();return json({registration:registrationSummary(hash,app,'guided_confirm')});
+  }
+  if(path==='/verify-guided-app'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id']))fail('Exact App preview required');const r=await ownGuided(db,human,b.id,['guided_verify'],clock),app=await open(k,flowLabel(b.id),r.cipher);await provider.verifyApp(app);await claimFlow(db,b.id,'guided_verify','guided_confirm');return json({registration:registrationSummary(b.id,app,'guided_confirm')});
+  }
+  if(path==='/confirm-app'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id']))fail('Exact App preview required');const r=await ownGuided(db,human,b.id,['guided_confirm'],clock);if(await sharedRoot(db))fail('A shared App is already configured',409);
+   const app=await open(k,flowLabel(b.id),r.cipher);if(app.owner!==r.owner_login||app.type!==r.account_type||app.shared!==true)fail('Verified App identity changed',409);await provider.verifyApp(app);
+   const version=Number.parseInt(b.id.slice(0,13),16)+100000,cipher=await seal(k,label(app.owner,version),app);await claimFlow(db,b.id,'guided_confirm','activating');const a=await stmt(db,'INSERT OR IGNORE INTO workbench_github_shared_app VALUES(1,?,?,?,?)',app.owner,version,app.id,cipher).run();if(a.meta.changes!==1){await stmt(db,"UPDATE workbench_github_connection_flows SET phase='superseded',cipher=NULL WHERE state_hash=? AND phase='activating'",b.id).run();fail('A shared App was already configured',409)}
+   await stmt(db,"UPDATE workbench_github_connection_flows SET phase='complete',cipher=NULL WHERE state_hash=? AND phase='activating'",b.id).run();cache(db).clear();return json({enabled:true});
+  }
+  if(path==='/start-installation'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,[]))fail('Invalid account setup');const {anchor,app}=await sharedRegistration(db,k);await provider.verifyApp(app);
+   const pending=await stmt(db,"SELECT count(*) AS n FROM workbench_github_connection_flows WHERE human_id=? AND phase IN ('guided_setup','guided_install_confirm') AND expires_at>?",human.id,clock()).first();if(pending.n>=8)fail('Finish or cancel an existing account setup',409);
+   const state=randomState(),hash=await sha256(state),saved={sharedRef:sharedRef(anchor),setupState:state},cipher=await seal(k,flowLabel(hash),saved);
+   const a=await stmt(db,"INSERT INTO workbench_github_connection_flows SELECT ?,?,?,'Pending',0,'guided_setup',?,? FROM workbench_github_shared_app WHERE singleton=1 AND source_login=? AND source_version=? AND app_id=? AND cipher=?",hash,human.id,'',clock()+7*86400000,cipher,anchor.source_login,anchor.source_version,anchor.app_id,anchor.cipher).run();if(a.meta.changes!==1)fail('Shared App changed during setup',409);return json({installUrl:appManage(app)+'?state='+state});
+  }
+  if(path==='/find-installation'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id','account'])||!accountName(b.account))fail('Choose a registered account');const r=await ownGuided(db,human,b.id,['guided_setup'],clock),saved=await open(k,flowLabel(b.id),r.cipher),{app}=await sharedRegistration(db,k,saved.sharedRef),account=b.account.toLowerCase();
+   if(!(await knownInstallationAccounts(db,app)).includes(account))fail('Choose an already registered Workbench account',403);const inst=await provider.verifyNamedInstall(app,account);return json({installation:await guidedInstallationPreview(db,k,b.id,r,saved,inst,clock)});
+  }
+  if(path==='/confirm-installation'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id']))fail('Exact installation confirmation required');const r=await ownGuided(db,human,b.id,['guided_install_confirm'],clock),saved=await open(k,flowLabel(b.id),r.cipher),{app}=await sharedRegistration(db,k,saved.sharedRef),target=saved.installationAccount;
+   if(target?.login!==r.owner_login||target?.type!==r.account_type||!providerId(target?.id)||!providerId(saved.installationId))fail('Protected installation identity changed',409);
+   const prior=await row(db,r.owner_login);if(prior&&prior.status!=='Disconnected'||(prior?.version??0)!==r.prior_version)fail('Account connection changed; refresh Workbench',409);
+   const exactApp={...app,...saved},inst=await provider.verifyInstall(exactApp,saved.installationId);if(inst.id!==saved.installationId||inst.accountId!==target.id)fail('Installation identity changed; reconnect the account',409);if(inst.selection!==saved.selection){const cipher=await seal(k,flowLabel(b.id),{...saved,selection:inst.selection});await stmt(db,"UPDATE workbench_github_connection_flows SET cipher=? WHERE state_hash=? AND phase='guided_install_confirm' AND cipher=?",cipher,b.id,r.cipher).run();fail('GitHub repository selection changed. Refresh and confirm the updated selection.',409)}
+   await activate(db,k,b.id,r,exactApp,inst,clock,'guided_install_confirm');return json({status:'Connected'});
+  }
+  if(path==='/cancel-guided'&&request.method==='POST'){
+   const b=await readBody(request);if(!exact(b,['id']))fail('Exact setup required');const r=await ownGuided(db,human,b.id,['guided_manifest','guided_converting','guided_recovery','guided_verify','guided_confirm','guided_setup','guided_install_confirm'],clock);const a=await stmt(db,"UPDATE workbench_github_connection_flows SET phase='cancelled',cipher=NULL WHERE state_hash=? AND human_id=? AND phase=?",b.id,human.id,r.phase).run();if(a.meta.changes!==1)fail('Setup changed',409);return json({cancelled:true});
+  }
   if(path==='/enable-shared'&&request.method==='POST'){
    const b=await readBody(request);if(!exact(b,['account','version'])||!accountName(b.account)||!providerId(b.version))fail('Choose an exact existing App connection');
    const account=b.account.toLowerCase(),r=await row(db,account);if(!r||r.status!=='Connected'||r.version!==b.version)fail('Connection changed; refresh settings',409);
@@ -151,7 +228,7 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    // Require every configured account to be disconnected and all protected
    // pending setup settled/expired before forgetting a signing registration.
    // This guarded delete races safely with add-account's guarded INSERT.
-   const q=await stmt(db,"DELETE FROM workbench_github_shared_app WHERE singleton=1 AND NOT EXISTS (SELECT 1 FROM workbench_github_connections WHERE status!='Disconnected') AND NOT EXISTS (SELECT 1 FROM workbench_github_connection_flows WHERE phase IN ('verify_app','install','activating') AND expires_at>?)",clock()).run();if(q.meta.changes!==1)fail('Disconnect the accounts and finish pending setup before forgetting the App',409);cache(db).clear();return json({forgotten:true})
+   const q=await stmt(db,"DELETE FROM workbench_github_shared_app WHERE singleton=1 AND NOT EXISTS (SELECT 1 FROM workbench_github_connections WHERE status!='Disconnected') AND NOT EXISTS (SELECT 1 FROM workbench_github_connection_flows WHERE phase IN ('verify_app','install','activating','guided_setup','guided_install_confirm') AND expires_at>?)",clock()).run();if(q.meta.changes!==1)fail('Disconnect the accounts and finish pending setup before forgetting the App',409);cache(db).clear();return json({forgotten:true})
   }
   if(path==='/begin'&&request.method==='POST'){
    if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);
@@ -166,6 +243,12 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    return json({action:'https://github.com'+(b.type==='Organization'?'/organizations/'+account:'')+'/settings/apps/new?state='+state,manifest});
   }
   if(path==='/manifest-callback'&&request.method==='GET'){
+   const state=u.searchParams.get('state');
+   if(validHashState(state)){const hash=await sha256(state),r=await flow(db,hash);if(r?.phase==='guided_manifest'){
+    await ownGuided(db,human,hash,['guided_manifest'],clock);if(await sharedRoot(db))fail('A shared App is already configured',409);await claimFlow(db,hash,'guided_manifest','guided_converting');
+    let app;try{app=await provider.conversionDiscover(u.searchParams.get('code'));const cipher=await seal(k,flowLabel(hash),app);const a=await stmt(db,"UPDATE workbench_github_connection_flows SET owner_login=?,account_type=?,phase='guided_verify',cipher=?,expires_at=? WHERE state_hash=? AND phase='guided_converting'",app.owner,app.type,cipher,clock()+3600000,hash).run();if(a.meta.changes!==1)fail('GitHub setup changed',409)}catch{await stmt(db,"UPDATE workbench_github_connection_flows SET phase='guided_recovery' WHERE state_hash=? AND phase='guided_converting' AND cipher IS NULL",hash).run();return redirect('/github-connection.html?setup=recovery')}
+    try{await provider.verifyApp(app);await claimFlow(db,hash,'guided_verify','guided_confirm')}catch{}return redirect('/github-connection.html');
+   }}
    if(await sharedRoot(db))fail('Use Add Account with your existing shared App',409);
    const {hash,r}=await getFlow(db,human,u.searchParams.get('state'),'manifest',clock);await claimFlow(db,hash,'manifest','converting');
    let app;
@@ -196,6 +279,14 @@ export async function githubConnectionRoute(request,db,{env={},human,preview=fal
    await stmt(db,"INSERT INTO workbench_github_connection_flows VALUES(?,?,?,?,?,'install',?,?)",hash,r.human_id,account,b.type,r.prior_version,clock()+7*86400000,cipher).run();
    let inst;try{inst=await provider.verifyAccountInstall(app)}catch{return json({status:'Setup Needed',id:hash,installUrl:appManage(app)+'?state='+state})}
    await activate(db,k,hash,r,app,inst,clock);return json({status:'Connected'});
+  }
+  if(path==='/installation-callback'&&request.method==='GET'){
+   const state=u.searchParams.get('state');if(validHashState(state)){const hash=await sha256(state),r=await flow(db,hash);if(r?.phase==='guided_setup'){
+    await ownGuided(db,human,hash,['guided_setup'],clock);if(u.searchParams.get('setup_action')==='request')return redirect('/github-connection.html');
+    const id=Number(u.searchParams.get('installation_id'));if(!providerId(id)||String(id)!==u.searchParams.get('installation_id')||!['install','update'].includes(u.searchParams.get('setup_action')))fail('Exact GitHub installation confirmation required',409);
+    const saved=await open(k,flowLabel(hash),r.cipher),{app}=await sharedRegistration(db,k,saved.sharedRef);let inst;try{inst=await provider.discoverInstall(app,id)}catch(e){if(e?.details?.reason==='github_access')return redirect('/github-connection.html?setup=pending');throw e}
+    await guidedInstallationPreview(db,k,hash,r,saved,inst,clock);return redirect('/github-connection.html');
+   }}
   }
   if(path==='/installation-callback'&&request.method==='GET'||path==='/finish'&&request.method==='POST'){
    let hash,r,id,app,inst;const fromCallback=path==='/installation-callback';
