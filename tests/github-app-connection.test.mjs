@@ -117,3 +117,17 @@ test('hosted owner route isolated from agent credentials and synthetic preview; 
   const changed=app();changed.permissions={...githubPermissions,contents:'write'};f.mutateApp('alpha',changed);assert.equal((await f.route('/renew',{account:'alpha',version:1})).status,409);
  }finally{f.db.close()}
 });
+test('missing, malformed or conflicting optional key never prevents local startup; existing encrypted account fails closed',async()=>{
+ const {connectionEnvironment}=await import('../server/github-connection-key.mjs'),{mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{spawn}=await import('node:child_process'),net=await import('node:net');
+ const key=env.WORKBENCH_GITHUB_CONNECTION_KEY,missing='/nonexistent-synthetic-key';
+ for(const e of [{WORKBENCH_GITHUB_CONNECTION_KEY_FILE:missing},{WORKBENCH_GITHUB_CONNECTION_KEY:'invalid'},{WORKBENCH_GITHUB_CONNECTION_KEY:key,WORKBENCH_GITHUB_CONNECTION_KEY_FILE:missing}]){
+  const resolved=await connectionEnvironment(e,async()=>{throw Error('synthetic unavailable file')});assert.equal(resolved.WORKBENCH_GITHUB_CONNECTION_KEY,undefined);assert.equal(resolved.WORKBENCH_GITHUB_CONNECTION_KEY_FILE,undefined);
+ }
+ assert.equal((await connectionEnvironment({WORKBENCH_GITHUB_CONNECTION_KEY_FILE:'mock'},async()=>key+'\n')).WORKBENCH_GITHUB_CONNECTION_KEY,key);
+ const f=fixture();try{await f.connect('alpha');for(const settings of [{},{WORKBENCH_GITHUB_CONNECTION_KEY:'malformed'}]){
+  await assert.rejects(f.reader(settings)(project()),/protected.*storage/i);const view=await f.reader(settings)(project('public','repo','3456'));assert.equal(view.main,main);
+ }}finally{f.db.close()}
+ const dir=await mkdtemp(join(tmpdir(),'wb-optional-key-test-'));const sock=net.createServer();await new Promise(r=>sock.listen(0,'127.0.0.1',r));const port=sock.address().port;await new Promise(r=>sock.close(r));const child=spawn(process.execPath,['server/local.mjs','--demo','--port',String(port),'--data',join(dir,'state.json')],{env:{...process.env,WORKBENCH_LOCAL_AUTH:'0',WORKBENCH_GITHUB_CONNECTION_KEY_FILE:join(dir,'missing-secret'),WORKBENCH_GITHUB_CONNECTION_KEY:''},stdio:['ignore','pipe','pipe']});
+ try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Local startup timed out')),10000);child.stdout.once('data',()=>{clearTimeout(timer);resolve()});child.once('exit',c=>{clearTimeout(timer);reject(Error('Local startup exited '+c))})});const res=await fetch('http://127.0.0.1:'+port+'/api/state');assert.equal(res.status,200);assert.equal((await res.json()).schemaVersion,1)}
+ finally{if(child.exitCode===null){child.kill('SIGTERM');await new Promise(r=>child.once('exit',r))}await rm(dir,{recursive:true,force:true})}
+});

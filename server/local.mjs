@@ -1,4 +1,5 @@
 import {createConfiguredCoordinationReader,githubConnectionPath,githubConnectionRoute} from './github-connection.mjs';
+import {connectionEnvironment} from './github-connection-key.mjs';
 import {isRestResource,restResource} from './rest-resources.mjs';
 import {createLocalHumanAuth} from './local-human-auth.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
@@ -36,8 +37,7 @@ await chmod(data+".sqlite",0o600);
 await store.migrate();
 const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
 const localAuth=createLocalHumanAuth();
-const connectionEnv={...process.env};
-if(connectionEnv.WORKBENCH_GITHUB_CONNECTION_KEY_FILE){if(connectionEnv.WORKBENCH_GITHUB_CONNECTION_KEY)throw Error('Use exactly one protected GitHub connection key source');connectionEnv.WORKBENCH_GITHUB_CONNECTION_KEY=(await readFile(connectionEnv.WORKBENCH_GITHUB_CONNECTION_KEY_FILE,'utf8')).trim();}
+const connectionEnv=await connectionEnvironment(process.env);
 const coordinationReader=createConfiguredCoordinationReader({db:store.db,env:connectionEnv});
 let chain=Promise.resolve();
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
