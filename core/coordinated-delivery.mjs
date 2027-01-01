@@ -1,3 +1,4 @@
+import {githubReadError} from "./github-app-auth.mjs";
 import {APIError} from './state.mjs';
 import {COORDINATION_REF,commitToken,hashToken,validateCoordination,stable,publicCoordinationHash as H} from './repository-coordination.mjs';
 const fail=(message,status=409)=>{throw new APIError(message,status)};
@@ -19,13 +20,32 @@ const boundedResponse=async response=>{if(!response.ok||!response.body)fail('Pro
 // source SHA or ledger contents are accepted as authority. A private repo
 // requires an already configured read-only provider credential, otherwise
 // fails closed. Public repos use the actual unauthenticated GitHub API.
-export function createGitHubCoordinationReader({fetcher=fetch,token=null,clock=()=>new Date().toISOString()}={}){
+export function createGitHubCoordinationReader({fetcher=fetch,token=null,refreshToken=null,clock=()=>new Date().toISOString(),sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  return async (project,{compatibility=null,merge=null,releaseCheck=null}={})=>{
   const u=new URL(project.sourceUrl);if(project.identity?.provider!=='github'||u.origin!=='https://github.com'||u.username||u.password||u.search||u.hash||!/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(u.pathname))fail('Exact registered GitHub source required',403);
   const repo=u.pathname.replace(/\/$/,''),base='https://api.github.com/repos'+repo,headers={Accept:'application/vnd.github+json','User-Agent':'Workbench-Coordination','X-GitHub-Api-Version':'2022-11-28',...token?{Authorization:'Bearer '+token}:{}};
   // The API client uses only the exact registered repo and provider-controlled
   // object hashes, never redirects or caller-controlled URLs.
-  const get=async suffix=>{try{return await boundedResponse(await fetcher(base+suffix,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)}))}catch{fail('Provider coordination independently verified read unavailable',503)}};
+  let refreshed=null;
+  const get=async suffix=>{
+   // Success path and exact proof count are unchanged. Retry only a failed GET,
+   // never the surrounding delivery action or a completed proof step.
+   let response,attempt=0;const request=async()=>fetcher(base+suffix,{method:'GET',headers:{...headers},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)});
+   for(;;){
+    try{response=await request()}catch{if(attempt++===0){await sleep(250);continue}throw new APIError('GitHub verification temporarily unavailable; retry the same uncompleted observation',503,{reason:'github_unavailable',retryable:true,ownerInputRequired:false})}
+    if(response.ok)return await boundedResponse(response);
+    const error=githubReadError(response,Date.parse(clock()),!!headers.Authorization);
+    if(response.status===401&&refreshToken&&attempt++===0){
+     if(!refreshed)refreshed=Promise.resolve().then(refreshToken);
+     const next=await refreshed;if(typeof next!=='string'||!next)throw error;
+     headers.Authorization='Bearer '+next;try{await response.body?.cancel()}catch{};continue;
+    }
+    const retryMs=Date.parse(error.details?.retryAt)-Date.parse(clock());
+    if(error.details?.reason==='github_throttled'&&retryMs>0&&retryMs<=2000&&attempt++===0){try{await response.body?.cancel()}catch{};await sleep(retryMs);continue}
+    if([502,503,504].includes(response.status)&&!response.headers.get('retry-after')&&attempt++===0){try{await response.body?.cancel()}catch{};await sleep(250);continue}
+    try{await response.body?.cancel()}catch{};throw error;
+   }
+  };
   const identity=await get('');if(String(identity.id)!==project.identity.externalId)fail('Provider repository identity mismatch',403);
   const ref=async name=>{const x=await get('/git/ref/'+name);if(x.ref!=='refs/'+name||x.object?.type!=='commit'||!commitToken(x.object.sha))fail('Invalid provider coordination ref',503);return x.object.sha};
   const [head,main]=await Promise.all([ref(COORDINATION_REF.slice(5)),ref('heads/main')]);

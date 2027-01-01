@@ -1,4 +1,4 @@
-import {createGitHubCoordinationReader} from "../../core/coordinated-delivery.mjs";
+import {createConfiguredCoordinationReader} from "../../server/github-connection.mjs";
 import {ensureCanary} from "./canary.mjs";
 import {reviewIdentifiers,lookupReview} from "../../server/review-ids.mjs";
 import {createWorker} from "../../server/worker.mjs";
@@ -114,7 +114,7 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,wor
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!(/^[a-f0-9]{40}$/.test(sourceCommit)))throw Error("Private Site owner and source config required");
  if(restPreview&&!canary)throw Error("REST preview is synthetic Canary only");
  if(maintenanceRecovery&&(canary||maintenanceRecovery.mainCommit!==sourceCommit))throw Error("Maintenance recovery must bind the current private Production source");
- const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null,workshopFetch,workshopDisabled:Boolean(canary),humanProvider:"site",restMachineEnabled:false});
+ const baseline=createWorker({verify:(request,env)=>owner(request,env.DB,ownerEmail),reporter:async()=>null,decisionReader:async()=>null,workshopFetch,workshopDisabled:Boolean(canary),humanProvider:"site",restMachineEnabled:false,githubConnectionPreview:Boolean(canary)});
  return {async fetch(request,env){
   try{
    const url=new URL(request.url);
@@ -122,7 +122,7 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,wor
     if(url.pathname==="/mcp")return json({error:"Canary has no agent or provider execution authority"},403);
     if(url.pathname.startsWith("/api/")){if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);const seed=await ensureCanary(env.DB,canary,sourceCommit,{restPreview});if(url.pathname==="/api/site/provenance")return json({...seed,workspace:"disposable-canary",storage:"D1",agentAccess:"disabled",providerExecution:"disabled"});if(url.pathname==="/api/site/agent-access"&&request.method!=="GET")return json({error:"Canary agent grants disabled"},403)}
    }
-   if(url.pathname==="/mcp")return await mcp(request,env.DB,ownerEmail,maintenanceRecovery,env.WORKBENCH_COORDINATION_READ_TOKEN?createGitHubCoordinationReader({token:env.WORKBENCH_COORDINATION_READ_TOKEN}):undefined);
+   if(url.pathname==="/mcp")return await mcp(request,env.DB,ownerEmail,maintenanceRecovery,createConfiguredCoordinationReader({db:env.DB,env}));
    if(url.pathname==="/api/site/provenance"||url.pathname==="/api/site/agent-access"){
     if(!await owner(request,env.DB,ownerEmail)||!originAllowed(request))return json({error:"Owner identity required"},403);
     if(url.pathname.endsWith("provenance")&&request.method==="GET")return json({sourceCommit,storage:"D1",workspace:"separate",agentAccess:"explicit project opt-in",providerExecution:"external authorized adapter only"});

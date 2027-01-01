@@ -648,6 +648,7 @@ struct WorkbenchSettingsSheet:View{
             Picker("Accent",selection:$selectedAccent){ForEach(["violet","blue","sage","amber"],id:\.self){Text($0.capitalized).tag($0)}}
             ButtonP(title:"Connection",icon:"gearshape"){connection=true}
             ButtonP(title:"Delivery Workflow"){workflowOpen=true}
+            if m.state.githubConnectionAvailable == true,let endpoint=try? APIEndpoint(m.baseURL){ButtonP(title:"GitHub Connection (Optional)",icon:"arrow.up.right.square"){m.openURL(endpoint.url.appendingPathComponent("github-connection.html").absoluteString)}}
             if let u=URL(string:m.baseURL),u.host?.hasSuffix(".chatgpt.site")==true{ButtonP(title:"Agent Access"){m.openURL(m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+"/site-agent-access.html")}}
             Text("Workshop Provider").font(.headline)
             Text(m.state.workshopProvider?.configured == true ? "Ollama Cloud Configured" : "No Live Provider Configured").small()

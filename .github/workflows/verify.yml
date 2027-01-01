@@ -62,7 +62,7 @@ jobs:
         run: |
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           failed=0
-          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-workshop-mode-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser qa-layered-browser qa-terminal-recovery-browser qa-draft-purge-browser qa-guide-rebind-browser qa-in-tab-browser qa-unified-batch-browser qa-duplicate-auto-batch-browser qa-wave-browser qa-manager-office-experimental qa-shared-bottom-nav-browser qa-rest-access-browser qa-nine-phase-browser qa-form-controls-browser; do
+          for suite in qa-browser qa-lifecycle-browser qa-pipeline-browser qa-workshop-browser qa-workshop-mode-browser qa-pm-browser qa-command-deck-browser qa-adoption-browser qa-layered-browser qa-terminal-recovery-browser qa-draft-purge-browser qa-guide-rebind-browser qa-in-tab-browser qa-unified-batch-browser qa-duplicate-auto-batch-browser qa-wave-browser qa-manager-office-experimental qa-shared-bottom-nav-browser qa-rest-access-browser qa-github-connection-browser qa-nine-phase-browser qa-form-controls-browser; do
             echo "Qualifying $suite"
             WORKBENCH_PROOF_DIR=".tmp/proofs/$suite" node "scripts/$suite.mjs" || { echo "::error::Browser suite failed: $suite"; failed=1; }
           done

@@ -1,4 +1,5 @@
-import {createGitHubCoordinationReader} from '../core/coordinated-delivery.mjs';
+import {createConfiguredCoordinationReader,githubConnectionPath,githubConnectionRoute} from './github-connection.mjs';
+import {connectionEnvironment} from './github-connection-key.mjs';
 import {isRestResource,restResource} from './rest-resources.mjs';
 import {createLocalHumanAuth} from './local-human-auth.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
@@ -36,6 +37,8 @@ await chmod(data+".sqlite",0o600);
 await store.migrate();
 const verifyLegacy=async()=>{if(await readFile(data,"utf8")!==legacyRaw)throw new APIError("Legacy file changed; stop old writers and reconcile",503);};
 const localAuth=createLocalHumanAuth();
+const connectionEnv=await connectionEnvironment(process.env);
+const coordinationReader=createConfiguredCoordinationReader({db:store.db,env:connectionEnv});
 let chain=Promise.resolve();
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 function respond(res,status,body,contentType="application/json; charset=utf-8",extraHeaders={}){
@@ -57,12 +60,12 @@ const endpoint=http.createServer(async(req,res)=>{
     const u=new URL(req.url,"http://127.0.0.1:"+port);
     if(localAuth&&await localAuth.route(req,res,u,respond))return;
     const human=localAuth?.human(req)??null;
-    if(isRestManagement(u.pathname)||isRestResource(u.pathname)){
+    if(isRestManagement(u.pathname)||isRestResource(u.pathname)||githubConnectionPath(u.pathname)){
       await verifyLegacy();const rawHeaders=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')rawHeaders.set(k,v);
       const body=req.method==='POST'?JSON.stringify(await readJSON(req)):undefined;
       if(body!==undefined)rawHeaders.delete('content-length');
       const request=new Request('http://'+host+u.pathname+u.search,{method:req.method,headers:rawHeaders,...body===undefined?{}:{body}});
-      const r=await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store,coordinationReader:process.env.WORKBENCH_COORDINATION_READ_TOKEN?createGitHubCoordinationReader({token:process.env.WORKBENCH_COORDINATION_READ_TOKEN}):undefined});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
+      const r=githubConnectionPath(u.pathname)?await githubConnectionRoute(request,store.db,{env:connectionEnv,human}):await (isRestResource(u.pathname)?restResource:restManagement)(request,store.db,{enabled:restEnabled(process.env)&&!!localAuth&&(!isRestResource(u.pathname)||process.env.REST_MACHINE_ENABLED!=="0"),human,store,coordinationReader});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;
     }
     if(localAuth&&!human){
       if(u.pathname.startsWith('/api/'))return respond(res,401,{error:'Local sign-in required'});
@@ -79,20 +82,20 @@ const endpoint=http.createServer(async(req,res)=>{
     if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.guideProject(u.pathname.slice(12),u.searchParams.get("archive")))}
     if(u.pathname.startsWith("/api/review-history/")&&req.method==="GET"){await verifyLegacy();const view=await reviewIdentifiers(store.db,presentState(await store.readWorkspace()));return respond(res,200,reviewHistoryDetail(view,decodeURIComponent(u.pathname.slice(20))));}
-    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
+    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(["/api/actions","/api/v2/actions"].includes(u.pathname)&&req.method==="POST"){
       const action=await readJSON(req),legacy=u.pathname==="/api/actions";requireWorkshopMode(action,process.env);
       const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));const update=await guardedAction(before,action);
-        let response=legacy?workshopProviderProjection({...presentState(update),actionGuards:await actionGuards(update),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env):{schemaVersion:2,revision:update.revision};
-        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env)};return legacy?await reviewIdentifiers(store.db,response):response;});
+        let response=legacy?workshopProviderProjection({...presentState(update),actionGuards:await actionGuards(update),...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env):{schemaVersion:2,revision:update.revision};
+        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env)};return legacy?await reviewIdentifiers(store.db,response):response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});
     if(req.method!=="GET"&&req.method!=="HEAD")return respond(res,405,{error:"Method not allowed"});
     const file=path.resolve(root,"web","."+ (u.pathname==="/"?"/index.html":decodeURIComponent(u.pathname)));
     if(!file.startsWith(path.join(root,"web")+path.sep))return respond(res,403,{error:"Forbidden path"});
-    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext]);}catch{return respond(res,404,{error:"Not found"});}
+    try{const ext=path.extname(file);if(!mime[ext]||!(await stat(file)).isFile())throw Error();return respond(res,200,req.method==="HEAD"?"":await readFile(file),mime[ext],u.pathname==="/github-connection.html"?{"Content-Security-Policy":headers["Content-Security-Policy"].replace("form-action 'self'","form-action 'self' https://github.com")}:{});}catch{return respond(res,404,{error:"Not found"});}
   }catch(e){return respond(res,e instanceof APIError?e.status:500,{error:e instanceof APIError?e.message:"Internal error",...(e.details||{})});}
 });
 endpoint.listen(port,"127.0.0.1",()=>console.log("Workbench listening at http://127.0.0.1:"+port+" (local only)"));
