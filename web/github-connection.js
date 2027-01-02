@@ -2,7 +2,7 @@ const panelMarkup=`<p id="github-status" role="status" class="row-meta">Loading�
 export function mountGithubConnection(root,{onBack}={}){
  root.classList.add('github-connection-panel');root.innerHTML=panelMarkup;
  if(onBack){const b=document.createElement('button');b.type='button';b.className='text-button';b.textContent='Back To Settings';b.addEventListener('click',onBack);root.prepend(b)}
-const byId=id=>root.querySelector('#'+id),message=text=>byId('github-status').textContent=text;
+const byId=id=>root.querySelector('#'+id),message=text=>{const n=byId('github-status');n.textContent=text;n.classList.toggle('github-visually-hidden',!text)};
 const panel=byId('github-connections'),connect=byId('connect-github'),recover=byId('recover-github'),form=byId('github-recover-form'),importError=byId('github-import-error'),actionError=byId('github-action-error');
 let busy=false,sharedApp=null,preview=false;
 const element=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
@@ -34,7 +34,7 @@ async function load(){
   const setupAllowed=v.available||preview,active=v.connections||[];
   connect.hidden=!setupAllowed||!sharedApp&&(registrations.length>0||waiting.length>0||active.length>0);connect.disabled=preview;connect.textContent=sharedApp?'+':'Connect GitHub';connect.classList.toggle('github-add-icon',!!sharedApp);connect.setAttribute('aria-label',sharedApp?'Add Connection':'Connect GitHub');connect.title=sharedApp?'Add Connection':'';
   recover.hidden=!setupAllowed||!!sharedApp||registrations.length>0;recover.disabled=false;form.querySelector('button[type=submit]').disabled=preview;
-  message(preview?'Staging Preview':!v.available?(v.legacyConfigured?'Existing Connection Configured':'Setup Needed'):sharedApp?'':active.length?'':'Connect GitHub');byId('github-status').classList.toggle('github-visually-hidden',!!sharedApp&&v.available&&!preview);
+  message(preview?'Staging Preview':!v.available?(v.legacyConfigured?'Existing Connection Configured':'Setup Needed'):'');
   if(sharedApp){
    const actions=[],settings=safeLink(sharedApp.settingsUrl,'settings','⚙︎');if(settings&&(v.available||preview)){settings.className='github-icon';settings.setAttribute('aria-label','App Settings');settings.title='App Settings';settings.target='_blank';settings.rel='noopener noreferrer';if(preview){settings.removeAttribute('href');settings.setAttribute('aria-disabled','true')}actions.push(settings)}
    if((v.available||preview)&&!active.length&&!guidedPending.length&&!installations.length&&!(v.pending||[]).length)actions.push(icon('×','Forget App',()=>{if(window.confirm('Forget This GitHub App? This removes its saved registration and key from Workbench only. It does not delete or uninstall the App on GitHub.'))act('/forget-shared',{},'App Forgotten')}));
@@ -60,7 +60,7 @@ async function load(){
   for(const p of v.pending||[]){const a=safeLink(p.installUrl,'install','Open GitHub');card(p.account,p.status+' · Pending GitHub Authorization',v.available?[...a?[a]:[],button('Finish Setup',()=>act('/finish',{id:p.id})),dismiss(p.id)]:[dismiss(p.id)])}
   const shown=new Set([...registrations,...(sharedApp?[]:waiting),...guidedPending,...installations,...(v.pending||[])].map(x=>x.id));
   for(const p of v.partialSetups||[])if(!shown.has(p.id))card(p.expired?'Expired GitHub Setup':'Interrupted GitHub Setup',p.account||'App setup is not complete',[dismiss(p.id)]);
-  if((v.recovery||[]).length&&!sharedApp&&!registrations.length)message('Setup interrupted. Use your existing App instead of creating another.');
+  if((v.recovery||[]).length&&!sharedApp&&!registrations.length)message('Setup interrupted. Use your existing App instead of creating another.')
  }catch(e){message('Connection Unavailable');errorText(actionError,e.message);connect.hidden=true;recover.hidden=true;form.hidden=true}
 }
 connect.addEventListener('click',async()=>{
