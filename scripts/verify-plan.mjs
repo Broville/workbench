@@ -10,7 +10,12 @@ const runPolicy='full-verify-v1: hosted ubuntu-latest/macos-latest; Node 22; pin
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const api=(route)=>JSON.parse(execFileSync('gh',['api',route],{encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024}));
 const markdown=p=>/^(README\.md|AGENTS\.md|mac\/README\.md|docs\/[^/]+\.md|skills\/workbench\/SKILL\.md)$/.test(p);
-const portableOnly=p=>/^(tests\/[^/]+\.test\.mjs|scripts\/qa-[a-z-]+-browser\.mjs|scripts\/qa-browser\.mjs|web\/(app\.js|index\.html|styles\.css|action-keys\.mjs|activity\.mjs|attachments\.mjs|markdown\.mjs))$/.test(p);
+// Exact read-only web presentation leaves and their unit tests. Do not infer
+// native independence from a directory or filename: core imports web/activity
+// and web/action-keys, and web/app includes authorization and shared contracts.
+const portableLeaves=new Set(['web/manager-office.mjs','web/patch-notes.mjs','web/workshop-list.mjs',
+  'tests/manager-office.test.mjs','tests/patch-notes.test.mjs','tests/workshop-list.test.mjs']);
+const portableOnly=p=>portableLeaves.has(p);
 export function classify(paths,{known=true,providerUnrestricted=false}={}){
   if(!known||!providerUnrestricted||!Array.isArray(paths)||!paths.length)return{portable:'full',native:'full',reason:'Unknown inputs or provider context; full suites'};
   if(paths.every(markdown))return{portable:'docs',native:'skip',reason:'Markdown-only change; documentation checks'};
@@ -34,7 +39,35 @@ const time=x=>Date.parse(x);
 function within(value,start,end){
   return Number.isFinite(time(value))&&Number.isFinite(time(start))&&Number.isFinite(time(end))&&time(start)<=time(value)&&time(value)<=time(end);
 }
-export function qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,now=Date.now()}){
+// GitHub's step timestamps are whole seconds, while the uploaded artifact's
+// recorded creation can be the next second after the successful action log.
+// A single-second mismatch is admissible ONLY when the same authenticated job
+// log positively binds the exact action, artifact, size, digest and upload.
+function skewCandidate(artifact,upload,job){
+  return time(artifact?.created_at)===time(upload?.completed_at)+1000&&
+    within(artifact?.created_at,upload?.started_at,job?.completed_at);
+}
+function artifactTiming(artifact,upload,job,jobLog){
+  if(within(artifact.created_at,upload.started_at,upload.completed_at))return 'step';
+  if(!skewCandidate(artifact,upload,job)||typeof jobLog!=='string'||
+     !Number.isSafeInteger(artifact.id)||artifact.id<1||!Number.isSafeInteger(artifact.size_in_bytes)||artifact.size_in_bytes<1||
+     !/^sha256:[0-9a-f]{64}$/.test(artifact.digest||''))return null;
+  const expected=['##[group]Run actions/upload-artifact@v4','  name: '+artifact.name,
+    '  path: .tmp/qualification/qualification.json',
+    'SHA256 digest of uploaded artifact zip is '+artifact.digest.slice(7),
+    'Artifact '+artifact.name+'.zip successfully finalized. Artifact ID '+artifact.id,
+    'Artifact '+artifact.name+' has been successfully uploaded! Final size is '+artifact.size_in_bytes+' bytes. Artifact ID is '+artifact.id];
+  const rows=jobLog.split(/\r?\n/).map(line=>line.match(/^\uFEFF?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z) (.*)$/)).filter(Boolean);
+  let previous=-1,previousTime=-Infinity;
+  for(const message of expected){
+    const matches=rows.map((row,index)=>({row,index})).filter(({row})=>row[2]===message&&
+      time(row[1])>=time(upload.started_at)&&time(row[1])<time(upload.completed_at)+1000);
+    if(matches.length!==1||matches[0].index<=previous||time(matches[0].row[1])<previousTime)return null;
+    previous=matches[0].index;previousTime=time(matches[0].row[1]);
+  }
+  return 'job-log';
+}
+export function qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,jobLog,now=Date.now()}){
   if(!proof||!run||!job||!artifact||!history||!exact.test(tree)||!exact.test(workflowBlob)||!exact.test(base)||
      !runMatchesPR(run,pr,repositoryId)||!['native','portable'].includes(lane))return false;
   const seals=job.steps?.filter(s=>s.name==='Seal full qualification provenance')||[];
@@ -50,7 +83,7 @@ export function qualifiedProof({proof,run,job,artifact,archiveDigest,history,tre
     within(upload.started_at,seal.completed_at,job.completed_at)&&within(upload.completed_at,upload.started_at,job.completed_at)&&
     artifact.name===`qualified-${lane}`&&artifact.expired===false&&artifact.workflow_run?.id===run.id&&
     artifact.workflow_run.repository_id===repositoryId&&artifact.workflow_run.head_repository_id===repositoryId&&
-    artifact.workflow_run.head_sha===run.head_sha&&within(artifact.created_at,upload.started_at,upload.completed_at)&&
+    artifact.workflow_run.head_sha===run.head_sha&&Boolean(artifactTiming(artifact,upload,job,jobLog))&&
     /^sha256:[0-9a-f]{64}$/.test(artifact.digest||'')&&archiveDigest===artifact.digest&&
     proof.lane===lane&&proof.tree===tree&&proof.workflowBlob===workflowBlob&&proof.policy===runPolicy&&proof.pr===pr.number&&
     exact.test(proof.checkedCommit)&&history.sha===proof.checkedCommit&&history.tree?.sha===tree&&
@@ -66,7 +99,7 @@ function verifiedUnrestricted(repo,baseRef){
 }
 // Exact head lookup avoids the recent-run-window problem. Independently bind the
 // provider's current run detail and exact attempt job to the downloaded sealed ZIP.
-export function priorProof(repo,pr,repositoryId,base,tree,workflowBlob,lane,{get=api,download=id=>execFileSync('gh',['api',`repos/${repo}/actions/artifacts/${id}/zip`],{timeout:15000,maxBuffer:65536}),unpack,now=Date.now()}={}){
+export function priorProof(repo,pr,repositoryId,base,tree,workflowBlob,lane,{get=api,download=id=>execFileSync('gh',['api',`repos/${repo}/actions/artifacts/${id}/zip`],{timeout:15000,maxBuffer:65536}),unpack,readJobLog=id=>execFileSync('gh',['api',`repos/${repo}/actions/jobs/${id}/logs`],{encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024}),now=Date.now()}={}){
   try{
     const result=get(`repos/${repo}/actions/workflows/verify.yml/runs?event=pull_request&status=success&head_sha=${pr.head.sha}&per_page=100`);
     for(const candidate of result.workflow_runs||[]){
@@ -94,8 +127,10 @@ export function priorProof(repo,pr,repositoryId,base,tree,workflowBlob,lane,{get
       }
       if(!exact.test(proof?.checkedCommit||''))continue;
       const history=get(`repos/${repo}/git/commits/${proof.checkedCommit}`);
-      if(!qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,now}))continue;
-      return {runId:run.id,attempt:run.run_attempt,jobId:job.id,artifactId:artifact.id,artifactDigest:archiveDigest,checkedCommit:proof.checkedCommit};
+      const seal=job.steps?.find(s=>s.name==='Seal full qualification provenance'),upload=job.steps?.find(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v4');
+      const jobLog=skewCandidate(artifact,upload,job)?readJobLog(job.id):undefined;
+      if(!qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,jobLog,now}))continue;
+      return {runId:run.id,attempt:run.run_attempt,jobId:job.id,artifactId:artifact.id,artifactDigest:archiveDigest,checkedCommit:proof.checkedCommit,artifactTiming:artifactTiming(artifact,upload,job,jobLog)};
     }
   }catch(e){console.log(`No reusable ${lane} proof: ${e.message.split('\n')[0]}`)}
   return null;
