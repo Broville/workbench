@@ -1,3 +1,4 @@
+import {workspaceView} from './workspace-view.mjs';
 import {ownerReceiptPath,lookupApprovalReceipt,validateCompactApproval,receiptForAction} from './owner-receipts.mjs';
 import {createConfiguredCoordinationReader,githubConnectionPath,githubConnectionRoute} from "./github-connection.mjs";
 import {isRestResource,restResource} from './rest-resources.mjs';
@@ -55,6 +56,7 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
     if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readWorkspace()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
+    if(url.pathname==="/api/v3/workspace"&&request.method==="GET")return json(await workspaceView(storeFactory(env.DB),url,{env,workshopDisabled,capabilities:{githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}}}));
     if(url.pathname==="/api/state"&&request.method==="GET"){
       const snapshot=await storeFactory(env.DB).readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),approvalReceiptVersion:3,githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled);return json(await reviewIdentifiers(env.DB,view));
     }

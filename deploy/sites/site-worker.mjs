@@ -144,7 +144,7 @@ export function createSiteWorker({ownerEmail,sourceCommit,assets,canary=null,wor
    const result=await baseline.fetch(request,{...env,REST_API_ENABLED:canary&&restPreview?"1":"0",REST_MACHINE_ENABLED:"0",ASSETS:assets});
    // Read actual existing grants without changing them. A pending conversation is not
    // represented as an available agent when this Site explicitly disabled its access.
-   if(result.ok&&(url.pathname==="/api/state"||url.pathname==="/api/actions")){
+   if(result.ok&&(url.pathname==="/api/state"||url.pathname==="/api/actions"||url.pathname==="/api/v3/workspace")){
     const view=await result.json();if(!view.workshopSessions?.length)return new Response(JSON.stringify(view),{status:result.status,headers:result.headers});
     const grants=await stmt(env.DB,"SELECT project_id,identity_key,enabled FROM workbench_site_agent_grants").all();
     const enabled=new Map((grants.results||[]).filter(g=>g.enabled===1).map(g=>[g.project_id,g.identity_key]));

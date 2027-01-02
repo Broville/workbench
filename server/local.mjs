@@ -1,3 +1,4 @@
+import {workspaceView} from './workspace-view.mjs';
 import {ownerReceiptPath,lookupApprovalReceipt,validateCompactApproval,receiptForAction} from './owner-receipts.mjs';
 import {createConfiguredCoordinationReader,githubConnectionPath,githubConnectionRoute} from './github-connection.mjs';
 import {connectionEnvironment} from './github-connection-key.mjs';
@@ -83,6 +84,7 @@ const endpoint=http.createServer(async(req,res)=>{
     if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.guideProject(u.pathname.slice(12),u.searchParams.get("archive")))}
     if(u.pathname.startsWith("/api/review-history/")&&req.method==="GET"){await verifyLegacy();const view=await reviewIdentifiers(store.db,presentState(await store.readWorkspace()));return respond(res,200,reviewHistoryDetail(view,decodeURIComponent(u.pathname.slice(20))));}
+    if(u.pathname==="/api/v3/workspace"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await workspaceView(store,u,{env:process.env,capabilities:{...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}}}));}
     if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(ownerReceiptPath(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await lookupApprovalReceipt(store,u));}

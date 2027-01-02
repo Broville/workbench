@@ -125,6 +125,34 @@ export class SqlStore {
    }
    throw new APIError("Workspace changed while loading; retry",409);
  }
+ // Human-only, revision-pinned presentation reader. It is not a reducer input:
+ // retained audit archives, report receipts and dormant upload records are not
+ // hydrated into routine views. Owner actions still read/validate exact guards.
+ async readOwnerView(view,{since=null,observedAt=null,now=new Date().toISOString()}={}){
+   await this.migrate();
+   const history=['activity','detail'].includes(view),allIssues=history||['issues','projects','manager'].includes(view),allReviews=history||view==='workshops';
+   const current=checkMeta(await stmt(this.db,metaSQL).first()),from=Date.parse(observedAt),at=Date.parse(now);
+   if(since===current.revision&&Number.isFinite(from)&&from<=at&&at-from<60000){
+     // Time-dependent lease/status projections must be refreshed even if no
+     // database revision changed. Other time-based badges refresh at 60s.
+     const crossed=await stmt(this.db,`SELECT 1 AS expired FROM workbench_records WHERE (kind='projects' AND json_extract(record,'$.worker.leaseExpiresAt')>? AND json_extract(record,'$.worker.leaseExpiresAt')<=?) OR (kind='workstreams' AND json_extract(record,'$.status')='running' AND ((json_extract(record,'$.workerRun.retained')=1 AND json_extract(record,'$.workerRun.leaseExpiresAt')>? AND json_extract(record,'$.workerRun.leaseExpiresAt')<=?) OR (COALESCE(json_extract(record,'$.workerRun.retained'),0)!=1 AND julianday(json_extract(record,'$.updatedAt'))+1>julianday(?) AND julianday(json_extract(record,'$.updatedAt'))+1<=julianday(?)))) LIMIT 1`,observedAt,now,observedAt,now,observedAt,now).first();
+     if(!crossed&&await this.currentRevision()===current.revision)return {unchanged:true,revision:current.revision};
+   }
+   const active="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR (kind='issues' AND id IN (SELECT json_extract(record,'$.queueControl.activeIssueId') FROM workbench_records WHERE kind='projects' UNION SELECT j.value FROM workbench_records p,json_each(p.record,'$.queueControl.activeBatch.issueIds') j WHERE p.kind='projects')))",reviewActive="(json_extract(record,'$.status') IN ('pending','draft','changes_requested') OR json_extract(record,'$.issueId') IN (SELECT id FROM workbench_pipeline_records WHERE kind='issues' AND COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')))";
+   const conditions=["kind IN ('projects','workstreams','captures','artifactBindings','workshopSessions')",`(kind IN ('issues','intakes') AND ${allIssues?'1':active})`,`(kind IN ('reviews','pmReviews','questions') AND ${allReviews?'1':reviewActive})`,history?"kind='events'":"(kind='events' AND ordinal>COALESCE((SELECT MAX(ordinal)-60 FROM workbench_records WHERE kind='events'),-1))"];
+   conditions.push("kind='workshopMessages'");
+   if(history)conditions.push("kind='artifacts'", "kind='visualOptions'");
+   const where='('+conditions.join(' OR ')+')';
+   for(let attempt=0;attempt<3;attempt++){
+     const start=checkMeta(await stmt(this.db,metaSQL).first()),state={...emptyState(),revision:start.revision};let kind='',ordinal=-1,valid=true;
+     for(;;){const [m,r]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,`SELECT kind,ordinal,record FROM workbench_snapshot_v7 WHERE ${where} AND (kind>? OR (kind=? AND ordinal>?)) ORDER BY kind,ordinal LIMIT 64`,kind,kind,ordinal)]);if(checkMeta(results(m)[0]).revision!==start.revision){valid=false;break;}const page=results(r);for(const row of page){const record=JSON.parse(row.record);if(!history&&row.kind==='events'){delete record.originalPlanArchive;delete record.priorRunArchive;delete record.compatibilityArchive;delete record.maintenanceArchive;} (state[row.kind]??=[]).push(record);}if(page.length<64)break;({kind,ordinal}=page.at(-1));}
+     if(!valid)continue;
+     let omittedCounts=null;if(!allIssues){const [m,counts]=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,`SELECT json_extract(record,'$.status') AS status,COUNT(*) AS count FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.status') IN ('closed','retired','superseded') AND json_extract(record,'$.batchRootId') IS NULL AND json_extract(record,'$.plannedBatchId') IS NULL GROUP BY json_extract(record,'$.status')`)]);if(checkMeta(results(m)[0]).revision!==start.revision)continue;omittedCounts=Object.fromEntries(results(counts).map(x=>[x.status,x.count]));}
+     if(history)for(const issue of state.issues||[]){await validatePlanArchive(issue,state.events);await verifyPriorRunArchives(issue,state.events);}
+     return {state,history,omittedCounts};
+   }
+   throw new APIError('Workspace changed while loading view; retry',409);
+ }
  // Decision reader never migrates or writes. A migrated store reads only the requested slice.
  async decisions(grant,url){
    const {after,afterId,limit}=decisionQuery(grant,url);

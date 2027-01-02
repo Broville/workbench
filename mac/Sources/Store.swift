@@ -57,6 +57,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     private let persist:Bool
     private var generation=0
     private var quietInFlight=false
+    private var scopedWorkspaceSupported:Bool?=nil
     private var session:URLSession?
     init(fixture:Bool=false,persist:Bool=false,session:URLSession?=nil){
         self.fixture=fixture;self.persist=persist;self.session=session
@@ -95,18 +96,22 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func openCapture(){captureOpen=true}
+    private var requestedView:String {
+        if let detail=currentDetail {switch detail{case .history,.milestone:return "detail";case .project,.issueLibrary,.issue:return "issues";case .workshop:return "workshops";case .review,.attention:return "reviews";case .status:return "today"}}
+        switch section{case .today,.capture:return "today";case .projects:return "projects";case .issues:return "issues";case .reviews:return "reviews";case .workshops:return "workshops";case .activity:return "activity"}
+    }
     func closeAllDetails(){detailStack=[]}
     func openDetail(_ next:WorkbenchDetail){
         if currentDetail==next{return}
         if let earlier=detailStack.firstIndex(of:next){detailStack=Array(detailStack.prefix(earlier+1));return}
-        detailStack.append(next)
+        detailStack.append(next);Task{await self.quietRefresh()}
     }
     func closeDetail(){
         guard let previous=detailStack.popLast() else{return}
-        focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+        focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;Task{await self.quietRefresh()}
     }
     func changeSection(_ s:Section){if s == .capture{openCapture();return};closeAllDetails();section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=workshopRows.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=workshopRows.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break};Task{await self.quietRefresh()}
     }
     func selectReview(_ id:String){
         if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){openDetail(.review(a.targetId));return}
@@ -138,7 +143,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         };guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
         if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll();pendingApprovals.removeAll();pendingApprovalAttempts.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
+        generation+=1;scopedWorkspaceSupported=nil;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }
@@ -146,13 +151,13 @@ enum LinkState {case disconnected,connecting,connected,failed}
         guard !fixture,!busy else{return};busy=true;link = .connecting;message="Connecting…"
         generation+=1;let g=generation
         defer{if generation==g{busy=false}}
-        do{let updated=try await client().fetch();guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection();await reconcileApprovals(try client())}
+        do{let view=requestedView;let updated=try await client().fetchView(view);guard generation==g else{return};scopedWorkspaceSupported=updated.workspaceViewVersion==3;state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection();await reconcileApprovals(try client())}
         catch{guard generation==g else{return};link = .failed;message="Disconnected · "+error.localizedDescription}
     }
     func quietRefresh()async{
         guard !fixture,!busy,!quietInFlight,!settingsOpen,(link == .connected || (link == .failed && lastSynced != nil)) else{return}
         quietInFlight=true;let g=generation;defer{quietInFlight=false}
-        do{let updated=try await client().fetch();guard generation==g,!busy,updated.revision>=state.revision else{return}
+        do{let view=requestedView;let c=try client();let updated:WorkbenchState;if scopedWorkspaceSupported==false{updated=try await c.fetch()}else{updated=try await c.fetchView(view,known:state)};guard generation==g,!busy,view==requestedView,updated.revision>=state.revision else{return};scopedWorkspaceSupported=updated.workspaceViewVersion==3
             if updated != state{state=updated;repairSelection()};lastSynced=Date();if !pendingApprovals.isEmpty{await reconcileApprovals(try client())};if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
         }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
     }
@@ -223,7 +228,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         // read-only layers and are never auto-opened as a completion redirect.
         if let index=detailStack.firstIndex(where:{!validDetail($0)}){
             let removed=detailStack[index];detailStack=Array(detailStack.prefix(index))
-            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;Task{await self.quietRefresh()}
         }
         switch section{
         case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
