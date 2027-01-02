@@ -576,8 +576,13 @@ import UniformTypeIdentifiers
     let retirementApproved=await m.write("issue.retire",retirementPayload,precondition:retirementGuard)
     verify(retirementApproved && m.state.projects.first(where:{$0.id==retirementProject.id})?.worker?.phase=="cancel_requested" && m.state.projects.first(where:{$0.id==retirementProject.id})?.queueControl?.activeIssueId==old.id,"native owner approval fences selected root until stop")
     nativeFixtureStep("retirement-complete",project:retirementProject.id,issue:old.id);await m.refresh()
-    let retired=m.state.issues?.first(where:{$0.id==old.id}),afterRetirement=m.state.projects.first(where:{$0.id==retirementProject.id})
-    verify(retired?.status=="retired" && retired?.retirement?.reason=="Native fictional owner changed direction" && retired?.retirement?.replacement?.issueId==replacement.id && afterRetirement?.worker?.phase=="cancelled" && afterRetirement?.queueControl?.activeIssueId==replacement.id,"native retired Not Planned history and next exact root")
+    let afterRetirement=m.state.projects.first(where:{$0.id==retirementProject.id})
+    verify(afterRetirement?.worker?.phase=="cancelled" && afterRetirement?.queueControl?.activeIssueId==replacement.id && m.state.issues?.first(where:{$0.id==replacement.id})?.status=="open","native scoped view selects next exact root after retirement")
+    // A routine scoped view deliberately omits retired issues; explicitly read
+    // owner history to verify the immutable retirement and exact replacement.
+    let historyState=try! await m.client().fetchView("detail")
+    let retired=historyState.issues?.first(where:{$0.id==old.id})
+    verify(retired?.status=="retired" && retired?.retirement?.reason=="Native fictional owner changed direction" && retired?.retirement?.replacement?.issueId==replacement.id && historyState.projects.first(where:{$0.id==retirementProject.id})?.queueControl?.activeIssueId==replacement.id,"native retired Not Planned history and next exact root")
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{
