@@ -67,7 +67,7 @@ struct RootView:View {
             Spacer()
             ButtonP(title:managersOffice ? "Advanced workspace":"Manager’s Office (experimental)"){managerClock=Date();managersOffice.toggle()}
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
-            else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
+            else if m.link != .connected {Badge(value:m.link == .connecting ? "Connecting":"Disconnected",tint:P.amber).accessibilityLabel(m.link == .connecting ? "Connecting to Workbench":"Disconnected from Workbench")}
             if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
             requestIssueControl.opacity(detailPresented ? 0:1).accessibilityHidden(detailPresented)
 

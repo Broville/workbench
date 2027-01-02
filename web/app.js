@@ -133,7 +133,7 @@ function nav(){
   syncChildren(container,routes.filter(r=>r.id!=='manager').map(r=>el('a',{class:'nav-item',href:routeHref(r.id),'aria-label':r.mobile,title:r.mobile,'aria-current':current===r.id?'page':undefined},navigationGlyph(r.id),el('span',{class:'nav-label',text:r.mobile}),r.id==='reviews'&&n?el('span',{class:'nav-count','aria-label':n+' pending reviews',text:n}):null)));
 }
 function toast(text,error=false){clearTimeout(noticeTimer);const n=$('notice');n.className='notice'+(error?' error':'');n.textContent=text;n.hidden=false;noticeTimer=setTimeout(()=>n.hidden=true,error?9000:3500);}
-function connection(){const c=$('connection-status');c.className='connection '+(online?'online':problem?'offline':'');c.lastElementChild.textContent=online?'Connected':problem?'Disconnected':'Connecting…';}
+function connection(){const c=$('connection-status');c.hidden=online;c.className='connection '+(online?'online':problem?'offline':'');c.lastElementChild.textContent=online?'Connected':problem?'Disconnected':'Connecting…';}
 function setProblem(message){problem=message;online=false;connection();}
 function validateState(x){if(!x||x.schemaVersion!==1||!Number.isInteger(x.revision)||!['projects','workstreams','reviews','events'].every(k=>Array.isArray(x[k])))throw Error('The service returned an unexpected state format.');return x;}
 let workspaceFlight=null,workspaceQueued=false,workspaceLegacy=false;
