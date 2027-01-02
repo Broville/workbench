@@ -5,7 +5,7 @@ import {reconcileQuestions} from '../core/pm-review.mjs';
 import {applyReport} from '../core/report.mjs';
 import {actionSelectors,reportSelectors} from './store.mjs';
 import {decodeRestJSON,projectBinding,tokenDigest} from './rest-identity.mjs';
-export const AGENT_REPORT_TYPES=Object.freeze(["skill.version","progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.plan","issue.auto_batch","issue.duplicate_check","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link","delivery.guide","delivery.practice","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"]);
+export const AGENT_REPORT_TYPES=Object.freeze(["skill.version","progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.plan","issue.auto_batch","issue.queue","issue.dependencies","issue.adopt_request","intake.split","issue.duplicate_check","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link","delivery.guide","delivery.practice","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"]);
 const fail=(m,status=400)=>{throw new APIError(m,status)};
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
 const key=v=>typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(v);
@@ -27,9 +27,9 @@ export async function workflowRead(store,g,p){
 export async function workflowIntake(request,store,g,p){
  if(g.preset!=='full_agent')fail('Full Agent Access required',403);
  const input=await decodeRestJSON(request),id=request.headers.get('idempotency-key');
- if(!key(id)||!exact(input,['text','artifactIds'])||typeof input.text!=='string'||!input.text.trim()||new TextEncoder().encode(input.text).length>11000||input.artifactIds!==undefined&&(!Array.isArray(input.artifactIds)||input.artifactIds.length>10))fail('Exact intake source and text required');
+ if(!key(id)||!exact(input,['text','artifactIds','scopes'])||typeof input.text!=='string'||!input.text.trim()||new TextEncoder().encode(input.text).length>11000||input.artifactIds!==undefined&&(!Array.isArray(input.artifactIds)||input.artifactIds.length>10))fail('Exact intake source and text required');
  const requestId=await restIntakeSourceId(g,p,id),sourceId=requestId.slice('workbench:'.length);
- const action={type:'intake.request',payload:{projectId:p.id,channel:'workbench',sourceId,text:input.text,artifactIds:input.artifactIds??[]}};
+ const action={type:'intake.request',payload:{projectId:p.id,channel:'workbench',sourceId,text:input.text,artifactIds:input.artifactIds??[],...input.scopes!==undefined?{scopes:input.scopes}:{}}};
  const before=await store.readMutation(actionSelectors(action));source(before,p,{write:true});
  const prior=before.intakes?.find(x=>x.id===requestId);
  if(prior&&(prior.source?.authority!=='scoped-rest-agent'||prior.source?.reporterId!==g.principalId||prior.input?.purgeFenced))fail('Intake source unavailable or outside credential',409);
@@ -49,7 +49,7 @@ export async function workflowReport(request,store,g,p,{coordinationReader}={}){
  if(g.preset!=='full_agent')fail('Full Agent Access required',403);
  const report=await decodeRestJSON(request);
  if(!report||report.projectId!==p.id||!AGENT_REPORT_TYPES.includes(report.type))fail('Report outside exact agent workflow scope',403);
- const grant={id:g.principalId,label:g.reporterLabel,projects:[p.id],types:AGENT_REPORT_TYPES,workstreams:[]};
+ const grant={id:g.principalId,label:g.reporterLabel,actorId:g.actorId,credentialId:g.id,projects:[p.id],types:AGENT_REPORT_TYPES,workstreams:[]};
  const allowPendingShelf=report.type==='worker.lifecycle'&&['heartbeat','checkpoint','pause_ack','cancel_ack','success','failure'].includes(report.op);
  const before=await store.readMutation(reportSelectors(report,grant));source(before,p,{write:true,allowPendingShelf});
  grant.workstreams=(before.workstreams??[]).filter(w=>w.projectId===p.id&&!w.orphanRemoval).map(w=>w.id);

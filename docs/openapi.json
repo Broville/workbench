@@ -2599,7 +2599,7 @@
             "description": "Exact idempotent replay"
           }
         },
-        "description": "Stable Idempotency-Key and exact quoted If-Match on new intake; does not approve or create provider issues.",
+        "description": "Stable Idempotency-Key and exact quoted If-Match on new intake; does not approve or create provider issues. Optional distinct scopes are proposals only; each requires exact duplicate preflight and owner draft approval.",
         "x-workbench-preset": "full_agent",
         "requestBody": {
           "required": true,
@@ -2620,6 +2620,32 @@
                     "maxItems": 10,
                     "items": {
                       "type": "string"
+                    }
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "title",
+                        "body"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "maxLength": 160
+                        },
+                        "body": {
+                          "type": "string",
+                          "maxLength": 12000
+                        },
+                        "ownerSummary": {
+                          "type": "object"
+                        }
+                      }
                     }
                   }
                 }
@@ -2710,7 +2736,7 @@
             "description": "Exact idempotent replay"
           }
         },
-        "description": "Uses current exact native report schema and scope, worker and source/approval guards. Exact reportId replay is idempotent; never an owner-action passthrough.",
+        "description": "Uses current exact native report schema and scope, worker and source/approval guards. Exact reportId replay is idempotent; never an owner-action passthrough. issue.queue selects ready work, preflights an existing selection, or atomically requeues independently unclaimed untouched automatic work; no worker permit. issue.dependencies records exact immutable prerequisite identities. issue.plan may maintain an untouched automatic future plan with fresh full compatibility proof. Legacy issue.batch without proof is an explicitly rejected compatibility alias. issue.adopt_request and intake.split are proposal-only, without owner authority.",
         "x-workbench-preset": "full_agent",
         "requestBody": {
           "required": true,
@@ -2739,6 +2765,10 @@
                       "issue.batch",
                       "issue.plan",
                       "issue.auto_batch",
+                      "issue.queue",
+                      "issue.dependencies",
+                      "issue.adopt_request",
+                      "intake.split",
                       "issue.duplicate_check",
                       "issue.draft",
                       "pm.showcase",
@@ -2773,6 +2803,53 @@
                   "observedAt": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "queueRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeIssueId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dependencies": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "projectId",
+                        "issueId",
+                        "draftRevision",
+                        "repositoryId",
+                        "externalId"
+                      ],
+                      "properties": {
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "issueId": {
+                          "type": "string"
+                        },
+                        "draftRevision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "repositoryId": {
+                          "type": "string"
+                        },
+                        "externalId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "batch": {
+                    "type": "object",
+                    "description": "Exact issue.auto_batch compatibility payload (current queue revision, source, members, excluded, reason, releasePath, integratedTests)."
                   }
                 }
               }

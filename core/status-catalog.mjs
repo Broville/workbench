@@ -1,3 +1,4 @@
+import {dependencyReadiness} from "./issue-dependencies.mjs";
 import {terminalDeliveryAttention} from "./terminal-recovery.mjs";
 import {ciSelected} from "./ci-monitor.mjs";
 import {releaseProgress} from "./release.mjs";
@@ -19,6 +20,7 @@ const currentPM=(s,p,i)=>{const r=by(s.pmReviews,i?.pm?.id);return !!r&&r.status
 export function selectedStatus(s,p,now){
  const q=p.queueControl||{},id=q.activeIssueId, i=by(s.issues,id),w=p.worker?.taskId===id?p.worker:null,r=releaseProgress(p),ci=ciSelected(p,id);
  if(!id)return null;
+ if(i&&!w){const ready=dependencyReadiness(s,i);if(!ready.ready)return view("blocked",ready.reason)}
  if(q.retiringIssueId===id)return view("verifying","Retirement awaiting actual stopped worker and exact provider closure");
  const terminal=terminalDeliveryAttention(s,p);
  if(terminal&&terminal.kind!=="provider_closure")return view(terminal.ownerAction?"needs_review":terminal.kind==="missing_plan"||terminal.kind==="release_blocked"||terminal.kind==="release_target"?"blocked":"verifying",terminal.reason);
@@ -86,6 +88,7 @@ export function issueStatus(s,i,now){
  if(i.status==="adoption_pending"||i.status==="verification_pending")return view("blocked","Exact provider receipt required; no verified active work");
  if(i.status==="approved"||i.status==="changes_requested")return view("queued","Awaiting provider or draft revision");
  if(p?.status==="shelved")return view("on_hold","Project shelved");
+ if(i.status==="open"&&(!p?.worker||p.worker.taskId!==root)){const readiness=dependencyReadiness(s,i);if(!readiness.ready)return view("blocked",readiness.reason)}
  if(q.activeIssueId===root)return selectedStatus(s,p,now)||view("verifying");
  if(i.status==="open"&&(i.queued||i.queuePending||i.plannedBatchId))return view("queued",i.queuePending?"Awaiting queue capacity":"Awaiting eligible issue and actual worker start");
  return view(i.status==="open"?"on_hold":"verifying","No verified current active selection");

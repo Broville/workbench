@@ -159,7 +159,7 @@ export class SqlStore {
      const crossed=await stmt(this.db,`SELECT 1 AS expired FROM workbench_records WHERE (kind='projects' AND json_extract(record,'$.worker.leaseExpiresAt')>? AND json_extract(record,'$.worker.leaseExpiresAt')<=?) OR (kind='workstreams' AND json_extract(record,'$.status')='running' AND ((json_extract(record,'$.workerRun.retained')=1 AND json_extract(record,'$.workerRun.leaseExpiresAt')>? AND json_extract(record,'$.workerRun.leaseExpiresAt')<=?) OR (COALESCE(json_extract(record,'$.workerRun.retained'),0)!=1 AND julianday(json_extract(record,'$.updatedAt'))+1>julianday(?) AND julianday(json_extract(record,'$.updatedAt'))+1<=julianday(?)))) LIMIT 1`,observedAt,now,observedAt,now,observedAt,now).first();
      if(!crossed&&await this.currentRevision()===current.revision)return {unchanged:true,revision:current.revision};
    }
-   const active="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR (kind='issues' AND id IN (SELECT json_extract(record,'$.queueControl.activeIssueId') FROM workbench_records WHERE kind='projects' UNION SELECT j.value FROM workbench_records p,json_each(p.record,'$.queueControl.activeBatch.issueIds') j WHERE p.kind='projects')))",reviewActive="(json_extract(record,'$.status') IN ('pending','draft','changes_requested') OR COALESCE(json_extract(record,'$.issueId'),json_extract(record,'$.scope.issueId')) IN (SELECT id FROM workbench_pipeline_records WHERE kind='issues' AND COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')))";
+   const active="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR (kind='issues' AND id IN (SELECT json_extract(record,'$.queueControl.activeIssueId') FROM workbench_records WHERE kind='projects' UNION SELECT j.value FROM workbench_records p,json_each(p.record,'$.queueControl.activeBatch.issueIds') j WHERE p.kind='projects' UNION SELECT json_extract(d.value,'$.issueId') FROM workbench_pipeline_records i,json_each(i.record,'$.dependencies') d WHERE i.kind='issues' AND json_extract(i.record,'$.status')='open')))",reviewActive="(json_extract(record,'$.status') IN ('pending','draft','changes_requested') OR COALESCE(json_extract(record,'$.issueId'),json_extract(record,'$.scope.issueId')) IN (SELECT id FROM workbench_pipeline_records WHERE kind='issues' AND COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')))";
    const conditions=["kind IN ('projects','workstreams','artifactBindings')",`(kind IN ('issues','intakes') AND ${allIssues?'1':active})`,`(kind IN ('reviews','pmReviews','questions') AND ${allReviews?'1':reviewActive})`,history?"kind='events'":"(kind='events' AND ordinal>COALESCE((SELECT MAX(ordinal)-60 FROM workbench_records WHERE kind='events'),-1))"];
    if(history)conditions.push("kind IN ('workshopSessions','workshopMessages')");
    if(history)conditions.push("kind='artifacts'", "kind='visualOptions'");
@@ -204,6 +204,26 @@ export class SqlStore {
      stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE kind=? AND id=?",kind,id));
    const [m,...rs]=await this.db.batch([stmt(this.db,metaSQL),...queries]);
    const meta=checkMeta(results(m)[0]),unique=new Map();for(const row of rs.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row);
+   const dependencySeeds=selectors.filter(x=>x[0]==="dependencyRefs").flatMap(x=>JSON.parse(x[1]));
+   const changed=selectors.filter(x=>x[0]==="dependencyDependents").flatMap(x=>JSON.parse(x[1]));
+   const absorb=async(qs)=>{if(!qs.length)return;const [m2,...parts]=await this.db.batch([stmt(this.db,metaSQL),...qs]);if(checkMeta(results(m2)[0]).revision!==meta.revision)throw new APIError("Workspace changed during prerequisite verification",409);for(const row of parts.flatMap(results))unique.set(row.kind+":"+recordId(row.kind,JSON.parse(row.record)),row)};
+   // A verified prerequisite closure can reconsider only directly dependent
+   // projects under their existing owner automation settings, not agent scope.
+   if(changed.length){
+    const key=JSON.stringify(changed.slice(0,20)),sub="SELECT DISTINCT json_extract(i.record,'$.projectId') FROM workbench_pipeline_records i,json_each(i.record,'$.dependencies') d WHERE i.kind='issues' AND json_extract(i.record,'$.status')='open' AND json_extract(d.value,'$.issueId') IN (SELECT value FROM json_each(?))";
+    const found=await this.db.batch([stmt(this.db,metaSQL),stmt(this.db,"SELECT id FROM workbench_records WHERE kind='projects' AND id IN ("+sub+") LIMIT 9",key)]);
+    if(checkMeta(results(found[0])[0]).revision!==meta.revision)throw new APIError("Workspace changed during dependent lookup",409);
+    const ids=results(found[1]).map(x=>x.id);if(ids.length>8)throw new APIError("Dependent fanout exceeds safe atomic bound",409);
+    await absorb(ids.flatMap(id=>[stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND id=?",id),stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.projectId')=? AND json_extract(record,'$.status')='open' ORDER BY ordinal",id),stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? AND id LIKE 'issue:%' ORDER BY ordinal",id)]));
+   }
+   const walked=new Set();let pending=dependencySeeds;
+   for(let depth=0;depth<21;depth++){
+    const refs=[...pending,...[...unique.values()].filter(r=>r.kind==="issues").flatMap(r=>JSON.parse(r.record).dependencies??[])].filter(r=>typeof r?.issueId==="string"&&typeof r?.projectId==="string"&&!walked.has(r.projectId+":"+r.issueId));pending=[];
+    const fresh=[...new Map(refs.map(r=>[r.projectId+":"+r.issueId,r])).values()];if(!fresh.length)break;
+    if(walked.size>=100||depth===20)break;const bounded=fresh.slice(0,100-walked.size);
+    bounded.forEach(r=>walked.add(r.projectId+":"+r.issueId));
+    await absorb(bounded.flatMap(r=>[...unique.has("issues:"+r.issueId)?[]:[stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND id=? AND json_extract(record,'$.projectId')=?",r.issueId,r.projectId)],...unique.has("projects:"+r.projectId)?[]:[stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='projects' AND id=?",r.projectId)]]));
+   }
    // Hydrate only server-retained archive IDs referenced by selected issues,
    // on the same workspace revision. Never accept an agent-provided plan ID.
    const refs=[...new Set([...unique.values()].filter(r=>r.kind==="issues").flatMap(r=>{const issue=JSON.parse(r.record),practice=issue.deliveryPractice;return [...(Array.isArray(issue.premergeReleaseArchives)?issue.premergeReleaseArchives:[]).map(a=>a?.eventId),practice?.originalPlanArchive?.eventId,practice?.priorRunArchive?.eventId,practice?.requalification?.compatibility?.historicReviewLineage?.archive?.eventId,practice?.requalification?.compatibility?.priorTerminalEventId,practice?.requalification?.compatibility?.historicReviewLineage?.terminalEventId].filter(id=>typeof id==="string"&&!unique.has("events:"+id));}))];
@@ -363,7 +383,7 @@ function baseActionSelectors(action){
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
  return selected;
 }
-export function reportSelectors(p,grant){const selected=baseReportSelectors(p,grant);if(p?.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt?.stateReason==="completed")selected.push(["closingIssueNotes",JSON.stringify([p.projectId,p.issueId,p.issueId])]);return selected;}
+export function reportSelectors(p,grant){const selected=baseReportSelectors(p,grant);if(p?.type==="issue.dependencies"&&Array.isArray(p.dependencies)&&p.dependencies.length<=20)selected.push(["dependencyRefs",JSON.stringify(p.dependencies)]);if(p?.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt?.stateReason==="completed")selected.push(["dependencyDependents",JSON.stringify([p.issueId])]);if(p?.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt?.stateReason==="completed")selected.push(["closingIssueNotes",JSON.stringify([p.projectId,p.issueId,p.issueId])]);return selected;}
 function baseReportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
