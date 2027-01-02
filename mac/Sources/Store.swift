@@ -144,12 +144,28 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func selectReview(_ id:String){
         if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){openDetail(.review(a.targetId));return}
         if let r=state.reviews.first(where:{($0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame) && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){openDetail(.review(r.id));return}
-        if historicalReference(id) != nil{selectHistory(id)}
+        if historicalReference(id) != nil{selectHistory(id);return}
+        if !fixture{Task{await self.resolveHistoricalReview(id)}}
+    }
+    // A previous iteration / old review URL can come from the active inbox
+    // where settled decisions are deliberately omitted. Fetch owner history
+    // only on this explicit navigation and never redirect the originating tab.
+    private func resolveHistoricalReview(_ id:String)async{
+        guard !fixture,!busy,link == .connected else{return}
+        let g=generation,origin=section,priorDetails=detailStack
+        do{
+            let detail=try await client().fetchView("detail")
+            guard generation==g,!busy,section==origin,detailStack==priorDetails,detail.revision>=state.revision else{return}
+            let rows=detail.reviewHistory ?? []
+            guard let row=rows.first(where:{$0.id==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}) ?? rows.first(where:{$0.recordId==id && $0.snapshot=="current"}) else{return}
+            state=detail;lastSynced=Date();openDetail(.history(row.id))
+        }catch{if generation==g && section==origin && detailStack==priorDetails{message="Historical review unavailable · "+error.localizedDescription}}
     }
     // Old conversation links never reopen the retired composer.
     func selectLegacyWorkshop(_ id:String){
         if let r=state.reviews.first(where:{$0.id==id && $0.mode=="workshop" && ["draft","pending"].contains($0.status)}){selectReview(r.id);return}
         if historicalReference(id) != nil{selectHistory(id);return}
+        if id.hasPrefix("workshop:"),!fixture{Task{await self.resolveHistoricalReview(id)};return}
         openDetail(.historicalWorkshop(id))
     }
     func selectProject(_ id:String){guard state.projects.contains(where:{$0.id==id}) else{return};openDetail(.project(id))}

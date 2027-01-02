@@ -476,13 +476,19 @@ import UniformTypeIdentifiers
             verify(created && n.iteration==2 && n.status=="draft" && Set(n.options.map(\.id)).isDisjoint(with:Set(review.options.map(\.id))),"native iteration retains unique visual identities")
             next["draftRevision"]=n.draftRevision ?? 1;next["title"]="Fictional native revised iteration"
             let revised=await m.write("review.workshop_save",next);await m.refresh()
-            verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
+            let revisionHistory=try await client.fetchView("detail")
+            verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && !m.state.reviews.contains(where:{$0.id==review.id}) && revisionHistory.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice && revisionHistory.reviews.first(where:{$0.id==review.id})?.nextReviewId==n.id,"native saved exact revision, prior decision and iteration linkage in explicit history rather than active inbox")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
             verify(m.reviewAttention.contains{$0.targetId==n.id},"Review Studio contains newest genuine visual preference")
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
-            m.changeSection(.activity);m.selectReview(review.id)
-            if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .activity && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native decided visual history opens exact read-only detail over Activity")}else{verify(false,"native historical detail available")}
+            m.selectReview(n.id);m.selectReview(review.id)
+            for _ in 0..<100{if m.historicalReference(review.id) != nil && m.currentDetail?.recordID==m.historicalReference(review.id)?.id{break};try? await Task.sleep(nanoseconds:20_000_000)}
+            guard let previous=m.historicalReference(review.id) else{fatalError("Previous Iteration explicit history lookup missing")}
+            verify(m.section == .reviews && m.detailStack == [.review(n.id),.history(previous.id)],"native Previous Iteration opens settled visual history within active Review Studio without changing tab")
+            m.closeDetail();verify(m.currentDetail == .review(n.id),"native previous iteration closes back to current visual preference")
+            m.changeSection(.activity);await m.refresh();m.selectReview(review.id)
+            if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .activity && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.id==choice && $0.selected}),"native decided visual history opens exact read-only detail over Activity")}else{verify(false,"native historical detail available")}
             m.closeDetail();m.selectReview(n.id);verify(m.section == .activity && m.currentDetail == .review(n.id),"native pending visual preference stays in originating tab")
             let sid=UUID().uuidString,mid=UUID().uuidString
             let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional retired conversation"])
