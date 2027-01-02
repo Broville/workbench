@@ -4,10 +4,10 @@ import {classify,qualifiedProof,docsLinks,candidateRange,exactMergedPR,priorProo
 const allowed={known:true,providerUnrestricted:true};
 test('known docs and portable leaf changes avoid native only when provider unrestricted',()=>{
   assert.deepEqual([classify(['docs/usage.md','README.md'],allowed).portable,classify(['docs/usage.md'],allowed).native],['docs','skip']);
-  for(const paths of [['web/app.js'],['tests/ci-policy.test.mjs'],['scripts/qa-pipeline-browser.mjs','docs/usage.md']]){
+  for(const paths of [['web/manager-office.mjs'],['web/patch-notes.mjs','tests/patch-notes.test.mjs'],['web/workshop-list.mjs','docs/usage.md']]){
     const p=classify(paths,allowed);assert.equal(p.portable,'full');assert.equal(p.native,'skip');
   }
-  for(const path of ['core/state.mjs','server/local.mjs','mac/Sources/main.swift','web/field-guide/index.html','web/assets/workbench-icon.png','scripts/guide-fixture.mjs','.github/workflows/verify.yml','package-lock.json','new-runtime-file.md','scripts/verify-plan.mjs','mac/build.sh']){
+  for(const path of ['web/app.js','web/activity.mjs','web/action-keys.mjs','web/attachments.mjs','tests/ci-policy.test.mjs','tests/access.test.mjs','scripts/qa-pipeline-browser.mjs','web/unknown.mjs','core/state.mjs','server/local.mjs','mac/Sources/main.swift','web/field-guide/index.html','web/assets/workbench-icon.png','scripts/guide-fixture.mjs','.github/workflows/verify.yml','package-lock.json','new-runtime-file.md','scripts/verify-plan.mjs','mac/build.sh']){
     const p=classify([path],allowed);assert.equal(p.portable,'full');assert.equal(p.native,'full',path);
   }
   for(const options of [{known:false,providerUnrestricted:true},{known:true,providerUnrestricted:false},{}])assert.equal(classify(['README.md'],options).native,'full');
@@ -52,10 +52,18 @@ test('exact-head discovery, direct run and same attempt job/artifact content fai
       if(route.includes('/git/commits/'))return model.history;
       throw Error('unexpected '+route);
     };
-    const result=priorProof('owner/repo',model.pr,repositoryId,base,tree,workflowBlob,'native',{get,download:()=>model.zip,unpack:b=>JSON.parse(b.toString()),now});
+    const result=priorProof('owner/repo',model.pr,repositoryId,base,tree,workflowBlob,'native',{get,download:()=>model.zip,unpack:b=>JSON.parse(b.toString()),readJobLog:id=>{calls.push('job-log:'+id);return model.jobLog},now});
     assert(calls[0].includes('head_sha='+model.pr.head.sha));return {result,calls};
   }
   const pass=simulate();assert.equal(pass.result.attempt,2);assert.equal(pass.result.jobId,101);assert(pass.calls.some(x=>x.includes('/attempts/2/jobs')));
+  const logBound=model=>{
+    model.jobs[0].completed_at='2026-12-29T19:00:06Z';model.artifacts[0].created_at='2026-12-29T19:00:01Z';
+    const artifact=model.artifacts[0],lines=['##[group]Run actions/upload-artifact@v4','  name: qualified-native','  path: .tmp/qualification/qualification.json','SHA256 digest of uploaded artifact zip is '+artifact.digest.slice(7),'Artifact qualified-native.zip successfully finalized. Artifact ID 102','Artifact qualified-native has been successfully uploaded! Final size is 100 bytes. Artifact ID is 102'];
+    model.jobLog=lines.map((l,i)=>'2026-12-29T19:00:00.'+String(100+i*10)+'0000Z '+l).join('\n');
+  };
+  const skew=simulate(logBound);assert.equal(skew.result.artifactTiming,'job-log');assert(skew.calls.includes('job-log:101'));
+  assert.equal(simulate(m=>{logBound(m);m.jobLog='unverified'}).result,null);
+  assert.equal(pass.result.artifactTiming,'step');assert(!pass.calls.some(x=>x.startsWith('job-log:')));
   for(const change of [
     m=>m.candidate.head_sha=base,m=>m.candidate.pull_requests=[{number:56}],m=>m.run.pull_requests=[{number:56}],
     m=>m.run.run_attempt=1,m=>m.jobs.push(m.jobs[0]),m=>m.jobs[0].run_attempt=1,m=>m.jobs[0].conclusion='failure',
@@ -81,4 +89,28 @@ test('actual checked PR merge parents and push range, not notification source; d
   assert.equal(exactMergedPR([associated],merge,old,[base,head],repositoryId),null);
   assert.equal(exactMergedPR([associated],merge,base,[base],repositoryId),null);
   assert.equal(exactMergedPR([associated,associated],merge,base,[base,head],repositoryId),null);
+});
+
+test('one-second artifact API timestamp skew requires exact authenticated upload log proof',()=>{
+  const e=evidence();
+  e.job.completed_at='2026-12-29T19:00:05Z';
+  e.artifact.created_at='2026-12-29T19:00:01Z';
+  const d='f'.repeat(64);
+  e.jobLog=[
+    '2026-12-29T19:00:00.0100000Z ##[group]Run actions/upload-artifact@v4',
+    '2026-12-29T19:00:00.0200000Z   name: qualified-native',
+    '2026-12-29T19:00:00.0300000Z   path: .tmp/qualification/qualification.json',
+    '2026-12-29T19:00:00.1000000Z SHA256 digest of uploaded artifact zip is '+d,
+    '2026-12-29T19:00:00.2000000Z Artifact qualified-native.zip successfully finalized. Artifact ID 102',
+    '2026-12-29T19:00:00.3000000Z Artifact qualified-native has been successfully uploaded! Final size is 100 bytes. Artifact ID is 102'
+  ].join('\n');
+  assert.equal(qualifiedProof(e),true);
+  for(const mutate of [
+    x=>delete x.jobLog,x=>x.jobLog=x.jobLog.replace(d,'a'.repeat(64)),
+    x=>x.jobLog=x.jobLog.replaceAll('102','103'),x=>x.jobLog=x.jobLog.replaceAll('qualified-native','qualified-portable'),
+    x=>x.jobLog=x.jobLog.replace('100 bytes','101 bytes'),x=>x.jobLog=x.jobLog.split('\n').reverse().join('\n'),
+    x=>x.jobLog=x.jobLog+'\n'+x.jobLog,x=>x.artifact.created_at='2026-12-29T19:00:02Z',
+    x=>x.jobLog=x.jobLog.replaceAll('19:00:00.','19:00:01.'),x=>x.artifact.created_at='2026-12-29T18:59:59Z',
+    x=>x.job.steps[1].conclusion='failure',x=>x.archiveDigest='sha256:'+'a'.repeat(64)
+  ]){const v=structuredClone(e);mutate(v);assert.equal(qualifiedProof(v),false,mutate.toString())}
 });
