@@ -117,6 +117,16 @@ export function evidenceCandidateCurrent(s,p,i,r){
  return !!p&&!!i&&evidenceType(r)&&i.projectId===p.id&&r.projectId===p.id&&r.issueId===i.id&&p.queueControl?.activeIssueId===i.id&&i.status==="open"&&!p.shelfRequested&&p.status!=="shelved"&&sameTarget(p,i)&&i.pm?.id===r.id&&i.pm?.revision===r.revision&&i.pm?.candidate===r.candidate&&r.source?.externalId===i.external?.externalId&&r.source?.repositoryId===i.external?.repositoryId&&equal(r.source?.target,i.target)&&evidenceCurrent(s,p,i,r);
 }
 const sourceMatches=(s,p,i,r,e=i.external)=>r.source.externalId===e?.externalId&&(r.source.provider!=="github"||r.source.repositoryId===e?.repositoryId)&&r.source.provider===e?.provider&&equal(r.source.target,i.target)&&(evidenceType(r)?evidenceCurrent(s,p,i,r,e):r.source.prUrl===(e.prUrl??"")&&(r.source.provider!=="github"||r.candidate===e.prHead));
+// Descriptive read-only scope check for compact agent context. Reuse the exact
+// existing candidate/source/batch predicates; a true result is not a permit.
+// A verified partially closed batch retains its exact closure lineage.
+export function pmContextCurrent(s,p,i,r){
+ if(!p||!i||!r)return false;
+ if(evidenceType(r))return evidenceCandidateCurrent(s,p,i,r);
+ const closure=!!p.queueControl?.activeBatch&&i.release?.phase==='verified'&&r.status==='approved';
+ if(i.projectId!==p.id||r.projectId!==p.id||r.issueId!==i.id||p.queueControl?.activeIssueId!==i.id||i.retirement||p.shelfRequested||p.status==='shelved'||!i.approval||!i.external||!sameTarget(p,i)||i.status!=='open'&&!(closure&&i.status==='closed'))return false;
+ return i.pm?.id===r.id&&i.pm.revision===r.revision&&i.pm.candidate===r.candidate&&i.pm.status===r.status&&sourceMatches(s,p,i,r)&&batchCurrent(s,p,r,closure);
+}
 const current=(s,p,i,r)=>{active(p,i);if(!r||i.pm?.id!==r.id||i.pm?.revision!==r.revision||i.pm?.candidate!==r.candidate||i.pm?.status!==r.status||!sameTarget(p,i)||!sourceMatches(s,p,i,r)||!batchCurrent(s,p,r))fail("Candidate is stale or superseded",409);return r};
 const findPM=(s,id)=>{const r=(s.pmReviews||[]).find(x=>x.id===id);if(!r)fail("PM Testing review not found",404);return r};
 const result=(p,r,message)=>({projectId:p.id,summary:message,context:{entityId:r.id,title:r.title,status:r.status}});

@@ -6,6 +6,7 @@ import {leaseFresh,ownsRun} from '../core/lifecycle.mjs';
 import {terminalDeliveryAttention} from '../core/terminal-recovery.mjs';
 import {ciSelected} from '../core/ci-monitor.mjs';
 import {guideLinkProjection} from '../core/guide-link.mjs';
+import {pmContextCurrent} from '../core/pm-review.mjs';
 import {projectBinding,tokenDigest} from './rest-identity.mjs';
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
@@ -143,7 +144,7 @@ async function snapshot(store,g,p,now){
   return v}));
 
  const status=projectStatus(state,p0,now),attention=terminalDeliveryAttention(state,p0),worker=p0.worker,coord=root?.workflowCoordination;
- const pmCurrent=!!review&&review.candidate===root?.pm?.candidate&&(review.candidateType==='evidence_only'||review.source?.provider!=='github'||review.candidate===root?.external?.prHead&&review.source?.prUrl===root?.external?.prUrl),approvalExact=!!currentIssues.find(i=>i.id===rootId)?.approvalExact;
+ const pmCurrent=pmContextCurrent(state,p0,root,review),approvalExact=!!currentIssues.find(i=>i.id===rootId)?.approvalExact;
  const phase=phaseView(root,review,worker,cleanupIssue,issues,intakes,pmCurrent),currentCI=Object.values(p0.ciMonitor?.current??{}).filter(o=>o.route?.issueId===rootId);
  let context={project:compactProject(p0,now),selected:{rootId,memberIds,missingMemberIds:missing,missingRefs},status,phase,cleanup:cleanupIssue?{issueId:cleanupIssue.id,terminalWorker:worker,providerClosure:cleanupIssue.external,coordination:cleanupIssue.workflowCoordination??null}:null,conditions:{workerOwned:ownsRun(worker),workerLeaseFresh:leaseFresh(worker,now),providerWorkLeaseFresh:!!coord?.work?.expiresAt&&Date.parse(coord.work.expiresAt)>Date.parse(now),providerObservationFresh:!!coord?.observedAt&&Math.abs(Date.parse(now)-Date.parse(coord.observedAt))<=60000,sourceReceiptFresh:!!root?.external?.receipt?.observedAt&&Math.abs(Date.parse(now)-Date.parse(root.external.receipt.observedAt))<=60000,approvalStatus:root?.approval?.authority??null,approvalExact,pmStatus:review?.status??null,pmCandidateCurrent:pmCurrent,releasePhase:root?.release?.phase??q.selectedRelease?.phase??null,executionPermit:false},nextAction:nextAction(phase,status,root,review,worker,approvalExact,pmCurrent,attention,now),attention,issues:currentIssues,pmReviews:currentPM,questions,workstreams:workstreams.map(w=>pick(w,['id','projectId','title','status','nextStep','evidenceUrl','updatedAt','reporterId','reportSource','workerRun'])),intakes:await Promise.all(intakes.map(async i=>({...pick(i,['id','projectId','status','source','agreement','createdAt','updatedAt','issueIds','artifactIds']),...i.agreement?.status==='agreed'?{input:pick(i.input,['text','artifactIds','sourceId','channel'])}:i.input?{inputRef:{kind:'intakes',id:i.id,field:'input',sha256:await tokenDigest(JSON.stringify(i.input))}}:{}}))),ci:currentCI,ciActionable:rootId?ciSelected(p0,rootId):[],records,complete:!overflow&&!missing.length&&!missingRefs.length};
  if(review?.status==='approved')context.selected.reviewId=review.id;
