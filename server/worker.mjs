@@ -1,3 +1,5 @@
+import {workspaceView} from './workspace-view.mjs';
+import {ownerReceiptPath,lookupApprovalReceipt,validateCompactApproval,receiptForAction} from './owner-receipts.mjs';
 import {createConfiguredCoordinationReader,githubConnectionPath,githubConnectionRoute} from "./github-connection.mjs";
 import {isRestResource,restResource} from './rest-resources.mjs';
 import {isRestManagement,restManagement,restEnabled} from './rest-identity.mjs';
@@ -54,19 +56,21 @@ export function createWorker({verify=verifyAccess,reporter=verifyReporter,decisi
     if(url.pathname.startsWith("/api/attachments/"))return await attachmentRoute(new AttachmentStore(env.DB),url,request.method,()=>readAction(request));
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(url.pathname)&&request.method==="GET")return json(await storeFactory(env.DB).guideProject(url.pathname.slice(12),url.searchParams.get("archive")));
     if(url.pathname.startsWith("/api/review-history/")&&request.method==="GET"){const view=await reviewIdentifiers(env.DB,presentState(await storeFactory(env.DB).readWorkspace()));return json(reviewHistoryDetail(view,decodeURIComponent(url.pathname.slice(20))));}
+    if(url.pathname==="/api/v3/workspace"&&request.method==="GET")return json(await workspaceView(storeFactory(env.DB),url,{env,workshopDisabled,capabilities:{githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}}}));
     if(url.pathname==="/api/state"&&request.method==="GET"){
-      const snapshot=await storeFactory(env.DB).readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled);return json(await reviewIdentifiers(env.DB,view));
+      const snapshot=await storeFactory(env.DB).readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),approvalReceiptVersion:3,githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled);return json(await reviewIdentifiers(env.DB,view));
     }
     if(url.pathname==="/api/v2/records"&&request.method==="GET")return json(await storeFactory(env.DB).page(url));
-    if(["/api/actions","/api/v2/actions"].includes(url.pathname)&&request.method==="POST"){
-      const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions";requireWorkshopMode(action,env,workshopDisabled);
+    if(ownerReceiptPath(url.pathname)&&request.method==="GET")return json(await lookupApprovalReceipt(storeFactory(env.DB),url));
+    if(["/api/actions","/api/v2/actions","/api/v3/actions"].includes(url.pathname)&&request.method==="POST"){
+      const action=await readAction(request),store=storeFactory(env.DB),legacy=url.pathname==="/api/actions",compact=url.pathname==="/api/v3/actions";requireWorkshopMode(action,env,workshopDisabled);if(compact)validateCompactApproval(action);
       for(let attempt=0;attempt<(action.guardToken?3:1);attempt++){
        if(!await verify(request,env))return json({error:"Authentication required"},403);
        const current=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));
-       const next=await guardedAction(current,action);let response=legacy?workshopProviderProjection({...presentState(next),actionGuards:await actionGuards(next),githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled):{schemaVersion:2,revision:next.revision};
+       const next=await guardedAction(current,action);let response=legacy?workshopProviderProjection({...presentState(next),actionGuards:await actionGuards(next),approvalReceiptVersion:3,githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled):{schemaVersion:2,revision:next.revision};
        if(next.revision!==current.revision&&!await store.commit(current,next))continue;
-       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled);}
-       return json(legacy?await reviewIdentifiers(env.DB,response):response);
+       if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),approvalReceiptVersion:3,githubConnectionAvailable:true,...restEnabled(env)?{restAccess:{enabled:true,provider:humanProvider}}:{}},env,workshopDisabled);}
+       return json(legacy?await reviewIdentifiers(env.DB,response):compact?await receiptForAction(next,action):response);
       }
       return json({error:"Concurrent update; review exact scope and retry",revision:await store.currentRevision()},409);
     }

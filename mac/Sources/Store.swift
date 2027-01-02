@@ -48,6 +48,8 @@ enum LinkState {case disconnected,connecting,connected,failed}
 
     private var sessionDrafts:[String:[String:String]]=[:]
     private var pendingMutationIDs:[String:String]=[:]
+    private var pendingApprovals:[String:PendingApprovalIdentity]=[:]
+    private var pendingApprovalAttempts:[String:Int]=[:]
     func savedDraft(_ key:String)->[String:String]{sessionDrafts[baseURL+"|"+key] ?? [:]}
     func stageDraft(_ key:String,_ value:[String:String]){sessionDrafts[baseURL+"|"+key]=value}
     func clearDraft(_ key:String){sessionDrafts.removeValue(forKey:baseURL+"|"+key)}
@@ -55,6 +57,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
     private let persist:Bool
     private var generation=0
     private var quietInFlight=false
+    private var scopedWorkspaceSupported:Bool?=nil
     private var session:URLSession?
     init(fixture:Bool=false,persist:Bool=false,session:URLSession?=nil){
         self.fixture=fixture;self.persist=persist;self.session=session
@@ -93,18 +96,22 @@ enum LinkState {case disconnected,connecting,connected,failed}
     var blockers:[Workstream]{state.workstreams.filter{["blocked","waiting"].contains($0.status)}}
     func projectName(_ id:String?)->String{state.projects.first{$0.id==id}?.name ?? "Unassigned"}
     func openCapture(){captureOpen=true}
+    private var requestedView:String {
+        if let detail=currentDetail {switch detail{case .history,.milestone:return "detail";case .project,.issueLibrary,.issue:return "issues";case .workshop:return "workshops";case .review,.attention:return "reviews";case .status:return "today"}}
+        switch section{case .today,.capture:return "today";case .projects:return "projects";case .issues:return "issues";case .reviews:return "reviews";case .workshops:return "workshops";case .activity:return "activity"}
+    }
     func closeAllDetails(){detailStack=[]}
     func openDetail(_ next:WorkbenchDetail){
         if currentDetail==next{return}
         if let earlier=detailStack.firstIndex(of:next){detailStack=Array(detailStack.prefix(earlier+1));return}
-        detailStack.append(next)
+        detailStack.append(next);Task{await self.quietRefresh()}
     }
     func closeDetail(){
         guard let previous=detailStack.popLast() else{return}
-        focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+        focusReturnDetail=previous;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;Task{await self.quietRefresh()}
     }
     func changeSection(_ s:Section){if s == .capture{openCapture();return};closeAllDetails();section=s;selected=nil
-        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=workshopRows.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break}
+        switch s{case .reviews:selected=firstReviewId;case .workshops:selected=workshopRows.first?.id;case .projects:selected=state.projects.first?.id;case .issues:selected=state.projects.first{$0.identity != nil}?.id;case .activity:selected=activityMilestones.first?.id;case .capture,.today:break};Task{await self.quietRefresh()}
     }
     func selectReview(_ id:String){
         if let a=reviewAttention.first(where:{$0.targetId==id || $0.displayId?.caseInsensitiveCompare(id) == .orderedSame}){openDetail(.review(a.targetId));return}
@@ -132,11 +139,11 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{let ep=try APIEndpoint(base);if ep.isManagedChatGPTSite{
-            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;closeAllDetails();sessionDrafts.removeAll();pendingMutationIDs.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
+            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;closeAllDetails();sessionDrafts.removeAll();pendingMutationIDs.removeAll();pendingApprovals.removeAll();pendingApprovalAttempts.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
         };guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
-        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
-        generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
+        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll();pendingApprovals.removeAll();pendingApprovalAttempts.removeAll()}
+        generation+=1;scopedWorkspaceSupported=nil;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
     }
@@ -144,14 +151,14 @@ enum LinkState {case disconnected,connecting,connected,failed}
         guard !fixture,!busy else{return};busy=true;link = .connecting;message="Connecting…"
         generation+=1;let g=generation
         defer{if generation==g{busy=false}}
-        do{let updated=try await client().fetch();guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection()}
+        do{let view=requestedView;let updated=try await client().fetchView(view);guard generation==g else{return};scopedWorkspaceSupported=updated.workspaceViewVersion==3;state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection();await reconcileApprovals(try client())}
         catch{guard generation==g else{return};link = .failed;message="Disconnected · "+error.localizedDescription}
     }
     func quietRefresh()async{
         guard !fixture,!busy,!quietInFlight,!settingsOpen,(link == .connected || (link == .failed && lastSynced != nil)) else{return}
         quietInFlight=true;let g=generation;defer{quietInFlight=false}
-        do{let updated=try await client().fetch();guard generation==g,!busy,updated.revision>=state.revision else{return}
-            if updated != state{state=updated;repairSelection()};lastSynced=Date();if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
+        do{let view=requestedView;let c=try client();let updated:WorkbenchState;if scopedWorkspaceSupported==false{updated=try await c.fetch()}else{updated=try await c.fetchView(view,known:state)};guard generation==g,!busy,view==requestedView,updated.revision>=state.revision else{return};scopedWorkspaceSupported=updated.workspaceViewVersion==3
+            if updated != state{state=updated;repairSelection()};lastSynced=Date();if !pendingApprovals.isEmpty{await reconcileApprovals(try client())};if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
         }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
     }
     func guardKey(_ type:String,_ p:[String:Any])->String?{
@@ -172,11 +179,38 @@ enum LinkState {case disconnected,connecting,connected,failed}
         return project.isEmpty ? nil:"project-source:"+project
     }
     func guardFor(_ type:String,_ p:[String:Any])->String?{guard let k=guardKey(type,p) else{return nil};return state.actionGuards?[k]}
+    private func reconcileApprovals(_ c:APIClient)async {
+        let g=generation;for (id,pending) in pendingApprovals {let attempts=pendingApprovalAttempts[id] ?? 0;if attempts>=3{continue};pendingApprovalAttempts[id]=attempts+1;do{let receipt=try await c.approvalReceipt(pending);guard generation==g else{return};if receipt.confirms(pending.id,pending.digest){pendingApprovals.removeValue(forKey:id);pendingApprovalAttempts.removeValue(forKey:id);message="Approval saved · revision \(receipt.revision)"}}catch APIError.conflict(_, _){if generation==g{pendingApprovals.removeValue(forKey:id);message="Approval receipt conflicted. Review the current exact scope."}}catch{}}
+    }
+    // Conflict recovery is exceptional: a settled review is intentionally absent
+    // from the polling view. Read the owner-authorized historical projection once
+    // and invalidate prior in-flight polling results before repairing the detail.
+    private func refreshConflict(_ detail:String?)async {
+        generation+=1;let g=generation
+        defer{if generation==g{busy=false}}
+        do{let updated=try await client().fetchView("detail");guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;repairSelection(refreshDetail:false);showConflict=true;message=(detail ?? "Conflict")+" · refreshed server state. Review before retrying."}
+        catch{if generation==g{showConflict=true;message=(detail ?? "Conflict")+" · current server state unavailable. Reconnect before retrying.";link = .failed}}
+    }
+    // The verified receipt confirms the write immediately. Refresh the small
+    // originating view before returning to the caller, without ever converting
+    // a committed receipt into failure when the subsequent read is unavailable.
+    private func finishConfirmedApproval(_ c:APIClient)async {
+        message="Approval saved"
+        generation+=1;let g=generation
+        defer{if generation==g{busy=false}}
+        do{let updated=try await c.fetchView(requestedView);guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;repairSelection(refreshDetail:false)}
+        catch{if generation==g{message="Approval saved · view refresh pending";Task{await Task.yield();await self.quietRefresh()}}}
+    }
+    private func writeCompactApproval(_ type:String,_ payload:[String:Any],guardToken:String,generation g:Int)async->Bool {
+        let id=UUID().uuidString.lowercased();do{let c=try client(),digest=try approvalReceiptDigest(type:type,payload:payload,guardToken:guardToken),pending=PendingApprovalIdentity(id:id,digest:digest);if let prior=pendingApprovals.values.first(where:{$0.digest==digest}){if let receipt=try? await c.approvalReceipt(prior),receipt.confirms(prior.id,prior.digest){pendingApprovals.removeValue(forKey:prior.id);await finishConfirmedApproval(c);return true};message="Approval outcome unknown. Review current scope before another confirmation.";return false};guard pendingApprovals.count<8 else{message="Pending approvals are being reconciled.";return false};pendingApprovals[id]=pending;var confirmed=false;do{let receipt=try await c.compactApproval(revision:state.revision,type:type,payload:payload,guardToken:guardToken,actionId:id);confirmed=receipt.confirms(id,digest)}catch APIError.conflict(_,let detail){pendingApprovals.removeValue(forKey:id);await refreshConflict(detail ?? "Approval conflict");return false}catch APIError.http(let status,let detail) where (400...499).contains(status){pendingApprovals.removeValue(forKey:id);message="Approval rejected · "+detail;return false}catch{if let receipt=try? await c.approvalReceipt(pending){confirmed=receipt.confirms(id,digest)}};guard generation==g else{return false};if confirmed{pendingApprovals.removeValue(forKey:id);await finishConfirmedApproval(c);return true};message="Approval outcome unknown. Checking the exact confirmation automatically.";return false}catch{message="Approval could not be confirmed.";return false}
+    }
     func write(_ type:String,_ payload:[String:Any],precondition:String?=nil)async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
         let token=precondition ?? guardFor(type,payload)
+        if state.workspaceViewVersion==3,["review.decide","review.workshop_decide","issue.approve","pm.decide"].contains(type),token==nil{await refreshConflict("Exact review is no longer available for this action");return false}
+        if state.approvalReceiptVersion==3,["issue.approve","pm.decide"].contains(type),let token{return await writeCompactApproval(type,payload,guardToken:token,generation:g)}
         let key=(try? JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"precondition":token ?? ""],options:.sortedKeys)).flatMap{String(data:$0,encoding:.utf8)} ?? UUID().uuidString
         let actionId=token.map{_ in pendingMutationIDs[key] ?? UUID().uuidString};if let actionId{pendingMutationIDs[key]=actionId}
         do{let updated=try await client().action(revision:state.revision,type:type,payload:payload,guardToken:token,actionId:actionId);guard generation==g else{return false}
@@ -184,7 +218,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
             state=updated;lastSynced=Date();message="Saved · revision \(updated.revision)";repairSelection();return true
         }catch APIError.conflict(_,let detail){
             if generation==g{
-                busy=false;await refresh();showConflict=true;message=(detail ?? "Conflict")+" · refreshed server state. Review before retrying."
+                await refreshConflict(detail)
             }
             return false
         }catch APIError.http(let code,let detail) where (400...499).contains(code){if generation==g{message="Not saved · "+detail};return false}
@@ -208,13 +242,13 @@ enum LinkState {case disconnected,connecting,connected,failed}
         case .attention,.status:return true
         }
     }
-    func repairSelection(){
+    func repairSelection(refreshDetail:Bool=true){
         // A successful review action removes that now-resolved actionable
         // layer, not the originating tab. Historical details are explicit
         // read-only layers and are never auto-opened as a completion redirect.
         if let index=detailStack.firstIndex(where:{!validDetail($0)}){
             let removed=detailStack[index];detailStack=Array(detailStack.prefix(index))
-            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1
+            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;if refreshDetail{Task{await self.quietRefresh()}}
         }
         switch section{
         case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}
