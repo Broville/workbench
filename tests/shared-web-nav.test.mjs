@@ -36,5 +36,5 @@ test('real five-profile browser contract plus exact 780px boundary and Manager c
  const script=readFileSync(file,'utf8'),workflow=read('.github/workflows/verify.yml');
  for(const profile of ['desktop','tablet-landscape','tablet-portrait','phone-landscape','phone-portrait'])assert.ok(script.includes(profile),profile);
  for(const width of [779,780,781])assert.ok(script.includes(String(width)),'transition '+width);
- assert.match(script,/Manager/);assert.match(script,/aria-current/);assert.match(script,/screenshot/);assert.match(workflow,/qa-shared-bottom-nav-browser/);
+ assert.match(script,/Manager/);assert.match(script,/aria-current/);assert.match(script,/screenshot/);assert.match(workflow,/node scripts\/verify-browser-suites\.mjs \|\| failed=1/);assert.match(readFileSync(new URL("../scripts/verify-browser-suites.mjs",import.meta.url),"utf8"),/qa-shared-bottom-nav-browser/);
 });
