@@ -1,3 +1,4 @@
+import {skillVersionSignal} from "../../core/skill-version.mjs";
 import {createConfiguredCoordinationReader} from "../../server/github-connection.mjs";
 import {ensureCanary} from "./canary.mjs";
 import {reviewIdentifiers,lookupReview} from "../../server/review-ids.mjs";
@@ -13,13 +14,14 @@ const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
 const key=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const validKey=(id)=>typeof id==="string"&&key.test(id);
-const scopeTypes=["progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.plan","issue.auto_batch","issue.duplicate_check","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link","delivery.guide","delivery.practice","workshop.observe","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"];
+const scopeTypes=["skill.version","progress","event","review.request","review.workshop","worker.lifecycle","issue.adopt","issue.adapter","issue.order","issue.batch","issue.plan","issue.auto_batch","issue.duplicate_check","issue.draft","pm.showcase","question.request","pm.merge_scope","pm.evidence_scope","pm.observe","question.observe","release.record","guide.inventory","guide.catalog","guide.capture","guide.release","guide.unavailable","guide.link","delivery.guide","delivery.practice","workshop.observe","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","adapter.event","adapter.due","adapter.observe","ci.due","ci.health","ci.observe"];
 const artifactKinds=["review","pm_showcase","guide_capture","issue_draft","capture","workshop_message"];
 const shape=(properties,required=Object.keys(properties))=>({type:"object",properties,required,additionalProperties:false});
 const str={type:"string"},obj={type:"object",additionalProperties:true};
 const tool=(name,description,inputSchema)=>({name,description,inputSchema});
 const tools=[
  tool("list_projects","List projects in this separate private workspace, including whether the owner enabled agent access. No external actions.",shape({})),
+ tool("get_skill_version","Read advisory official Workbench skill version once at startup; no approval or work authority.",shape({projectId:str})),
  tool("get_project","Read current project, issue queue, reviews, decisions, evidence and worker status only for an explicitly enabled project.",shape({projectId:str})),
  tool("request_issue","Record the owner's explicit request from this conversation as an immutable intake/draft, without approving or creating an external issue.",shape({projectId:str,sourceId:str,text:str})),
  tool("capture_note","Save an explicitly owner-requested chat/voice note within an enabled project; does not create an issue.",shape({projectId:str,sourceId:str,text:str,channel:str,artifactIds:{type:"array",items:str}},["projectId","sourceId","text","channel"])),
@@ -59,7 +61,7 @@ async function grant(db,id){
 }
 async function report(db,p,maintenanceRecovery,coordinationReader){
  for(let attempt=0;attempt<3;attempt++){
-  const g=await grant(db,p?.projectId),current=await g.store.readMutation(reportSelectors(p,g.grant));if(!await access(db,current.projects.find(x=>x.id===p.projectId)))fail("Agent grant changed",403);const applied=await applyReport(current,p,g.grant,{maintenanceRecovery,coordinationReader});
+  const g=p?.type==="skill.version"?await (async()=>{const store=new SqlStore(db),s=await store.readMutation([["projects",p.projectId]]),project=s.projects.find(x=>x.id===p.projectId);if(!project||!await access(db,project))fail("Agent access not enabled for this project and source identity",403);return {store,s,p:project,grant:{id:"site-agent",label:"Site Agent",projects:[p.projectId],types:scopeTypes,workstreams:[]}}})():await grant(db,p?.projectId),current=await g.store.readMutation(reportSelectors(p,g.grant));if(!await access(db,current.projects.find(x=>x.id===p.projectId)))fail("Agent grant changed",403);const applied=await applyReport(current,p,g.grant,{maintenanceRecovery,coordinationReader});
   if(applied.readOnly||applied.receipt.duplicate)return applied.receipt;
   if(await g.store.commit(current,applied.state,{agentGrant:{projectId:p.projectId,identityKey:identityKey(g.p)}}))return applied.receipt;
  }
@@ -72,6 +74,7 @@ async function intake(db,a){
 async function invoke(db,name,a,maintenanceRecovery,coordinationReader){
  if(!a||typeof a!=="object"||Array.isArray(a))fail("Invalid tool arguments");
  if(name==="list_projects"){const s=presentState(await new SqlStore(db).readWorkspace());return {revision:s.revision,projects:await Promise.all(s.projects.map(async p=>({id:p.id,name:p.name,identity:p.identity,status:p.lifecycle?.lane??p.status,presentationStatus:p.presentationStatus,agentEnabled:await access(db,p)})))}}
+ if(name==="get_skill_version"){const store=new SqlStore(db),s=await store.readMutation([["projects",a.projectId]]),p=s.projects.find(x=>x.id===a.projectId);if(!validKey(a.projectId)||!p||!await access(db,p))fail("Agent access not enabled for this project and source identity",403);return skillVersionSignal()}
  if(name==="get_project"){const {s,p}=await grant(db,a.projectId),view=await reviewIdentifiers(db,presentState(s)),projectId=p.id,workshopSessions=(view.workshopSessions||[]).filter(w=>w.projectId===projectId&&w.available),sessions=new Set(workshopSessions.map(w=>w.id));return {revision:view.revision,project:view.projects.find(x=>x.id===projectId),...Object.fromEntries(["workstreams","intakes","issues","reviews","pmReviews","questions","events","artifactBindings"].map(k=>[k,(view[k]||[]).filter(x=>x.projectId===projectId||x.scope?.projectId===projectId)])),workshopSessions,workshopMessages:(view.workshopMessages||[]).filter(m=>m.projectId===projectId&&sessions.has(m.sessionId))}}
  if(name==="lookup_review"){const {s,p}=await grant(db,a.projectId);return lookupReview(db,s,p.id,a.reference)}
  if(name==="list_notes"){const {s,p}=await grant(db,a.projectId);return {notes:s.captures.filter(n=>n.projectId===p.id&&n.noteStatus!=="deleted")}}

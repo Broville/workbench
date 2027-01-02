@@ -1,3 +1,4 @@
+import {skillDiagnosticKey} from "../core/skill-version.mjs";
 import {archiveDigest,priorRunBlock,verifyPriorRunArchives} from "../core/prior-run-archive.mjs";
 import {apiGuardSQL,apiGuardArgs} from './rest-guard.mjs';
 import {isChatAction,isChatReport,workshopSessionPublicRecord} from "../core/workshop-chat.mjs";
@@ -309,6 +310,7 @@ function baseActionSelectors(action){
 export function reportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
+ if(p?.type==="skill.version"){const diagnostic=skillDiagnosticKey(p);return [["projects",project],["reportReceipts",JSON.stringify([gid,trim(p.reportId)])],...diagnostic?[["reportReceipts",JSON.stringify([gid,diagnostic])]]:[]]}
  if(isChatReport(p?.type)){const rows=[["projects",project],["workshopSessions",p.sessionId],["sessionWorkshop",JSON.stringify([p.sessionId,project])],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];if(p.type==="workshop.generated")rows.push(["projectPipeline",project],["projectStructured",project],["projectWorkstreams",project]);if(p.reviewId)rows.push(["reviews",p.reviewId]);for(const ref of (Array.isArray(p.artifactIds)?p.artifactIds.slice(0,5):[]))rows.push(["artifacts",ref],["artifactBindings",ref]);return rows;}
  if(p?.type==="review.workshop"){const rows=[["projects",project],["reviews","workshop:"+trim(p.sourceId)],["reviews",p.previousReviewId],["reportReceipts",JSON.stringify([gid,trim(p.reportId)])]];for(const ref of [...(Array.isArray(p.artifactIds)?p.artifactIds.slice(0,5):[]),...(Array.isArray(p.options)?p.options.slice(0,5).map(x=>x?.artifactId):[])])rows.push(["artifacts",ref],["artifactBindings",ref]);return rows;}
  if(isGuideReport(p?.type)||isAdapterReport(p?.type)){const rows=[["projects",project],["projectGuide",project],["projectPipeline",project],["reportReceipts",JSON.stringify([gid,trim(p?.reportId)])]];if(typeof p.record?.artifactId==="string")rows.push(["artifacts",p.record.artifactId],["artifactBindings",p.record.artifactId]);return rows;}

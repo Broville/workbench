@@ -2540,6 +2540,77 @@
           }
         }
       }
+    },
+    "/api/v1/skill-version": {
+      "get": {
+        "summary": "Read official pinned Workbench skill version advisory once at startup",
+        "description": "Requires existing projects:read; no workspace snapshot or provider call. Not installation or execution authority. See skill-version.md.",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Advisory canonical release metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "skill",
+                    "version",
+                    "source",
+                    "advisory",
+                    "authorizesActions"
+                  ],
+                  "properties": {
+                    "skill": {
+                      "const": "workbench"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "object"
+                    },
+                    "advisory": {
+                      "const": true
+                    },
+                    "authorizesActions": {
+                      "const": false
+                    },
+                    "startupContract": {
+                      "type": "integer"
+                    },
+                    "checkFrequency": {
+                      "type": "string"
+                    },
+                    "versionKind": {
+                      "const": "pinned-supported-release"
+                    },
+                    "latestVersion": {
+                      "type": "null"
+                    },
+                    "latestCompatibleMustBeIndependentlyResolved": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
     }
   }
 }

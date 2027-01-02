@@ -30,11 +30,13 @@ test("private hosted adapter owner identity pin, real scoped MCP lifecycle and a
   assert.equal((await call("/api/state",undefined,"other")).status,403);
   const first=await action("project.create",{name:"Fixture",description:"Fictional",sourceUrl:"https://github.com/example/fixture",identity:{provider:"github",externalId:"123456"}});
   const p=first.projects[0].id;assert.equal((await good("list_projects",{})).projects[0].agentEnabled,false);
-  assert.equal((await mcp("get_project",{projectId:p})).isError,true);
+  assert.equal((await mcp("get_project",{projectId:p})).isError,true);assert.equal((await mcp("get_skill_version",{projectId:p})).isError,true);
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:true})).status,409);
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:true,confirmSeparate:true},"owner","https://evil.test")).status,403);
   assert.equal((await call("/api/site/agent-access",{projectId:p,enabled:true,confirmSeparate:true})).status,200);
   assert.equal((await mcp("get_project",{projectId:p},"anon")).isError,true);
+  const advisory=await good("get_skill_version",{projectId:p});assert.equal(advisory.version,"1.27.1");assert.equal(advisory.authorizesActions,false);assert.equal((await mcp("get_skill_version",{projectId:p},"anon")).isError,true);
+  const skillReport={type:"skill.version",projectId:p,reportId:"skill-startup:site-fixture",startupId:"site-fixture",observedAt:new Date().toISOString(),installedVersion:"1.27.0",candidateVersion:"1.27.1",result:"check_failed",failureCategory:"network-unavailable"};assert.equal((await good("report_project",{report:skillReport})).diagnosis,"requested");assert.equal((await good("report_project",{report:skillReport})).duplicate,true);assert.equal((await good("report_project",{report:{...skillReport,reportId:"skill-startup:site-fixture-next",startupId:"site-fixture-next"}})).diagnosis,"already-recorded");
   const receipt=await good("request_issue",{projectId:p,sourceId:"fixture-request",text:"Fictional request"});
   assert.ok(receipt.issues.length);let i=(await get()).issues[0];assert.equal(i.status,"duplicate_pending");
   const now=new Date().toISOString(),report={type:"issue.adapter",reportId:"reservation",projectId:p,issueId:i.id,draftRevision:i.draftRevision,observedAt:now,op:"reserve"};
