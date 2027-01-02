@@ -5,11 +5,11 @@ const now='2027-01-01T00:00:00.000Z',H=x=>createHash('sha256').update(x).digest(
 const main=sha('a'),head=sha('b'),tree=sha('c'),prior=sha('d'),candidate=sha('e'),priorTree=sha('f'),mainTree=sha('1'),candidateTree=sha('2');
 const bytes=Buffer.from(JSON.stringify(emptyCoordination('1234'))),blob=createHash('sha1').update(Buffer.from('blob '+bytes.length+'\0')).update(bytes).digest('hex');
 const args={priorCandidate:prior,priorTree,mainCommit:main,mainTree,candidate,candidateTree,parents:[prior,main],prUrl:'https://github.com/example/repository/pull/1'};
-function mock({badBlob=false,changedRef=false,badParents=false,repoId=1234}={}){
+function mock({badBlob=false,changedRef=false,badParents=false,repoId=1234,comparisonStatus="ahead",behind=0,mergeBase=main,badPull=false,token=null,largeComparison=false,compareError=null}={}){
  let seen=0,urls=[];
  const data={'':{id:repoId},['/git/commits/'+head]:{sha:head,tree:{sha:tree}}};
- return {urls,reader:createGitHubCoordinationReader({clock:()=>now,fetcher:async(url,init)=>{
-  assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,undefined);assert(url.startsWith('https://api.github.com/repos/example/repository'));const x=url.slice('https://api.github.com/repos/example/repository'.length);urls.push(x);
+ return {urls,reader:createGitHubCoordinationReader({clock:()=>now,token,fetcher:async(url,init)=>{
+  assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,token?"Bearer "+token:undefined);assert(url.startsWith('https://api.github.com/repos/example/repository'));const x=url.slice('https://api.github.com/repos/example/repository'.length);urls.push(x);
   let response=data[x];if(x==='/git/ref/heads/workbench-coordination/v1'){seen++;response={ref:'refs/heads/workbench-coordination/v1',object:{type:'commit',sha:changedRef&&seen>1?sha('9'):head}}}
   if(x==='/git/ref/heads/main')response={ref:'refs/heads/main',object:{type:'commit',sha:main}};
   if(x==='/git/trees/'+tree)response={sha:tree,truncated:false,tree:[{path:'ledger.json',type:'blob',mode:'100644',sha:blob}]};
@@ -17,7 +17,8 @@ function mock({badBlob=false,changedRef=false,badParents=false,repoId=1234}={}){
   if(x==='/git/commits/'+prior)response={sha:prior,tree:{sha:priorTree}};
   if(x==='/git/commits/'+main)response={sha:main,tree:{sha:mainTree}};
   if(x==='/git/commits/'+candidate)response={sha:candidate,tree:{sha:candidateTree},parents:(badParents?[main,prior]:[prior,main]).map(sha=>({sha}))};
-  if(x==='/pulls/1')response={html_url:args.prUrl,state:'open',head:{sha:candidate},base:{ref:'main',repo:{id:1234}}};
+  if(x==='/pulls/1')response={html_url:args.prUrl,state:'open',head:{sha:badPull?prior:candidate},base:{ref:'main',repo:{id:1234}}};
+  if(x.startsWith('/compare/')){const endpoint='/compare/'+main+'...'+candidate;assert.ok(x===endpoint||x===endpoint+'?per_page=1&page=2');if(compareError==='unavailable')return new Response('',{status:503});if(compareError==='invalid')return new Response('{');if(compareError==='oversized')return Response.json({padding:'x'.repeat(600*1024)});response={status:comparisonStatus,behind_by:behind,merge_base_commit:{sha:mergeBase},files:x===endpoint&&largeComparison?[{patch:'x'.repeat(600*1024)}]:[]};}
   assert.ok(response,'unexpected read '+x);return Response.json(response);
  }})};
 }
@@ -35,4 +36,15 @@ test('same team exact terminal continuation changes run and fence only after old
  s=transitionCoordination(s,{op:'stage.release',teamId:t,runId:r,seq:3,fence:1,target:H('stage'),candidate},{main,now,hash:H}).state;
  s=transitionCoordination(s,{...c,seq:4},{main:sha('7'),now,hash:H}).state;assert.equal(s.work[0].runId,next);assert.equal(s.work[0].fence,4);assert.deepEqual(s.work[0].issueIds,['5001']);
  assert.throws(()=>transitionCoordination(s,{op:'work.release',teamId:t,runId:r,seq:5,fence:1,closure:H('closed')},{main:sha('7'),now,hash:H}),/scope|fence/i);
+});
+
+test('premerge reads authenticated bounded compare metadata for large, one-commit and identical candidates and still rejects behind, diverged and changed identities',async()=>{
+ const releaseCheck={prUrl:args.prUrl,candidate};
+ for(const options of [{largeComparison:true,token:'fixture-read-token'},{comparisonStatus:'ahead'},{comparisonStatus:'identical'}]){
+  const v=mock(options),result=await v.reader(project,{releaseCheck});assert.equal(result.main,main);assert.equal(result.head,head);assert.deepEqual(v.urls.filter(x=>x.startsWith('/compare/')),['/compare/'+main+'...'+candidate+'?per_page=1&page=2']);
+ }
+ for(const [compareError,message] of [['unavailable',/temporarily unavailable|read unavailable/i],['invalid',/Invalid provider coordination response/i],['oversized',/exceeds bounds/i]]){await assert.rejects(mock({compareError}).reader(project,{releaseCheck}),message);}
+ for(const options of [{comparisonStatus:'behind',behind:1},{comparisonStatus:'diverged',behind:1,mergeBase:prior},{mergeBase:prior},{badPull:true},{changedRef:true}]){
+  await assert.rejects(mock(options).reader(project,{releaseCheck}),/compatibility|changed/i);
+ }
 });
