@@ -73,6 +73,33 @@ function verified(x,r,m,v){
  if(k.siteProjectId!==s.projectId||origin(k.siteOrigin)!==s.origin||k.versionId!==v.versionId||k.deploymentId!==v.deploymentId||k.siteSourceSha!==v.newSiteSourceSha||k.canonicalReleaseSha!==m.mainSha||k.canonicalTree!==m.mainTree||k.healthy!==true||k.ownerOnly!==true||k.aclRevision!==s.aclRevision||k.dataPreserved!==true||k.rollbackVersionId!==s.priorVersionId)fail("Live exact source, rollback, data, health and ACL verification required");
  return {...k,siteOrigin:s.origin,evidenceUrl:link(k.evidenceUrl,"live verification")};
 }
+// Archive only a proved-not-merged premerge interruption. This is an
+// observation, not an owner decision, merge authorization or target change.
+export function applyPremergeDeferral(s,p,i,r,input,now,{premergeArchive,coordination,reporterId}={}){
+ const x=obj(input,['projectId','issueId','id','revision','candidate','phase','observedAt','priorReleaseDigest','reconciliation']);fresh(x.observedAt,now);
+ const old=i.release,proof=coordination?.premerge,w=p.worker;
+ if(!old||old.phase!=='blocked'||!Number.isFinite(Date.parse(old.observedAt))||Date.parse(x.observedAt)<=Date.parse(old.observedAt)||Object.keys(old).some(k=>!['reviewId','revision','candidate','plan','blocker','phase','observedAt','recordedAt'].includes(k))||!['platform_contract','platform_confirmation','provider'].includes(old.blocker?.kind)||old.reviewId!==r.id||old.revision!==r.revision||old.candidate!==r.candidate||!eq(old.plan,r.releasePlan)||r.status!=='approved'||r.decision?.authority!=='authenticated-instance-owner'||r.decision.outcome!=='approved'||r.decision.mergeAuthorized!==true||r.decision.normalDeliveryAuthorized!==true||r.decision.promotionRestricted===true||!eq(r.decision.releasePlan,r.releasePlan)||!w||w.taskId!==i.id||w.reporterId!==reporterId||w.phase!=='succeeded'||w.terminal?.outcome!=='succeeded'||w.terminal.seq!==w.lastSeq)fail('Only exact approved blocked-before-merge terminal scope may be archived');
+ if(!i.workflow?.coordinationRequired||!proof||coordination.release!==null||proof.prUrl!==r.source.prUrl||proof.candidate!==r.candidate||proof.tree!==r.releasePlan.candidateTree||proof.main!==coordination.main||proof.status!=='diverged'||!premergeArchive||!digest(x.priorReleaseDigest)||premergeArchive.identity.digest!==x.priorReleaseDigest||premergeArchive.identity.reporterId!==reporterId||!eq(premergeArchive.record,old))fail('Fresh independent exact premerge proof and old release digest required');
+ const o=obj(x.reconciliation,['outcome','currentMain','evidenceUrl','target','distribution']);
+ if(o.outcome!=='not_merged_not_published'||o.currentMain!==proof.main||!sha(o.currentMain))fail('Known actual premerge outcome and current main required');
+ const reconciliation={outcome:o.outcome,currentMain:o.currentMain,evidenceUrl:link(o.evidenceUrl,'premerge reconciliation evidence')};
+ if(r.releasePlan.policy==='source-only-after-pm'){
+  const d=obj(o.distribution,['branch','sourceSha','evidenceUrl']);
+  if(o.target!==undefined||d.branch!=='main'||d.branch!==r.releasePlan.branch||d.sourceSha!==proof.main)fail('Exact source-only current distribution required; no live target invented');
+  reconciliation.distribution={...d,evidenceUrl:link(d.evidenceUrl,'current source distribution')};
+ }else{
+  const planTarget=r.releasePlan.target??r.releasePlan.site,t=obj(o.target,['targetId','targetOrigin','releaseRevision','releaseId','sourceSha','healthy','dataPreserved','accessPreserved','rollbackReleaseId','evidenceUrl']);
+  if(r.decision.productionAuthorized!==true||o.distribution!==undefined||!planTarget||t.targetId!==(planTarget.id??planTarget.projectId)||origin(t.targetOrigin)!==planTarget.origin||t.sourceSha!==proof.main||t.sourceSha===r.candidate||t.healthy!==true||t.dataPreserved!==true||t.accessPreserved!==true||token(t.releaseId,'observed live release ID')===token(t.rollbackReleaseId,'observed rollback release ID'))fail('Exact current live target, noncandidate source, health, data, access and rollback required');
+  token(t.releaseRevision,'observed live target revision');reconciliation.target={...t,targetOrigin:origin(t.targetOrigin),evidenceUrl:link(t.evidenceUrl,'actual target evidence')};
+ }
+ const archives=i.premergeReleaseArchives??[];
+ if(!Array.isArray(archives)||archives.length>=16||archives.some(a=>a.reviewId===r.id||a.eventId===premergeArchive.identity.eventId))fail('Exact release archive already retained or bounded reconciliation required');
+ i.premergeReleaseArchives=[...archives,structuredClone(premergeArchive.identity)];delete i.release;
+ if(i.workflowCoordination)i.workflowCoordination.release=null;
+ i.updatedAt=now;
+ const archive={version:1,identity:structuredClone(premergeArchive.identity),record:structuredClone(old),reconciliation,providerProof:structuredClone(coordination),priorCoordinationRelease:premergeArchive.priorCoordinationRelease??null};
+ return {event:{summary:'Exact premerge interruption archived; changed candidate requires normal requalification',context:{entityId:i.id,title:i.title,status:'recorded',evidenceUrl:reconciliation.evidenceUrl,premergeReleaseArchive:archive}},receipt:{issueId:i.id,phase:'defer_premerge',archive:archive.identity,executionPermit:false,approval:false}};
+}
 // Evidence-only, source-scoped reporter. An observation cannot grant external
 // execution, assert platform authorization, mutate a project policy or create an owner decision.
 export function applyReleaseObservation(s,p,i,r,input,now){

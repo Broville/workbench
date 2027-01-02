@@ -6,6 +6,7 @@ import {applyReport} from '../core/report.mjs';
 import {SqlStore,actionSelectors,reportSelectors} from './store.mjs';
 import {AttachmentStore,attachmentResponse} from './attachments.mjs';
 import {workflowRead,workflowIntake,workflowReport,restIntakeSourceId} from './rest-workflow.mjs';
+import {workflowActive,workflowChanges,workflowRecord} from './rest-workflow-context.mjs';
 import {authenticateRest,ensureRestSchema,restAudit,projectBinding,tokenDigest,decodeRestJSON,restRate} from './rest-identity.mjs';
 const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
 const fail=(message,status=400)=>{throw new APIError(message,status)};
@@ -144,6 +145,11 @@ export async function restResource(request,db,{enabled,store=new SqlStore(db),no
   const resource=segments[2];
   if(request.method!=='GET'&&g.preset==='full_agent'&&(p.status==='shelved'||p.shelfRequested&&!(resource==='workflow'&&segments.length===4&&segments[3]==='reports')))fail('Project is shelved or pending suspension',403);
   if(resource==='workflow'){
+   if(request.method==='GET'&&(segments.length===4&&['active','changes'].includes(segments[3])||segments.length===6&&segments[3]==='records')){
+    const op=segments[3];action='workflow.'+op;if(op==='active'&&url.search)fail('Unsupported query');
+    const value=op==='active'?await workflowActive(store,g,p,at):op==='changes'?await workflowChanges(store,g,p,at,url):await workflowRecord(store,g,p,segments[4],segments[5],url);
+    if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(value);
+   }
    if(url.search)fail('Unsupported query');
    if(segments.length===3&&request.method==='GET'){action='workflow.get';const value=await workflowRead(store,g,p);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(value)}
    if(segments.length===4&&request.method==='POST'&&['intakes','reports'].includes(segments[3])){

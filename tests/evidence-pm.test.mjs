@@ -3,7 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {applyAction,demoState} from "../core/state.mjs";
 import {applyReport} from "../core/report.mjs";
-import {evidenceCandidate} from "../core/pm-review.mjs";
+import {evidenceCandidate,pmContextCurrent} from "../core/pm-review.mjs";
+import {LocalDatabase} from "../server/local-store.mjs";
+import {SqlStore} from "../server/store.mjs";
+import {createWorker} from "../server/worker.mjs";
 import {commandDeck} from "../core/command-deck.mjs";
 const now="2026-06-01T00:00:00.000Z",source="https://github.com/example/atlas",head="a".repeat(40),proof="https://example.test/fictional-audit";
 const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now});
@@ -77,4 +80,14 @@ test("legacy generated intake admits bounded read-only clauses but rejects unkno
  for(const hybrid of [scope.replace("Then do deep research to locate","Then do deep research and implement the application, and also locate"),scope.replace("It'll need a canary build and production build.","It'll need a canary build and production build, and proceed with deployment."),scope.replace("gather all the features","gather all the features and quietly modify the app"),scope.replace("build reports","build the application"),scope+" Also carry out the implementation."]){
   s=await make(hybrid);await assert.rejects(lookup(s),/read-only scope/);
  }
+});
+
+test("compact REST retains exact approved evidence-only scope and refreshes on stale terminal/source identity",async t=>{
+ let s=await selected();s=(await lookup(s)).state;s=act(s,"pm.publish",pub(s));s=decision(s);assert.equal(pmContextCurrent(s,s.projects[0],s.issues[0],s.pmReviews[0]),true);
+ const db=new LocalDatabase(':memory:');t.after(()=>db.close());db.seedLegacy(demoState());const store=new SqlStore(db);await store.migrate();const before=await store.readWorkspace();s.revision=before.revision+1;assert.equal(await store.commit(before,s),true);
+ const origin='https://evidence-context.fixture.test',worker=createWorker({verify:r=>r.headers.get('fixture-owner')==='1',reporter:async()=>null,decisionReader:async()=>null}),env={DB:db,REST_API_ENABLED:'1'};
+ const credential=await worker.fetch(new Request(origin+'/api/v1/access/credentials',{method:'POST',headers:{Origin:origin,'fixture-owner':'1','Content-Type':'application/json'},body:JSON.stringify({kind:'service',name:'Synthetic evidence reader',preset:'read_only',expiresAt:new Date(Date.now()+86400000).toISOString()})}),env);assert.equal(credential.status,201);const token=(await credential.json()).token,route=origin+'/api/v1/projects/atlas/workflow',get=path=>worker.fetch(new Request(route+path,{headers:{Authorization:'Bearer '+token}}),env);
+ let res=await get('/active');assert.equal(res.status,200,await res.clone().text());const a=await res.json();assert.equal(a.context.conditions.pmCandidateCurrent,true);assert.equal(a.context.conditions.executionPermit,false);assert.equal(a.context.pmReviews[0].decision.mergeAuthorized,false);assert.equal(a.context.pmReviews[0].decision.productionAuthorized,false);assert.equal(a.context.pmReviews[0].decision.closureAuthorized,true);assert.equal(a.context.phase.number,8);
+ const saved=await store.readWorkspace(),changed=structuredClone(saved);changed.projects[0].worker.terminal.evidenceUrl='https://example.test/stale';changed.revision++;assert.equal(await store.commit(saved,changed),true);
+ assert.equal(pmContextCurrent(changed,changed.projects[0],changed.issues[0],changed.pmReviews[0]),false);res=await get('/changes?cursor='+a.cursor);assert.equal((await res.json()).refreshRequired,true);const stale=await (await get('/active')).json();assert.equal(stale.context.conditions.pmCandidateCurrent,false);assert.equal(stale.context.phase.number,5);assert.match(stale.context.nextAction,/reconcile/i);
 });

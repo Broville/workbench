@@ -49,7 +49,10 @@ Machine requests use only the Authorization header. No browser cookie, cross-ori
 | activity:read | /projects/{id}/activity | GET attributed summaries, not internal archive blobs |
 | settings:read | /projects/{id}/settings | GET nonsecret automation/CI settings |
 | reports:write | /projects/{id}/reports | POST attributed event only |
-| Read Only, Full Agent Access | /projects/{id}/workflow | GET exact scoped workflow projection |
+| Read Only, Full Agent Access | /projects/{id}/workflow | GET full exact scoped workflow projection (compatibility/history) |
+| Read Only, Full Agent Access | /projects/{id}/workflow/active | GET version 1 bounded current workflow context |
+| Read Only, Full Agent Access | /projects/{id}/workflow/changes?cursor=… | GET version 1 unchanged or explicit refresh |
+| Read Only, Full Agent Access | /projects/{id}/workflow/records/{kind}/{recordId} | GET exact allowlisted project-scoped record; optional revision and sha256 |
 | Full Agent Access | /projects/{id}/workflow/intakes | POST intake request with Idempotency-Key and If-Match on new request |
 | Full Agent Access | /projects/{id}/workflow/reports | POST existing typed native agent report |
 | Full Agent Access | /projects/{id}/attachments/sets/{setId}, /attachments/abandon | GET own staged set; POST abandon own unbound set |
@@ -62,7 +65,21 @@ The scoped attachment protocol reuses exact existing manifest/hash validation an
 
 ## Bounded Workflow
 
-Read the current workflow before acting. Submit a stable intake request, then existing typed report envelopes with the exact current project, issue, draft/candidate revision, generation/sequence, report ID and evidence. A provider receipt is not a provider write; use an existing separately authorized provider transport. Repository coordination and release fences, fresh qualification, both human gates, verified Production, closure and cleanup still enforce the normal workflow. Neither preset may forge PM approval, source receipts, credential administration, or an owner action. Legacy grants cannot use the new workflow routes.
+Read the current workflow before acting. Prefer the versioned active context below for routine machine reads; the full /workflow endpoint remains unchanged. Submit a stable intake request, then existing typed report envelopes with the exact current project, issue, draft/candidate revision, generation/sequence, report ID and evidence. A provider receipt is not a provider write; use an existing separately authorized provider transport. Repository coordination and release fences, fresh qualification, both human gates, verified Production, closure and cleanup still enforce the normal workflow. Neither preset may forge PM approval, source receipts, credential administration, or an owner action. Legacy grants cannot use the new workflow routes.
+
+### Compact Agent Context Version 1
+
+Start with `GET /api/v1/projects/{id}/workflow/active`. The response is `{version:1, revision, context, cursor}`. It contains the exact current project/source, active root and batch identities, queue and dependency observations, worker/checkpoint/lease/fence, current phase, status, next-action conditions, selected issue scope, PM decision and required checks, current release/rollback/Guide and focused test evidence. The phase and status are descriptive; `executionPermit:false` is explicit. A fresh provider observation and the existing approval, worker, source and release guards are still required for every action. Neither a read nor a cursor grants authority.
+
+The routine response excludes closed project history except a retained selected/terminal cleanup reference. It does not hydrate archived delivery plans. If a bounded result is incomplete (including a missing selected member), `context.complete:false` and `refreshReason` explicitly require exact records or the full compatible reader before acting. The active response is limited to 230,788 UTF-8 bytes. Up to 64 relevant rows per kind are considered, with the selected and queued issue rows prioritized; this is not a destructive history limit.
+
+Use `GET /workflow/changes?cursor=...` with the cursor from the last complete active read. An unchanged response contains only version, current workspace revision, `unchanged:true` and the renewed cursor. The cursor is bound to the exact credential, version and registered project source. An unrelated workspace revision can advance without retransmitting unchanged context. A real active change, including a lease expiry without a database write, returns `unchanged:false, refreshRequired:true` and no advanceable cursor; read active again (explicit replacement, including removals). A malformed or foreign cursor is rejected. A mid-read revision race returns 409.
+
+The `context.records` entries identify exact original readable records by kind, ID and SHA-256 of the UTF-8 bytes of `JSON.stringify(record)` (the exact JSON value serialization, not a hash of a pretty-printed response). The response revision pins these references. A byte-identical duplicate approved body, search evidence or release plan is carried once and its other location has a field reference with an exact digest. Distinct approval/receipt/observation metadata is never combined. A reference is not a second authority and an unresolved reference stops the action until it is retrieved and checked.
+
+Retrieve an exact original record with `GET /workflow/records/{kind}/{recordId}?revision=REVISION&sha256=DIGEST`. Both query parameters are optional for independent current lookup; supplying either makes its mismatch a 409 refresh condition. Results carry `{version:1,revision,kind,id,sha256,record}`; the same-project allowlist is `projects` (existing full-workflow project fields), `issues`, `intakes`, `workstreams`, `pmReviews`, `questions`, and `deliveryEvents` (only exact issue-linked delivery practice, Guide, worker lifecycle, or premerge release archive events). An original record is bounded to 65,536 stored UTF-8 bytes; other/internal kinds, foreign records, purged drafts and orphan removals are unavailable. Immutable archival digests are preserved as recorded. Mutable records are exact snapshots at their returned revision, not newly immutable decisions. Ordinary Activity remains projected summaries; the issue-linked delivery evidence exception is explicit and does not expose arbitrary audit or credential records.
+
+Example representative synthetic fixture (same stored state, UTF-8 byte measurement, not billed tokens): full workflow 2,280,751 bytes; active 10,499 bytes; unchanged poll 216 bytes. The full legacy workflow and scoped original record paths remain independently available; no owner UI, mutation endpoint, queue policy or human gate changed.
 
 ## Human-Only Permission Matrix
 
