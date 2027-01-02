@@ -27,7 +27,7 @@ const ref=async(kind,record)=>({kind,id:record.id,sha256:await tokenDigest(JSON.
 const data=rows=>rows.map(r=>{const v=JSON.parse(r.record);if(v.id!==r.id)fail('Exact workflow record identity unavailable',503);return v});
 const notEnded="COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')";
 const queueFields=['id','projectId','title','status','draftRevision','queued','queuePending','position','plannedBatchId','batchRootId','target','selection','selectedAt','external','pm','duplicatePreflight','retirement','createdAt','updatedAt'];
-const issueFields=[...queueFields,'body','approval','workflow','workflowCoordination','release','guideDelivery','pmRequired','attempt','completionAttempt','adoption','manualRecovery','requestId','ownerSummary'];
+const issueFields=[...queueFields,'body','approval','workflow','workflowCoordination','release','guideDelivery','pmRequired','attempt','completionAttempt','adoption','manualRecovery','requestId','ownerSummary','premergeReleaseArchives'];
 const pmFields=['id','projectId','issueId','revision','candidate','candidateType','status','title','source','checks','decision','releasePlan','normalDelivery','mergeAfterPM','appUrl','guideUrl','evidenceUrl','artifactIds','batchIssues','previousId','createdAt','updatedAt','evidenceManifest'];
 const guideFields=['status','phase','candidate','candidateTree','prUrl','guideUrl','guideLinkRevision','trackedGuideLinkRevision','worker','members','evidenceUrl','reason','observedAt','recordedAt','coverage'];
 function guideDelivery(d){if(!d)return undefined;const out=pick(d,guideFields);for(const k of ['candidateProof','candidateObservation','production'])if(d[k])out[k]=pick(d[k],guideFields);return out}
@@ -185,12 +185,18 @@ export async function workflowRecord(store,g,p,kind,id,url){
  else if(kind==='deliveryEvents'){
   // Only exact retained issue-scoped delivery evidence/history lineage, not
   // arbitrary audit events, reporter receipts, captures, or attachments.
-  query=stmt(db,`SELECT r.id,r.record FROM workbench_records r WHERE r.kind='events' AND r.id=? AND json_extract(r.record,'$.projectId')=? AND json_extract(r.record,'$.type') IN ('agent.delivery.practice','agent.delivery.guide','agent.worker.lifecycle') AND EXISTS(SELECT 1 FROM workbench_pipeline_records i WHERE i.kind='issues' AND json_extract(i.record,'$.projectId')=? AND COALESCE(json_extract(i.record,'$.status'),'')!='purged' AND (json_extract(r.record,'$.entityId')=i.id OR json_extract(r.record,'$.entityId')='issue:'||i.id))`,id,p.id,p.id)
+  query=stmt(db,`SELECT r.id,r.record FROM workbench_records r WHERE r.kind='events' AND r.id=? AND json_extract(r.record,'$.projectId')=? AND (json_extract(r.record,'$.type') IN ('agent.delivery.practice','agent.delivery.guide','agent.worker.lifecycle') OR (json_extract(r.record,'$.type')='agent.release.record' AND json_type(r.record,'$.premergeReleaseArchive')='object')) AND EXISTS(SELECT 1 FROM workbench_pipeline_records i WHERE i.kind='issues' AND json_extract(i.record,'$.projectId')=? AND COALESCE(json_extract(i.record,'$.status'),'')!='purged' AND (json_extract(r.record,'$.entityId')=i.id OR json_extract(r.record,'$.entityId')='issue:'||i.id))`,id,p.id,p.id)
  }else query=stmt(db,"SELECT id,record FROM workbench_all_records_v7 WHERE kind=? AND id=? AND json_extract(record,'$.projectId')=?",kind,id,p.id);
  const [m,pr,r]=await db.batch([stmt(db,metaSQL),stmt(db,projectSQL,p.id),query]),revision=checkedMeta(m.results[0]);source(pr.results[0],p);
  if(rev!==null&&Number(rev)!==revision)fail('Workspace changed; refresh exact record reference',409);
  const row=r.results[0];if(!row||encoder.encode(row.record).length>MAX_RECORD)fail('Workflow record unavailable',404);
  const raw=JSON.parse(row.record);if(raw.id!==id)fail('Exact workflow record identity unavailable',503);if(!allowedRecord(kind,raw))fail('Workflow record unavailable',404);
+ if(kind==='deliveryEvents'&&raw.premergeReleaseArchive||kind==='issues'&&raw.premergeReleaseArchives){
+  // Original archives are verified by the same revision-pinned store reader;
+  // routine compact context still carries only the bounded references.
+  const issueId=kind==='issues'?id:raw.entityId,v=await store.readMutation([['issues',issueId]]);
+  if(v.revision!==revision||!v.issues?.some(i=>i.id===issueId&&i.projectId===p.id)||kind==='deliveryEvents'&&!v.events?.some(e=>e.id===id&&same(e,raw))||kind==='issues'&&!v.issues.some(i=>i.id===id&&same(i,raw)))fail('Exact premerge archive reference changed; refresh',409);
+ }
  const record=kind==='projects'?pick(raw,projectFields):raw,sha256=await tokenDigest(JSON.stringify(record));
  if(digest!==null&&digest!==sha256)fail('Exact workflow record changed; refresh reference',409);
  await pinned(store,revision);return {version:1,revision,kind,id,sha256,record};
