@@ -215,12 +215,19 @@ import UniformTypeIdentifiers
         await renderHosted(AdoptIssueSheet(m:m,p:batch),"Native-Import-Issue",680,620)
     }
     m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
-    m.changeSection(.activity);m.selectLegacyWorkshop("fixture-chat-one");render(RootView(m:m),"Native-Historical-Conversation",1360,900)
-    m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
+    m.changeSection(.activity);await m.refresh()
+    guard let historical=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}) else{fatalError("Actual historical conversation unavailable")}
+    verify(m.link == .connected && historical.title=="Fictional First Conversation" && !historical.available && historical.responseStatus=="Historical Conversation" && historical.newDecisions==0,"Native Activity decodes old historical read-only wire contract")
+    let historicalMessages=(m.state.workshopMessages ?? []).filter{$0.sessionId==historical.id && $0.projectId==historical.projectId}
+    verify(historicalMessages.count==2 && historicalMessages.contains{$0.text=="Agree fictional color direction."} && historicalMessages.contains{$0.reviewId != nil},"Actual retained transcript and linked visual evidence decode")
+    m.selectLegacyWorkshop(historical.id);await m.refresh()
+    verify(m.link == .connected && m.currentDetail == .historicalWorkshop(historical.id) && m.state.workshopSessions?.contains{$0.id==historical.id} == true,"Native historical detail stays connected")
+    render(RootView(m:m),"Native-Historical-Conversation",1360,900)
+    m.changeSection(.activity);await m.refresh();render(RootView(m:m),"Phase7-Native-Activity",1360,900)
     #if WORKBENCH_CAPTURE_QUALIFICATION
     // Real AppKit-hosted RootView against the existing isolated synthetic service.
     // Each proof initializes the exact same screen state as its user-facing tab.
-    await m.refresh();m.changeSection(.today)
+    m.changeSection(.today);await m.refresh()
     verify(m.link == .connected && m.lastSynced != nil && m.state.commandDeck?.schemaVersion == 1,"Manager Office proof requires current fictional service")
     for pane in ["Today","Roadmap","Decisions","Completed"]{
         await renderHosted(RootView(m:m,managerProofView:pane),"Native-Manager-"+pane,1360,930)
