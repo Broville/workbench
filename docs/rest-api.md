@@ -79,4 +79,4 @@ Take a consistent private encrypted backup first. Enabling management creates on
 
 ## GitHub Verification Connection
 
-The human-only [GitHub Connection (Optional)](github-connection.md) setting is separate from agent API credentials. A GitHub verification failure can contain bounded reason, retryAt, retryable and ownerInputRequired fields; retain exact state and reconcile the same operation rather than duplicate work or infer approval.
+The human-only [GitHub](github-connection.md) setting is separate from agent API credentials. A GitHub verification failure can contain bounded reason, retryAt, retryable and ownerInputRequired fields; retain exact state and reconcile the same operation rather than duplicate work or infer approval.

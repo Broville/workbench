@@ -1,10 +1,10 @@
-# GitHub Connection (Optional)
+# GitHub
 
 Workbench's independent repository verification uses read-only GitHub requests. You can keep using public repositories without connecting GitHub. When connected, Workbench uses an installation token specifically restricted to the verified repository and the three read-only permissions: Metadata, Contents and Pull Requests. This does not grant GitHub write access, authorize an agent to merge, change the two human approval gates, or replace the existing authorized provider write transport.
 
 ## Simple First-Time Setup
 
-1. In Workbench Settings, choose **GitHub Connection (Optional)**, then **Connect GitHub**. Confirm you want one read-only App installable across accounts. Workbench opens GitHub's official App creation page, with the read-only configuration prepared. GitHub identifies your signed-in registration account and lets you change the suggested App name. No account names need to be entered in Workbench.
+1. In Workbench Settings, choose **GitHub**, then **Connect GitHub**. Confirm you want one read-only App installable across accounts. Workbench opens GitHub's official App creation page, with the read-only configuration prepared. GitHub identifies your signed-in registration account and lets you change the suggested App name. No account names need to be entered in Workbench.
 2. GitHub returns you to Workbench. Workbench verifies the actual App using its signing key and displays the actual registration owner and read-only permissions. Select **Use This App** to confirm this registration. No account installation is active yet.
 3. Select the purple **+** (Add Connection). GitHub opens in a separate tab with its own account and repository selection. Choose the intended account and all or selected repositories, and grant access there; Workbench remains open.
 4. Workbench independently verifies the signed installation. For a fresh installation or update within the owner-bound one-time flow, for a known registered account, the verified result automatically appears in the connection list. No second confirmation is needed. If the provider's timing or account identity cannot establish a fresh authorized return, Workbench retains the explicit Confirm Connection recovery path.
