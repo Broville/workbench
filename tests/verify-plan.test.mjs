@@ -5,7 +5,7 @@ import {classify,qualifiedProof,docsLinks,candidateRange,exactMergedPR,priorProo
 const allowed={known:true,providerUnrestricted:true};
 test('known docs and portable leaf changes avoid native only when provider unrestricted',()=>{
   assert.deepEqual([classify(['docs/usage.md','README.md'],allowed).portable,classify(['docs/usage.md'],allowed).native],['docs','skip']);
-  for(const paths of [['web/manager-office.mjs'],['web/patch-notes.mjs','tests/patch-notes.test.mjs'],['web/workshop-list.mjs','docs/usage.md']]){
+  for(const paths of [['web/manager-office.mjs'],['web/patch-notes.mjs','tests/patch-notes.test.mjs'],['web/manager-office.mjs','docs/usage.md']]){
     const p=classify(paths,allowed);assert.equal(p.portable,'full');assert.equal(p.native,'skip');
   }
   for(const path of ['web/app.js','web/activity.mjs','web/action-keys.mjs','web/attachments.mjs','tests/ci-policy.test.mjs','tests/access.test.mjs','scripts/qa-pipeline-browser.mjs','web/unknown.mjs','core/state.mjs','server/local.mjs','mac/Sources/main.swift','web/field-guide/index.html','web/assets/workbench-icon.png','scripts/guide-fixture.mjs','.github/workflows/verify.yml','package-lock.json','new-runtime-file.md','scripts/verify-plan.mjs','mac/build.sh']){

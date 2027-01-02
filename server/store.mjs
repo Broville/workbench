@@ -45,7 +45,12 @@ export function assertSnapshotSize(state) {
   if(bytes(state)>SNAPSHOT_MAX)throw new APIError("Workspace exceeds legacy snapshot limit; use paginated records and v2 actions",413);
 }
 const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
-const metaSQL="SELECT m.*, (SELECT revision FROM workbench_state WHERE id=1) AS current_legacy_revision FROM workbench_meta m WHERE id=1";
+const activeNoteGuard="kind='captures' AND COALESCE(json_extract(record,'$.noteStatus'),'active')='active'";
+const legacyNoteCondition="COALESCE(json_extract(record,'$.scope.kind'),'') NOT IN ('issue','batch')";
+const verifiedMember=(issuePath,externalPath)=>`EXISTS(SELECT 1 FROM workbench_pipeline_records i WHERE i.kind='issues' AND i.id=${issuePath} AND json_extract(i.record,'$.projectId')=json_extract(workbench_records.record,'$.projectId') AND json_extract(i.record,'$.status')='closed' AND json_extract(i.record,'$.external.provider')='github' AND json_extract(i.record,'$.external.state')='closed' AND json_extract(i.record,'$.external.stateReason')='completed' AND json_extract(i.record,'$.external.externalId')=${externalPath})`;
+const closedNoteCondition=`((json_extract(record,'$.scope.kind')='issue' AND ${verifiedMember("json_extract(workbench_records.record,'$.scope.issueId')","json_extract(workbench_records.record,'$.scope.externalId')")}) OR (json_extract(record,'$.scope.kind')='batch' AND json_array_length(record,'$.scope.members') BETWEEN 2 AND 5 AND NOT EXISTS(SELECT 1 FROM json_each(workbench_records.record,'$.scope.members') member WHERE NOT ${verifiedMember("json_extract(member.value,'$.issueId')","json_extract(member.value,'$.externalId')")})))`;
+const legacyNoteGuard=`${activeNoteGuard} AND (${legacyNoteCondition} OR ${closedNoteCondition})`;
+const metaSQL=`SELECT m.*, (SELECT revision FROM workbench_state WHERE id=1) AS current_legacy_revision, EXISTS(SELECT 1 FROM workbench_records WHERE ${legacyNoteGuard}) AS legacy_notes_pending FROM workbench_meta m WHERE id=1`;
 function checkMeta(meta){
  if(!meta||meta.schema_version!==2||meta.legacy_revision!==meta.current_legacy_revision)fail("Migration state unavailable or legacy writer detected");
  return meta;
@@ -91,7 +96,7 @@ export class SqlStore {
  }
  async migrate(){
    const existing=await stmt(this.db,metaSQL).first();
-   if(existing){checkMeta(existing);return;}
+   if(existing){checkMeta(existing);if(existing.legacy_notes_pending)await this.archiveLegacyNotes();return;}
    const old=await this.readLegacy(), revision=old?.revision??0;
    // Batch inserts each record directly from the frozen legacy row. Never rewrite it.
    const guard="NOT EXISTS (SELECT 1 FROM workbench_meta WHERE id=1)";
@@ -103,7 +108,11 @@ export class SqlStore {
       SELECT 1,2,?,?,? WHERE ${guard} AND ((SELECT revision FROM workbench_state WHERE id=1) IS ?)`,
       revision,old?revision:null,old?.reportReceipts?1:0,old?revision:null));
    await this.db.batch(plan);
-   checkMeta(await stmt(this.db,metaSQL).first());
+   const migrated=checkMeta(await stmt(this.db,metaSQL).first());if(migrated.legacy_notes_pending)await this.archiveLegacyNotes();
+ }
+ async archiveLegacyNotes(){
+   const guard=legacyNoteGuard;
+   const at=new Date().toISOString();await this.db.batch([stmt(this.db,`UPDATE workbench_records SET record=json_set(record,'$.noteStatus','archived','$.noteArchiveReason',CASE WHEN ${legacyNoteCondition} THEN 'legacy-unbound' ELSE 'verified-provider-closure' END,'$.noteArchivedAt',?,'$.noteRevision',COALESCE(json_extract(record,'$.noteRevision'),0)+1) WHERE ${guard}`,at),stmt(this.db,"UPDATE workbench_meta SET revision=revision+1 WHERE id=1 AND changes()>0")]);
  }
  async readSnapshot({readOnly=false}={}){
    if(!readOnly)await this.migrate();
@@ -151,8 +160,8 @@ export class SqlStore {
      if(!crossed&&await this.currentRevision()===current.revision)return {unchanged:true,revision:current.revision};
    }
    const active="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR (kind='issues' AND id IN (SELECT json_extract(record,'$.queueControl.activeIssueId') FROM workbench_records WHERE kind='projects' UNION SELECT j.value FROM workbench_records p,json_each(p.record,'$.queueControl.activeBatch.issueIds') j WHERE p.kind='projects')))",reviewActive="(json_extract(record,'$.status') IN ('pending','draft','changes_requested') OR COALESCE(json_extract(record,'$.issueId'),json_extract(record,'$.scope.issueId')) IN (SELECT id FROM workbench_pipeline_records WHERE kind='issues' AND COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')))";
-   const conditions=["kind IN ('projects','workstreams','captures','artifactBindings','workshopSessions')",`(kind IN ('issues','intakes') AND ${allIssues?'1':active})`,`(kind IN ('reviews','pmReviews','questions') AND ${allReviews?'1':reviewActive})`,history?"kind='events'":"(kind='events' AND ordinal>COALESCE((SELECT MAX(ordinal)-60 FROM workbench_records WHERE kind='events'),-1))"];
-   conditions.push("kind='workshopMessages'");
+   const conditions=["kind IN ('projects','workstreams','artifactBindings')",`(kind IN ('issues','intakes') AND ${allIssues?'1':active})`,`(kind IN ('reviews','pmReviews','questions') AND ${allReviews?'1':reviewActive})`,history?"kind='events'":"(kind='events' AND ordinal>COALESCE((SELECT MAX(ordinal)-60 FROM workbench_records WHERE kind='events'),-1))"];
+   if(history)conditions.push("kind IN ('workshopSessions','workshopMessages')");
    if(history)conditions.push("kind='artifacts'", "kind='visualOptions'");
    const where='('+conditions.join(' OR ')+')';
    for(let attempt=0;attempt<3;attempt++){
@@ -185,7 +194,7 @@ export class SqlStore {
  async readMutation(selectors){
    await this.migrate();
    for(const [kind,id] of selectors)if(kind==="projectGuide"){const q=await stmt(this.db,"SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) AS bytes FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?",id).first();if(q.bytes>3145728)throw new APIError("Guide archive exceeds bounded project reader",413)}
-   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="sessionWorkshop"?stmt(this.db,"SELECT kind,record FROM workbench_workshop_records WHERE json_extract(record,'$.sessionId')=? AND json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",...JSON.parse(id)):kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="captureReferences"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='intakes' AND json_extract(record,'$.source.channel')='capture' AND json_extract(record,'$.source.sourceId')=?",id):kind==="workstreamReferences"?stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE instr(record,?)>0",JSON.stringify(id)):kind==="projectWorkstreams"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? ORDER BY ordinal",id):kind==="projectPipeline"?
+   const queries=selectors.filter(x=>typeof x[1]==="string").map(([kind,id])=>kind==="sessionWorkshop"?stmt(this.db,"SELECT kind,record FROM workbench_workshop_records WHERE json_extract(record,'$.sessionId')=? AND json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",...JSON.parse(id)):kind==="projectGuide"?stmt(this.db,"SELECT kind,record FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=? AND (SELECT COALESCE(SUM(length(CAST(record AS BLOB))),0) FROM workbench_guide_records WHERE json_extract(record,'$.projectId')=?)<=3145728 ORDER BY kind,ordinal",id,id):kind==="closingIssueNotes"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='captures' AND json_extract(record,'$.projectId')=? AND COALESCE(json_extract(record,'$.noteStatus'),'active')='active' AND (json_extract(record,'$.scope.issueId')=? OR EXISTS(SELECT 1 FROM json_each(record,'$.scope.members') m WHERE json_extract(m.value,'$.issueId')=?)) ORDER BY ordinal",...JSON.parse(id)):kind==="projectNotes"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='captures' AND json_extract(record,'$.projectId')=? AND COALESCE(json_extract(record,'$.noteStatus'),'active')='active' ORDER BY ordinal",id):kind==="projectStructured"?stmt(this.db,"SELECT kind,record FROM workbench_structured_review_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):kind==="captureReferences"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='intakes' AND json_extract(record,'$.source.channel')='capture' AND json_extract(record,'$.source.sourceId')=?",id):kind==="workstreamReferences"?stmt(this.db,"SELECT kind,record FROM workbench_all_records_v7 WHERE instr(record,?)>0",JSON.stringify(id)):kind==="projectWorkstreams"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='workstreams' AND json_extract(record,'$.projectId')=? ORDER BY ordinal",id):kind==="projectPipeline"?
      stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE json_extract(record,'$.projectId')=? ORDER BY kind,ordinal",id):
      kind==="draftEvents"?stmt(this.db,"SELECT kind,record FROM workbench_records WHERE kind='events' AND json_extract(record,'$.entityId')=?",id):
      kind==="manualRecoverySource"?stmt(this.db,"SELECT kind,record FROM workbench_pipeline_records WHERE kind='issues' AND json_extract(record,'$.manualRecovery.decision.priorApproval.sourceId')=?",id):
@@ -236,7 +245,7 @@ export class SqlStore {
    if(snapshot.projects.some(p=>p.identity||p.worker||p.shelfRequested||p.beforeShelfStatus))throw new APIError("Cannot downgrade registered project or worker lifecycle state",409);
    return validateLegacy(snapshot);
  }
- async currentRevision(){return checkMeta(await stmt(this.db,metaSQL).first()).revision;}
+ async currentRevision(){const m=checkMeta(await stmt(this.db,metaSQL).first());if(m.legacy_notes_pending){await this.archiveLegacyNotes();return checkMeta(await stmt(this.db,metaSQL).first()).revision;}return m.revision;}
  async recordArtifact(metadata,expectedRevision){
    const m=artifactMetadata(metadata),before=await this.readMutation([["artifacts",m.id]]);
    if(before.revision!==expectedRevision)throw new APIError("Conflict",409,{revision:before.revision});
@@ -354,7 +363,8 @@ function baseActionSelectors(action){
  if(["project.create","project.update"].includes(action?.type)&&p.identity){const identity=providerIdentity(p.identity);selected.push(["identity",JSON.stringify([identity.provider,identity.externalId])]);}
  return selected;
 }
-export function reportSelectors(p,grant){
+export function reportSelectors(p,grant){const selected=baseReportSelectors(p,grant);if(p?.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt?.stateReason==="completed")selected.push(["closingIssueNotes",JSON.stringify([p.projectId,p.issueId,p.issueId])]);return selected;}
+function baseReportSelectors(p,grant){
  const trim=v=>typeof v==="string"?v.trim():null;
  const gid=trim(grant.id),project=trim(p?.projectId),key=trim(p?.workstreamKey);
  if(p?.type==="skill.version"){const diagnostic=skillDiagnosticKey(p);return [["projects",project],["reportReceipts",JSON.stringify([gid,trim(p.reportId)])],...diagnostic?[["reportReceipts",JSON.stringify([gid,diagnostic])]]:[]]}

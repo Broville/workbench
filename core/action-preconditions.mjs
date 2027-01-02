@@ -30,6 +30,7 @@ function records(s){
 }
 export async function actionGuards(s){const x=records(s);return Object.fromEntries(await Promise.all(Object.entries(x).map(async([k,v])=>[k,await digest(v)])))}
 export async function guardedAction(current,action,opts){
+ if(/^(capture\.|workshop\.)/.test(action.type)||(["intake.request","intake.agree"].includes(action.type)&&["capture","workshop"].includes(action.payload?.channel)&&!(action.type==="intake.request"&&current.intakes?.some(i=>i.id===action.payload.channel+":"+action.payload.sourceId&&i.projectId===action.payload.projectId&&i.agreement?.status==="agreed"))))throw new APIError("Standalone Workshop and owner Notes are retired; use Request Issue",409);
  const {guardToken,actionId}=action;
  if(guardToken===undefined&&actionId===undefined)return applyAction(current,action,opts);
  if(typeof actionId!=='string'||!/^[a-f0-9-]{36}$/i.test(actionId)||typeof guardToken!=='string'||!/^[a-f0-9]{64}$/.test(guardToken)||!Number.isSafeInteger(action.revision)||action.revision>current.revision)throw new APIError('Invalid exact action precondition',409);

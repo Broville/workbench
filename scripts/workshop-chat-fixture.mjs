@@ -27,7 +27,7 @@ export async function fixtureWorkshopReply(file,projectId,sessionId,reviewId=nul
  const s=await store.readSnapshot(),p=s.projects.find(p=>p.id===projectId),w=s.workshopSessions.find(w=>w.id===sessionId&&w.projectId===projectId);
  if(p?.name!=="Workshop Fixture"||p.identity?.externalId!=="fictional-workshop"||!w)throw Error("Only explicitly isolated synthetic Workshop session is permitted");
  const grant={id:"fictional-workshop-agent",label:"Fictional Agent",projects:[projectId],workstreams:[],types:["workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated"]};
- const send=async(type,fields)=>{const r={type,projectId,sessionId,reportId:crypto.randomUUID(),observedAt:new Date().toISOString(),...fields},b=await store.readMutation(reportSelectors(r,grant)),a=await applyReport(b,r,grant);if(a.state!==b&&!await store.commit(b,a.state))throw Error("Synthetic agent report conflict");return a.receipt};
+ const send=async(type,fields)=>{const r={type,projectId,sessionId,reportId:crypto.randomUUID(),observedAt:new Date().toISOString(),...fields},b=await store.readMutation(reportSelectors(r,grant)),a=await applyReport(b,r,grant,{retainedHistoryFixture:true});if(a.state!==b&&!await store.commit(b,a.state))throw Error("Synthetic agent report conflict");return a.receipt};
  const claimId=crypto.randomUUID();
  if(generation){
   const g=w.generation;if(!g)throw Error("Expected explicit synthetic generation request");

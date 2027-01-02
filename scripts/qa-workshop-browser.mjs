@@ -1,4 +1,3 @@
-import {fixtureWorkshopReply} from "./workshop-chat-fixture.mjs";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||"playwright");
 import assert from "node:assert/strict";
@@ -22,7 +21,7 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  const inject=async(locator,event,n,bytes)=>locator.evaluate((e,{event,n,bytes})=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array(bytes)],n,{type:"image/jpeg"}));e.dispatchEvent(event==="paste"?new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}):new DragEvent("drop",{dataTransfer:d,bubbles:true,cancelable:true}))},{event,n,bytes:Array.from(bytes)});
  try{
  await page.goto(base+"/#issues");await page.getByRole("heading",{name:"Issue Library",exact:true}).waitFor();await page.getByLabel("Issue Project",{exact:true}).selectOption(fixture.projectId);
- await page.getByRole("button",{name:"Request Issue",exact:true}).click();await dialog().getByLabel("Request",{exact:true}).fill("Fictional browser request");
+ await page.locator("#main").getByRole("button",{name:"Request Issue",exact:true}).click();await dialog().getByLabel("Request",{exact:true}).fill("Fictional browser request");
  await dialog().getByLabel("Attachments (Optional)",{exact:true}).setInputFiles(file("Remove.jpg"));await dialog().getByRole("button",{name:"Remove",exact:true}).click();
  await inject(dialog().locator(".attachment-drop"),"drop","Drop.jpg",image);await dialog().getByText("Drop.jpg",{exact:true}).waitFor();
  await inject(dialog().locator(".attachment-drop"),"paste","Paste.jpg",progressive);await dialog().getByText("Paste.jpg",{exact:true}).waitFor();assert.ok(!await dialog().getByRole("button",{name:"Cancel Staged Upload",exact:true}).isVisible());await proof("issue-upload");
@@ -33,18 +32,12 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  assert.deepEqual(measured,[[640,360],[12,8],[360,640]]);
  for(const [index,bytes] of [image,progressive].entries()){const b=s.artifactBindings.find(x=>x.id===r.input.artifactIds[index]);assert.equal(b.sha256,await sha256(bytes));for(const suffix of ["","?download=1"]){const response=await page.request.get(base+"/api/attachments/files/"+b.id+suffix);assert.equal(response.status(),200);assert.deepEqual(await response.body(),bytes)}}
  const issue=s.issues.find(x=>x.requestId===r.id);assert.ok(s.commandDeck.attention.some(x=>x.targetId===issue.id));const approved=await page.request.post(base+"/api/actions",{data:{revision:s.revision,type:"issue.approve",payload:{projectId:issue.projectId,issueId:issue.id,draftRevision:issue.draftRevision,title:issue.title,body:issue.body}}});assert.equal(approved.status(),200);const materialized=await approved.json();assert.equal(materialized.issues.find(x=>x.id===issue.id).status,"open");assert.ok(!materialized.commandDeck.attention.some(x=>x.targetId===issue.id));assert.deepEqual(materialized.intakes.find(x=>x.id===r.id).input.artifactIds,r.input.artifactIds);
- // The current linked visual belongs to its chat, not a duplicate stand-alone list entry.
- await page.goto(base+"/#workshops");
- const unifiedList=page.locator(".workshop-session-list"),firstSession=unifiedList.locator('[data-workshop-id="fixture-chat-one"]');
- await firstSession.getByRole("link",{name:"Fictional First Conversation",exact:true}).waitFor();
- assert.equal(await unifiedList.locator("[data-workshop-id]").count(),(await state()).workshopSessions.length);
- assert.equal(await unifiedList.locator('[data-workshop-id="'+fixture.reviewId+'"]').count(),0);
- assert.match(await firstSession.innerText(),/Awaiting Visual Direction/);
- assert.equal(await page.getByRole("heading",{name:"Current Visual Workshops",exact:true}).count(),0);
- assert.equal(await page.getByRole("button",{name:"Open Workshop",exact:true}).count(),0);
- await firstSession.getByRole("link",{name:"Fictional First Conversation",exact:true}).click();
- await page.getByRole("link",{name:"Compare Visual Options",exact:true}).click();
- await page.locator("#detail-layer").getByRole("heading",{name:"Fictional Visual Workshop",exact:true}).waitFor();await proof("unified-linked-visual");
+ // Active visuals remain actionable in Review Studio; their old routes do not
+ // resurrect a standalone conversation surface.
+ await page.goto(base+"/#reviews");await page.getByRole("heading",{name:"Review Studio",exact:true}).waitFor();
+ const card=page.locator('[data-target-id="'+fixture.reviewId+'"]');
+ await card.getByRole("button",{name:"Compare Options",exact:true}).click();
+ await page.locator("#detail-layer").getByRole("heading",{name:"Fictional Visual Workshop",exact:true}).waitFor();await proof("visual-review");
  await page.goto(base+"/#reviews/"+encodeURIComponent(fixture.reviewId));await page.reload();await page.locator("#detail-layer").getByRole("heading",{name:"Fictional Visual Workshop",exact:true}).waitFor();await page.getByRole("button",{name:"Copy Markdown",exact:true}).waitFor();assert.ok(await page.locator(".review-detail .markdown-body").count()>0);
  const first=page.locator(".workshop-option").first();await first.getByRole("button",{name:/^Preview /}).click();if(name==="phone")await preview().getByRole("button",{name:"Zoom In",exact:true}).tap();else{await preview().getByLabel("Image Zoom",{exact:true}).focus();await page.keyboard.press("ArrowRight")}await preview().getByText("125%",{exact:true}).waitFor();await proof("full-size-preview");
  const [download]=await Promise.all([page.waitForEvent("download"),preview().getByRole("link",{name:/^Download /}).click()]);assert.ok((await readFile(await download.path())).length>0);await preview().getByRole("button",{name:"Close",exact:true}).click();
@@ -52,31 +45,27 @@ try{for(const [name,width,height] of [["desktop",1440,900],["tablet",1180,820],[
  await page.getByLabel("Choose Balanced Layout",{exact:true}).check();if(name!=="phone")await page.locator(".workshop-option").first().evaluate(e=>window.scrollTo(0,window.scrollY+e.getBoundingClientRect().top-78));await proof("comparison");const [rated]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/actions")&&r.request().method()==="POST"&&r.ok()),page.getByRole("button",{name:"Save Ratings Draft",exact:true}).click()]);assert.equal((await rated.json()).reviews.find(x=>x.id===fixture.reviewId).ratingRevision,1);
  await page.reload();await page.locator(".workshop-option").filter({has:page.getByRole("heading",{name:"Balanced Layout",exact:true})}).getByLabel("Grade (Optional)",{exact:true}).waitFor();assert.equal(await page.locator(".workshop-option").filter({has:page.getByRole("heading",{name:"Balanced Layout",exact:true})}).getByLabel("Grade (Optional)",{exact:true}).inputValue(),"F");assert.ok(await page.getByLabel("Choose Balanced Layout",{exact:true}).isChecked());await page.getByRole("button",{name:"Record Direction",exact:true}).click();await page.locator("#detail-layer").waitFor({state:"hidden"});assert.equal(new URL(page.url()).hash,"#reviews");await page.goto(base+"/#activity/"+encodeURIComponent(fixture.reviewId));await page.locator("#detail-layer").getByRole("heading",{name:"Recorded Decision And Feedback",exact:true}).waitFor();
  assert.equal((await state()).reviews.find(x=>x.id===fixture.reviewId).decision.grade,"F");
- await page.getByRole("link",{name:"Continue Visual Workshop",exact:true}).click();await dialog().getByRole("button",{name:"Create Draft",exact:true}).click();await dialog().waitFor({state:"hidden"});
- const next=(await state()).reviews.find(x=>x.previousReviewId===fixture.reviewId);assert.equal(next.options.length,3);assert.ok(next.options.every(o=>!(s.reviews.find(x=>x.id===fixture.reviewId).options.some(prior=>prior.id===o.id))));
- await page.goto(base+"/#reviews/"+encodeURIComponent(next.id));await page.getByRole("button",{name:"Save Draft",exact:true}).waitFor();await page.getByLabel("Visual Options (PNG/JPEG)",{exact:true}).setInputFiles(file("New-Option.jpg",sampleImage(2)));await page.getByText("New-Option.jpg",{exact:true}).waitFor();const [savedDraft]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/actions")&&r.request().method()==="POST"&&r.ok()),page.getByRole("button",{name:"Save Draft",exact:true}).click()]);const savedReview=(await savedDraft.json()).reviews.find(x=>x.id===next.id);assert.equal(savedReview.options.length,4);assert.equal(savedReview.draftRevision,2);await page.getByText(/Draft Revision 2/).waitFor();await page.reload();await page.getByText(/Draft Revision 2/).waitFor();await page.evaluate(()=>window.scrollTo(0,0));await page.getByRole("button",{name:"Save Draft",exact:true}).waitFor();await proof("iteration-draft");
- await page.getByRole("button",{name:"Publish Review",exact:true}).click();await dialog().getByRole("button",{name:"Publish Review",exact:true}).click();await page.getByText("Awaiting Visual Direction",{exact:true}).waitFor();
+ assert.equal(await page.getByRole("link",{name:"Continue Visual Workshop",exact:true}).count(),0);
+ const afterDirection=await state();
+ await page.goto(base+"/#workshops/"+encodeURIComponent(fixture.reviewId));await page.locator("#detail-layer").getByRole("heading",{name:"Recorded Decision And Feedback",exact:true}).waitFor();await proof("legacy-visual-history");
+ assert.equal((await state()).revision,afterDirection.revision);
  // Existing Guide link and verified-absence creation use a single control in project details.
  await page.goto(base+"/#projects");await page.getByRole("button",{name:"Workshop Fixture",exact:true}).click();let guideLayer=page.locator("#detail-layer");
  assert.equal(await guideLayer.getByRole("link",{name:"Development Field Guide",exact:true}).getAttribute("href"),"https://example.test/fictional-guide");await guideLayer.getByText(/Production · 1.0 \(historical\)/).waitFor();await proof("verified-existing-guide");await guideLayer.getByRole("button",{name:"Close",exact:true}).click();
  const absent=(await state()).projects.find(p=>p.guideAccess?.state==="absent");assert.ok(absent);await page.getByRole("button",{name:absent.name,exact:true}).click();await guideLayer.getByRole("button",{name:"Create Field Guide",exact:true}).click();await guideLayer.getByRole("button",{name:"Field Guide Requested",exact:true}).waitFor();assert.equal(await guideLayer.getByRole("button",{name:"Create Field Guide",exact:true}).count(),0);assert.equal((await state()).projects.find(p=>p.id===absent.id).guideLink.request.status,"pending");await guideLayer.getByRole("button",{name:"Close",exact:true}).click();
- // Dedicated project-scoped Workshop conversations, actual agent fixture replies and draft generation.
- await page.goto(base+"/#reviews");await page.getByRole("heading",{name:"Review Studio",exact:true}).waitFor();assert.equal(await page.getByRole("button",{name:"New Workshop",exact:true}).count(),0);assert.equal(await page.getByRole("heading",{name:"Workshop Drafts",exact:true}).count(),0);
- await page.goto(base+"/#workshops");await page.getByRole("heading",{name:"Workshop",exact:true}).waitFor();await page.getByText("Fictional First Conversation",{exact:true}).waitFor();await page.getByText("Fictional Second Conversation",{exact:true}).waitFor();
- const standalone=page.locator('.workshop-session-list [data-workshop-id="'+next.id+'"]');
- await standalone.getByRole("link").first().waitFor();assert.match(await standalone.innerText(),/Awaiting Visual Direction/);
- assert.equal(await page.locator(".workshop-session-list [data-workshop-id]").first().getAttribute("data-workshop-id"),next.id);
- await standalone.getByRole("link").first().click();await page.locator("#detail-layer").getByRole("button",{name:"Record Direction",exact:true}).waitFor();
- await proof("unified-standalone-visual");await page.getByRole("button",{name:"Close",exact:true}).click();
-
- const noPlaceholderNodes=async()=>assert.deepEqual(await page.locator(".workshop-state,.workshop-composer").evaluateAll(nodes=>nodes.flatMap(e=>Array.from(e.childNodes).filter(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()).map(n=>n.textContent))),[],"Optional Workshop controls must not expose literal null/false text nodes");
- await page.getByRole("link",{name:"Fictional First Conversation",exact:true}).click();await page.getByText("Actual synthetic fixture agent reply.",{exact:true}).waitFor();await page.getByRole("link",{name:"Compare Visual Options",exact:true}).waitFor();await noPlaceholderNodes();await proof("persistent-conversation");
- await page.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("link",{name:"Fictional Second Conversation",exact:true}).click();await page.getByText(/No messages yet/).waitFor();assert.equal(await page.getByText("Actual synthetic fixture agent reply.",{exact:true}).count(),0);await page.getByRole("button",{name:"Close",exact:true}).click();
- await page.getByRole("button",{name:"New Workshop",exact:true}).click();await dialog().getByLabel("Project",{exact:true}).selectOption(fixture.projectId);await dialog().getByLabel("Title",{exact:true}).fill("Fictional Browser Conversation");await dialog().getByRole("button",{name:"Start Workshop",exact:true}).click();await page.getByRole("heading",{name:"Fictional Browser Conversation",exact:true}).waitFor();
- const detail=page.locator("#detail-layer");await detail.getByLabel("Message",{exact:true}).fill("Agree fictional larger cards.");assert.equal(await detail.getByLabel("This Message Records An Agreed Decision",{exact:true}).count(),0);await detail.getByLabel("Private Attachments (Optional)",{exact:true}).setInputFiles(file("Workshop-Private.jpg"));
- await detail.getByRole("button",{name:"Send Message",exact:true}).click();await detail.getByText("Agree fictional larger cards.",{exact:true}).waitFor();let current=await state(),session=current.workshopSessions.find(w=>w.title==="Fictional Browser Conversation"),message=current.workshopMessages.find(m=>m.sessionId===session.id&&m.role==="owner");assert.equal(message.agreed,undefined);assert.equal(message.artifactIds.length,1);assert.equal(current.artifactBindings.find(b=>b.id===message.artifactIds[0]).scope.kind,"workshop_message");
- await fixtureWorkshopReply(data,fixture.projectId,session.id);await page.reload();await page.getByText("Actual synthetic fixture agent reply. Agreed: apply only the fictional owner direction.",{exact:true}).waitFor();await detail.getByRole("button",{name:"Generate Issues",exact:true}).click();await detail.getByText(/Issue draft generation is awaiting a scoped agent/).waitFor();
- await fixtureWorkshopReply(data,fixture.projectId,session.id,null,true);await page.reload();await detail.getByRole("link",{name:/Open Issue Draft · Fictional Generated Draft/}).waitFor();await noPlaceholderNodes();assert.ok(await detail.getByRole("button",{name:"Generate Issues",exact:true}).isDisabled());current=await state();let generated=current.issues.find(i=>i.workshop?.sessionId===session.id);assert.equal(generated.status,"draft");assert.equal(generated.external,undefined);assert.equal(generated.workshop.sourceMessageIds.length,2);assert.ok(generated.workshop.decisionEvidence);assert.equal(current.workshopMessages.filter(m=>m.sessionId===session.id).length,2);await proof("generated-draft");await detail.getByRole("link",{name:/Open Issue Draft · Fictional Generated Draft/}).click();await page.getByText("Fictional Generated Draft",{exact:true}).last().waitFor();
- assert.deepEqual(errors,[]);console.log(name,width+"x"+height,"PASS: file picker/remove/drop/paste, padded baseline/progressive private exact bytes, fulfilled request clears, zoom/download, independent grades/direction, draft reload/iteration/new IDs, publish");
+ // Historical conversations remain read-only or explicitly unavailable; the
+ // former standalone workflow must never expose new sessions, sending or issue generation.
+ const beforeLegacy=await state();
+ await page.goto(base+"/#workshops");await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+ assert.equal(await page.locator('nav a[href="#workshops"]').count(),0);
+ assert.equal(await page.getByRole("button",{name:"New Workshop",exact:true}).count(),0);
+ await page.goto(base+"/#workshops/fixture-chat-one");const historical=page.locator("#detail-layer");
+ await historical.getByRole("heading",{name:"Historical Workshop",exact:true}).waitFor();
+ assert.equal(await historical.getByRole("button",{name:"Send Message",exact:true}).count(),0);
+ assert.equal(await historical.getByRole("button",{name:"Generate Issues",exact:true}).count(),0);
+ assert.equal(await historical.getByLabel("Message",{exact:true}).count(),0);
+ await proof("legacy-conversation-safe");
+ assert.equal((await state()).revision,beforeLegacy.revision);
+ assert.deepEqual(errors,[]);console.log(name,width+"x"+height,"PASS: file picker/remove/drop/paste, padded baseline/progressive private exact bytes, fulfilled request clears, zoom/download, independent grades/direction, exact historical deep links and retired conversation read-only");
  }catch(e){await proof("failure");throw e}finally{await page.close();child.kill();await new Promise(r=>child.once("exit",r));await rm(dir,{recursive:true,force:true})}
 }}finally{await browser.close()}

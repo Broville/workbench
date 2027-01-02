@@ -52,8 +52,8 @@ export function reviewHistoryDetail(state,id){
  const originalRequest=entry.kind==="issue_draft"&&current?(state.intakes||[]).find(x=>x.id===current.requestId&&x.projectId===entry.projectId):null;
  const timeline=eventScope(state,entry.projectId,entry.recordId);
  const workshopSessions=(state.workshopMessages||[]).filter(m=>m.projectId===entry.projectId&&m.reviewId===entry.recordId).map(m=>m.sessionId);
- const contextLinks=[...new Set(workshopSessions)].map(id=>({label:"Open Workshop Conversation",id,route:"workshops"}));
- if(entry.workshop&&entry.snapshot==="current"&&current?.status==="decided"&&!current.nextReviewId)contextLinks.push({label:"Continue Visual Workshop",id:"continue:"+current.id,route:"workshops"});
+ const contextLinks=[...new Set(workshopSessions)].map(id=>({label:"Open Historical Conversation",id,route:"workshops"}));
+
  if(current?.previousReviewId)contextLinks.push({label:"Previous Visual Iteration",id:current.previousReviewId,route:"reviews"});
  if(current?.nextReviewId)contextLinks.push({label:"Next Visual Iteration",id:current.nextReviewId,route:"reviews"});
  if(entry.kind==="pm_testing")for(const p of state.pmReviews||[])if(p.issueId===current?.issueId&&p.id!==current.id)contextLinks.push({label:"Related PM Revision "+p.revision,id:p.id,route:"reviews"});

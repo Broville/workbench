@@ -55,7 +55,7 @@ import UniformTypeIdentifiers
     m.changeSection(.today);render(RootView(m:m),"02-Today-FIXTURE",1360,930)
     m.changeSection(.projects);render(RootView(m:m),"03-Projects-FIXTURE",1360,900);if let id=m.selected{m.selectProject(id);render(RootView(m:m),"03b-Project-Details-FIXTURE",1360,900)}
     m.changeSection(.activity);render(RootView(m:m),"04-Activity-FIXTURE",1360,790);m.activityProjectColor=false;m.activityStatusColor=false;render(RootView(m:m),"07-Activity-Monochrome-FIXTURE",1360,790);m.activityRaw=true;render(RootView(m:m),"08-Activity-Raw-FIXTURE",1360,790);m.activityRaw=false;m.activityProjectColor=true;m.activityStatusColor=true
-    m.changeSection(.capture);verify(m.captureOpen && m.section == .activity,"legacy capture route opens only the global overlay");render(CapturePanel(m:m),"05-Capture-FIXTURE",640,700);m.captureOpen=false
+    m.openRequestIssue();verify(m.requestIssueOpen && m.section == .activity,"Global Request Issue preserves the active route");render(IssueRequestSheet(m:m,projectId:""),"05-Request-Issue-FIXTURE",640,700);m.requestIssueOpen=false
     m.changeSection(.reviews);if let id=m.selected{m.selectReview(id)};render(RootView(m:m),"06-Compact-Review-FIXTURE",1050,900)
     print("Generic fixture views only; no live source, write or visible native window.")
 }
@@ -68,8 +68,7 @@ import UniformTypeIdentifiers
     verify((try? nativeEvidenceText(evidenceMeta,evidenceBytes+Data([0])))==nil,"Native PM text rejects mismatched bytes")
     verify(nativePMExternalURL("https://github.com/Broville/workbench/issues/1") && nativePMExternalURL("https://github.com/Broville/workbench/pull/2") && !nativePMExternalURL("https://github.com/Broville/workbench/actions/runs/1") && !nativePMExternalURL("https://github.com.evil.test/Broville/workbench/pull/2"),"Native PM only genuine issue and PR references leave Workbench")
     verify(nativePMExternalURL("https://qa.example.test",destination:true) && !nativePMExternalURL("https://qa.example.test"),"Native PM direct testing destination remains available")
-    verify(Section.allCases == [.today,.projects,.issues,.reviews,.workshops,.activity],"Capture is absent from the exact six native navigation destinations")
-    verify(Section.workshops.rawValue=="Workshop","Native singular Workshop navigation")
+    verify(Section.allCases == [.today,.projects,.issues,.reviews,.activity],"Workshop and Capture are absent from the exact five native navigation destinations")
     for name in Section.allCases.map(\.navAsset)+["action-save","action-edit","action-archive","action-restore","action-request-issue","action-delete","action-notes","action-download","action-paperclip"]{
         guard let url=Bundle.main.url(forResource:name,withExtension:"png"),let data=try? Data(contentsOf:url),let bitmap=NSBitmapImageRep(data:data),let mark=NavigationRaster.asset(name) else{fatalError("Missing native navigation raster "+name)}
         verify(!mark.isTemplate,"Native navigation raster is not accent-tinted: "+name)
@@ -86,8 +85,10 @@ import UniformTypeIdentifiers
     }
     let legacyNote=Fixtures.state.captures[0]
     verify(legacyNote.effectiveRevision==0 && legacyNote.effectiveStatus=="active","Legacy native notes decode as active and revision zero")
-    let captureFixture=WorkbenchStore(fixture:true);captureFixture.changeSection(.projects);let captureSelection=captureFixture.selected;captureFixture.changeSection(.capture)
-    verify(captureFixture.captureOpen && captureFixture.section == .projects && captureFixture.selected==captureSelection,"Native capture alias preserves selected route and opens global overlay")
+    let requestFixture=WorkbenchStore(fixture:true);requestFixture.changeSection(.projects);let requestSelection=requestFixture.selected;requestFixture.openRequestIssue()
+    verify(requestFixture.requestIssueOpen && requestFixture.section == .projects && requestFixture.selected==requestSelection,"Native Request Issue preserves selected route and opens global overlay")
+    requestFixture.requestIssueOpen=false
+    verify(requestFixture.openInternalDetailURL(URL(string:"http://127.0.0.1:8765/#capture")!) && !requestFixture.requestIssueOpen && requestFixture.currentDetail == .historicalWorkshop("retired:capture"),"Retired Capture link opens an unavailable historical destination, never a new issue composer")
 
     verify(WorkbenchBrandMark.asset("workbench-icon-accent") != nil && WorkbenchBrandMark.asset("workbench-icon-neutral") != nil,"Approved D4 native raster masks bundled and decoded")
     let ep=try! APIEndpoint("http://127.0.0.1:8765")
@@ -207,25 +208,26 @@ import UniformTypeIdentifiers
     if let p=m.state.projects.first(where:{$0.identity != nil}){render(CISettingsSheet(m:m,p:p,back:{}),"CI-Native-Settings",500,640);render(WorkbenchSettingsSheet(m:m,initialProjectId:p.id),"Field-Guide-Settings",500,640)}
     let managedFixture=WorkbenchStore();managedFixture.baseURL="https://fictional-workbench.example.chatgpt.site";await renderHosted(ConnectionSheet(m:managedFixture,base:managedFixture.baseURL),"Managed-Site-Browser-Only-Native",640,390)
     await renderHosted(NativeUpdatePanel(updater:NativeUpdater()),"Native-Update-Panel-Unconfigured-Trust",560,420)
-    await renderHosted(CapturePanel(m:m),"Native-Global-Capture-Notes",640,700)
-    await renderHosted(CapturePanel(m:m,showArchive:true),"Native-Notes-Archive",640,700)
-    if let note=m.state.captures.first(where:{note in note.effectiveStatus=="active" && (note.artifactIds ?? []).isEmpty && !(m.state.intakes ?? []).contains(where:{$0.source.channel=="capture" && $0.source.sourceId==note.id})}),let token=m.guardFor("capture.delete",["id":note.id]){
-        await renderHosted(NoteActionSheet(m:m,operation:NoteOperation(note:note,mode:"delete",guardToken:token)),"Native-Exact-Note-Deletion-Confirmation",540,470)
-    }
-
-
+    await renderHosted(IssueRequestSheet(m:m,projectId:""),"Native-Global-Request-Issue",640,700)
     if let batch=m.state.projects.first(where:{$0.name=="Fictional Native Batch Choice"}){
         await renderHosted(BatchManageSheet(m:m,p:batch,all:(m.state.issues ?? []).filter{$0.projectId==batch.id}),"Native-Explicit-Batch-Choice",680,620)
         await renderHosted(IssueLibraryDetail(m:m,p:batch),"Native-Unified-Batch-And-Import",1000,800)
         await renderHosted(AdoptIssueSheet(m:m,p:batch),"Native-Import-Issue",680,620)
     }
     m.changeSection(.reviews);render(RootView(m:m),"Native-Review-Inbox-No-Draft-History",1360,900)
-    if let w=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}){m.changeSection(.workshops);m.selectWorkshop(w.id);render(RootView(m:m),"Native-Project-Workshop-Conversation",1360,900)}
-    m.changeSection(.activity);render(RootView(m:m),"Phase7-Native-Activity",1360,900)
+    m.changeSection(.activity);await m.refresh()
+    guard let historical=m.state.workshopSessions?.first(where:{$0.id=="fixture-chat-one"}) else{fatalError("Actual historical conversation unavailable")}
+    verify(m.link == .connected && historical.title=="Fictional First Conversation" && !historical.available && historical.responseStatus=="Historical Conversation" && historical.newDecisions==0,"Native Activity decodes old historical read-only wire contract")
+    let historicalMessages=(m.state.workshopMessages ?? []).filter{$0.sessionId==historical.id && $0.projectId==historical.projectId}
+    verify(historicalMessages.count==2 && historicalMessages.contains{$0.text=="Agree fictional color direction."} && historicalMessages.contains{$0.reviewId != nil},"Actual retained transcript and linked visual evidence decode")
+    m.selectLegacyWorkshop(historical.id);await m.refresh()
+    verify(m.link == .connected && m.currentDetail == .historicalWorkshop(historical.id) && m.state.workshopSessions?.contains{$0.id==historical.id} == true,"Native historical detail stays connected")
+    render(RootView(m:m),"Native-Historical-Conversation",1360,900)
+    m.changeSection(.activity);await m.refresh();render(RootView(m:m),"Phase7-Native-Activity",1360,900)
     #if WORKBENCH_CAPTURE_QUALIFICATION
     // Real AppKit-hosted RootView against the existing isolated synthetic service.
     // Each proof initializes the exact same screen state as its user-facing tab.
-    await m.refresh();m.changeSection(.today)
+    m.changeSection(.today);await m.refresh()
     verify(m.link == .connected && m.lastSynced != nil && m.state.commandDeck?.schemaVersion == 1,"Manager Office proof requires current fictional service")
     for pane in ["Today","Roadmap","Decisions","Completed"]{
         await renderHosted(RootView(m:m,managerProofView:pane),"Native-Manager-"+pane,1360,930)
@@ -333,8 +335,8 @@ import UniformTypeIdentifiers
         if let releasing=m.state.projects.first(where:{$0.name=="Fictional Release Provenance"}){verify(releasing.batchAvailability?.available==false && !canGroupBatch(releasing,all:m.state.issues ?? []),"Native approved releasing issue without eligible companions disables unified batch control")}
     }else{fatalError("Missing native batch choice fixture")}
     let before=m.state.revision
-    let saved=await m.write("capture.create",["text":"Native integration fixture only","projectId":NSNull()])
-    verify(saved && m.state.revision==before+1 && m.state.captures.contains{$0.text=="Native integration fixture only"},"actual revisioned capture POST")
+    let saved=await m.write("event.record",["type":"native-fixture","summary":"Native integration fixture only","projectId":NSNull()])
+    verify(saved && m.state.revision==before+1 && m.state.events.contains{$0.summary=="Native integration fixture only"},"actual revisioned event POST")
     guard let r=m.state.reviews.first(where:{$0.status=="pending" && $0.mode != "workshop"}),let option=r.options.first else{fatalError("pending fixture required")}
     let second=WorkbenchStore();await second.configure(base,"")
     m.changeSection(.reviews);m.selectReview(r.id);second.changeSection(.today);second.selectReview(r.id)
@@ -353,29 +355,18 @@ import UniformTypeIdentifiers
 
 
     let third=WorkbenchStore();await third.configure(base,"")
-    let later=await m.write("capture.create",["text":"Native unrelated update","projectId":NSNull()])
-    let independent=await third.write("capture.create",["text":"Native independently unchanged target","projectId":NSNull()])
-    verify(later && independent && third.state.captures.contains{$0.text=="Native independently unchanged target"},"Unrelated revisions reconcile unchanged exact action")
+    let later=await m.write("event.record",["type":"native-fixture","summary":"Native unrelated update","projectId":NSNull()])
+    let independent=await third.write("event.record",["type":"native-fixture","summary":"Native independently unchanged target","projectId":NSNull()])
+    verify(later && independent && third.state.events.contains{$0.summary=="Native independently unchanged target"},"Unrelated revisions reconcile unchanged exact action")
     await m.refresh()
-    guard let original=m.state.captures.first(where:{$0.text=="Native integration fixture only"}),let exact=m.guardFor("capture.edit",["id":original.id]) else{fatalError("Missing native revisioned note")}
-    let staleNoteClient=WorkbenchStore();await staleNoteClient.configure(base,"")
-    guard let staleNoteGuard=staleNoteClient.guardFor("capture.edit",["id":original.id]) else{fatalError("Missing stale native note guard")}
-    let editedNote=await m.write("capture.edit",["id":original.id,"noteRevision":original.effectiveRevision,"text":"Native updated note fixture"],precondition:exact)
-    guard let edited=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Edited note identity lost")}
-    verify(editedNote && edited.text=="Native updated note fixture" && edited.effectiveRevision==original.effectiveRevision+1 && edited.createdAt==original.createdAt && edited.projectId==original.projectId && edited.channel==original.channel && edited.sourceId==original.sourceId && edited.artifactIds==original.artifactIds,"Native note edit preserves exact original provenance")
-    let staleEdit=await staleNoteClient.write("capture.edit",["id":original.id,"noteRevision":original.effectiveRevision,"text":"Stale native note overwrite"],precondition:staleNoteGuard)
-    verify(!staleEdit && staleNoteClient.showConflict && staleNoteClient.state.captures.first(where:{$0.id==original.id})?.text==edited.text,"Native stale note edit fails without overwriting current revision")
-    let archivedNote=await m.write("capture.archive",["id":edited.id,"noteRevision":edited.effectiveRevision])
-    guard let archived=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Archived note lost")}
-    verify(archivedNote && archived.effectiveStatus=="archived" && archived.text==edited.text,"Native note archive retains original note")
-    let restoredNote=await m.write("capture.restore",["id":archived.id,"noteRevision":archived.effectiveRevision])
-    guard let active=m.state.captures.first(where:{$0.id==original.id}) else{fatalError("Restored note lost")}
-    verify(restoredNote && active.effectiveStatus=="active" && active.effectiveRevision==archived.effectiveRevision+1,"Native note restore increments exact revision")
-    let refusedDelete=await m.write("capture.delete",["id":active.id,"noteRevision":active.effectiveRevision,"confirmDelete":false])
-    verify(!refusedDelete && m.state.captures.first(where:{$0.id==original.id})?.text==edited.text,"Native note deletion without explicit confirmation is not applied");m.showConflict=false
-    let deletedNote=await m.write("capture.delete",["id":active.id,"noteRevision":active.effectiveRevision,"confirmDelete":true])
-    verify(deletedNote && m.state.captures.first(where:{$0.id==original.id})?.effectiveStatus=="deleted" && m.state.captures.first(where:{$0.id==original.id})?.text=="" && m.state.captures.contains(where:{$0.text=="Native independently unchanged target"}),"Native exact confirmed deletion keeps audit tombstone and unrelated note")
-
+    let noteRevision=m.state.revision
+    let rejectedNote=await m.write("capture.create",["text":"Native removed owner note","projectId":NSNull()])
+    verify(!rejectedNote && m.state.revision==noteRevision && !m.state.captures.contains{$0.text=="Native removed owner note"},"Removed owner note creation fails without side effects")
+    m.showConflict=false
+    for operation in ["capture.edit","capture.archive","capture.restore","capture.delete"]{
+        let removed=await m.write(operation,["id":"fictional-legacy-note","noteRevision":0,"text":"Never overwrite","confirmDelete":true])
+        verify(!removed,"Removed owner note mutation is rejected: "+operation);m.showConflict=false
+    }
     let project=await m.write("project.create",["name":"Native fixture project","description":"Test","objective":"Test","sourceUrl":""])
     verify(project && m.state.projects.contains{$0.name=="Native fixture project"},"project create POST")
     guard let p=m.state.projects.first(where:{$0.name=="Native fixture project"}) else{fatalError("expected project")}
@@ -405,17 +396,11 @@ import UniformTypeIdentifiers
     verify(shelved && m.state.projects.first{$0.id==reg.id}?.lane()=="shelved","native registry shelf acknowledged with no worker")
     let restored=await m.write("project.unshelf",["id":reg.id])
     verify(restored && m.state.projects.first{$0.id==reg.id}?.lane()=="waiting","native unshelf does not invent running work")
-    let linkedSource=UUID().uuidString
-    let linkedNote=await m.write("capture.create",["projectId":reg.id,"sourceId":linkedSource,"text":"Native linked note evidence"])
-    let linkedId="note:"+linkedSource
-    verify(linkedNote,"Native private project note created")
-    let linkedRequest=await m.write("intake.request",["projectId":reg.id,"channel":"capture","sourceId":linkedId,"text":"Native linked note evidence","artifactIds":[String]()])
-    verify(linkedRequest && (m.state.intakes ?? []).contains(where:{$0.source.sourceId==linkedId}),"Native saved note creates retained issue request")
-    let protectedDelete=await m.write("capture.delete",["id":linkedId,"noteRevision":0,"confirmDelete":true])
-    verify(!protectedDelete && m.state.captures.first(where:{$0.id==linkedId})?.text=="Native linked note evidence" && (m.state.intakes ?? []).contains(where:{$0.source.sourceId==linkedId}),"Native referenced note deletion fails closed and preserves issue source");m.showConflict=false
-    let protectedArchive=await m.write("capture.archive",["id":linkedId,"noteRevision":0])
-    verify(protectedArchive && m.state.captures.first(where:{$0.id==linkedId})?.effectiveStatus=="archived","Native referenced note can be archived without erasing issue source")
-
+    let directSource=UUID().uuidString
+    let directRequest=await m.write("intake.request",["projectId":reg.id,"channel":"workbench","sourceId":directSource,"text":"Native direct issue request","artifactIds":[String]()])
+    verify(directRequest && (m.state.intakes ?? []).contains{$0.source.sourceId==directSource},"Native Request Issue records immutable direct intake")
+    let directIssues=(m.state.issues ?? []).filter{$0.projectId==reg.id}
+    verify(directIssues.contains{$0.status=="draft" && $0.external==nil},"Native Request Issue prepares reviewable draft without provider creation")
     if let project=m.state.projects.first(where:{$0.name=="Trellis"}){
         let pi=project.id,initial=(m.state.issues ?? []).filter{$0.projectId==pi}
         verify(initial.count==3 && initial.filter{$0.queued}.count==2 && initial.contains{$0.status=="draft"},"native issue library decodes queue and draft")
@@ -455,14 +440,10 @@ import UniformTypeIdentifiers
     }
     if let p=m.state.projects.first(where:{$0.name=="Workshop Fixture"}),let review=m.state.reviews.first(where:{$0.mode=="workshop"}),let option=review.options.first,let meta=m.state.artifactBindings?.first(where:{$0.id==option.artifactId}){
         do{
-            let initialWorkshopRows=m.workshopRows
-            let linked=initialWorkshopRows.first(where:{$0.id=="fixture-chat-one"})
-            verify(linked?.projectId==p.id && linked?.reviewIds.contains(review.id)==true && linked?.status.contains("Awaiting Visual Direction")==true && !initialWorkshopRows.contains(where:{$0.id==review.id}),"Native workshop list deduplicates exact linked visual review and retains owner attention")
-            verify(initialWorkshopRows.filter{$0.projectId==p.id}.count==2,"Native single list retains both project conversations")
-            m.changeSection(.workshops);m.selectWorkshop("fixture-chat-one")
-            verify(m.currentDetail == .workshop("fixture-chat-one"),"Native unified conversation row opens current tab detail")
-            m.selectWorkshop(review.id)
-            verify(m.currentDetail == .workshop(review.id),"Native linked exact visual review remains accessible from conversation")
+            m.changeSection(.reviews);m.selectLegacyWorkshop("fixture-chat-one")
+            verify(m.currentDetail == .historicalWorkshop("fixture-chat-one"),"Legacy conversation opens only read-only historical detail")
+            m.selectReview(review.id)
+            verify(m.currentDetail == .review(review.id) && m.reviewAttention.contains{$0.targetId==review.id},"Genuine linked visual preference remains actionable in Review Studio")
             m.closeAllDetails()
             let client=try m.client(),bytes=try await client.privateArtifact(meta,download:true)
             verify(nativeHash(bytes)==meta.sha256 && NSImage(data:bytes) != nil && bytes.suffix(64).allSatisfy{$0==255},"native sealed padded private image exact download")
@@ -480,17 +461,6 @@ import UniformTypeIdentifiers
             guard let uploaded=await m.upload(d,scope:UploadScope(projectId:p.id,kind:"request",sourceId:"workbench:"+key)),let item=uploaded.first else{fatalError("native upload")}
             verify(item.verified && item.sha256==meta.sha256,"native padded JPEG scoped chunk finish and seal")
             guard let sealedBinding=m.state.artifactBindings?.first(where:{$0.id==item.id && $0.verified && $0.sha256==item.sha256}) else{fatalError("Native verified sealed binding missing")};let sealedBytes=try await client.privateArtifact(sealedBinding,download:true);verify(sealedBytes==bytes,"native sealed padded JPEG original byte-exact download")
-            // Synthetic capture image uses its own exact sealed scope rather
-            // than reusing an issue or workshop attachment binding.
-            let noteDraft=NativeAttachmentDraft();noteDraft.add([file]);let noteSource=UUID().uuidString
-            guard let noteFiles=await m.upload(noteDraft,scope:UploadScope(projectId:p.id,kind:"capture",sourceId:noteSource)),let noteFile=noteFiles.first else{fatalError("Native private note attachment seal failed")}
-            let imageNote=await m.write("capture.create",["projectId":p.id,"sourceId":noteSource,"text":"Native image note fixture","artifactIds":[noteFile.id]])
-            let imageNoteID="note:"+noteSource
-            verify(imageNote && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native capture retains private raster upload")
-            let imageNoteEdit=await m.write("capture.edit",["id":imageNoteID,"noteRevision":0,"text":"Native edited image note"])
-            verify(imageNoteEdit && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native note edit preserves exact private attachment")
-            let imageNoteDelete=await m.write("capture.delete",["id":imageNoteID,"noteRevision":1,"confirmDelete":true])
-            verify(!imageNoteDelete && m.state.captures.first(where:{$0.id==imageNoteID})?.artifactIds==[noteFile.id],"Native note attached evidence cannot be deleted");m.showConflict=false
             let attached=await m.write("intake.request",["projectId":p.id,"channel":"workbench","sourceId":key,"text":"Fictional native attachment request","artifactIds":[item.id]])
             verify(attached && m.state.intakes?.first(where:{$0.source.sourceId==key})?.input.artifactIds==[item.id],"native issue attachment binding")
             let choice=review.options.last!.id,grades=[["optionId":option.id,"grade":"A++","notes":"Fictional highest score"],["optionId":choice,"grade":"F","notes":"Fictional independent direction"]]
@@ -506,35 +476,27 @@ import UniformTypeIdentifiers
             verify(created && n.iteration==2 && n.status=="draft" && Set(n.options.map(\.id)).isDisjoint(with:Set(review.options.map(\.id))),"native iteration retains unique visual identities")
             next["draftRevision"]=n.draftRevision ?? 1;next["title"]="Fictional native revised iteration"
             let revised=await m.write("review.workshop_save",next);await m.refresh()
-            verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && m.state.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice,"native saved exact revision and previous decision")
+            let revisionHistory=try await client.fetchView("detail")
+            verify(revised && m.state.reviews.first(where:{$0.id==n.id})?.draftRevision==2 && !m.state.reviews.contains(where:{$0.id==review.id}) && revisionHistory.reviews.first(where:{$0.id==review.id})?.decision?.optionId==choice && revisionHistory.reviews.first(where:{$0.id==review.id})?.nextReviewId==n.id,"native saved exact revision, prior decision and iteration linkage in explicit history rather than active inbox")
             let published=await m.write("review.workshop_publish",["id":n.id,"draftRevision":2])
             verify(published && m.state.reviews.first(where:{$0.id==n.id})?.status=="pending","native exact saved iteration publish")
-            let standalone=m.workshopRows.first(where:{$0.id==n.id})
-            verify(standalone?.projectId==p.id && standalone?.status=="Awaiting Visual Direction" && standalone?.isConversation==false && m.workshopRows.first?.id==n.id,"Native unified workshop list retains newest legitimate standalone visual session")
+            verify(m.reviewAttention.contains{$0.targetId==n.id},"Review Studio contains newest genuine visual preference")
             verify(p.guideAccess?.state=="external" && p.guideAccess?.coverage?.first?.status=="historical","native exact canonical existing Guide with historic coverage")
-            verify((m.state.workshopSessions ?? []).filter{$0.projectId==p.id}.count==2,"native distinct persistent workshops decoded")
-            verify(m.state.workshopProvider?.configured == false && m.state.workshopProvider?.liveAvailable == false,"native unconfigured Workshop provider has no Live mode")
-            if let req=try? m.client().workshopRequest(["live"],payload:["requestId":"fictional"]){verify(req.value(forHTTPHeaderField:"Origin")==m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/")),"native Live request binds exact owner origin")}else{verify(false,"native Live request origin")}
-            verify(m.state.workshopMessages?.contains(where:{$0.sessionId=="fixture-chat-one" && $0.role=="agent" && $0.reviewId==review.id})==true,"native real synthetic response and existing visual history")
-            m.changeSection(.workshops);m.selectReview(review.id)
-            if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .workshops && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.selected}),"native decided visual history opens exact read-only detail over Workshops")}else{verify(false,"native historical detail available")}
-            m.closeDetail();m.selectReview(n.id);verify(m.section == .workshops && m.currentDetail == .workshop(n.id),"native pending visual workshop stays in current tab")
+            m.selectReview(n.id);m.selectReview(review.id)
+            for _ in 0..<100{if m.historicalReference(review.id) != nil && m.currentDetail?.recordID==m.historicalReference(review.id)?.id{break};try? await Task.sleep(nanoseconds:20_000_000)}
+            guard let previous=m.historicalReference(review.id) else{fatalError("Previous Iteration explicit history lookup missing")}
+            verify(m.section == .reviews && m.detailStack == [.review(n.id),.history(previous.id)],"native Previous Iteration opens settled visual history within active Review Studio without changing tab")
+            m.closeDetail();verify(m.currentDetail == .review(n.id),"native previous iteration closes back to current visual preference")
+            m.changeSection(.activity);await m.refresh();m.selectReview(review.id)
+            if let h=m.historicalReference(review.id),let historic=try? await m.client().history(h.id){verify(m.section == .activity && m.currentDetail == .history(h.id) && historic.entry.id==h.id && historic.options.contains(where:{$0.id==choice && $0.selected}),"native decided visual history opens exact read-only detail over Activity")}else{verify(false,"native historical detail available")}
+            m.closeDetail();m.selectReview(n.id);verify(m.section == .activity && m.currentDetail == .review(n.id),"native pending visual preference stays in originating tab")
             let sid=UUID().uuidString,mid=UUID().uuidString
-            let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional Native Conversation"])
-            verify(chatCreated && m.state.workshopSessions?.contains(where:{$0.id==sid})==true,"native workshop creation")
-            m.selectWorkshop(sid);verify(m.section == .workshops && m.detailStack == [.workshop(n.id),.workshop(sid)],"native nested workshop conversation preserves prior visual layer")
-            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":sid,"expectedRevision":1,"messageId":mid,"text":"Agree fictional native direction","artifactIds":[String]()])
-            verify(sent && m.state.workshopMessages?.contains(where:{$0.sessionId==sid && $0.agreed==nil})==true,"native natural owner message without manual classification")
-            nativeFixtureStep("workshop-reply",project:p.id,issue:sid);await m.refresh()
-            guard let ws=m.state.workshopSessions?.first(where:{$0.id==sid}) else{fatalError("Native Workshop missing")}
-            verify(ws.responseStatus=="Agent Replied" && m.state.workshopMessages?.filter({$0.sessionId==sid}).count==2,"native scoped actual reply and reload")
-            let gen=await m.write("workshop.generate",["projectId":p.id,"sessionId":sid,"expectedRevision":ws.revision,"generationId":UUID().uuidString,"scope":"conversation"])
-            verify(gen,"native explicit Generate Issues")
-            nativeFixtureStep("workshop-generate",project:p.id,issue:sid);await m.refresh()
-            guard let finished=m.state.workshopSessions?.first(where:{$0.id==sid}),let link=finished.generated.first else{fatalError("Native generated workshop draft missing")}
-            verify(finished.newDiscussion==0 && (m.state.issues ?? []).contains(where:{$0.id==link.issueId && $0.status=="draft" && $0.external==nil}),"native exact draft generated with no provider write or approval")
-
-
+            let chatCreated=await m.write("workshop.create",["projectId":p.id,"sessionId":sid,"title":"Fictional retired conversation"])
+            verify(!chatCreated,"Retired standalone Workshop creation is rejected");m.showConflict=false
+            let sent=await m.write("workshop.message",["projectId":p.id,"sessionId":"fixture-chat-one","expectedRevision":1,"messageId":mid,"text":"Never append","artifactIds":[String]()])
+            verify(!sent,"Retired Workshop conversation cannot accept new messages");m.showConflict=false
+            let generated=await m.write("workshop.generate",["projectId":p.id,"sessionId":"fixture-chat-one","expectedRevision":1,"generationId":UUID().uuidString,"scope":"conversation"])
+            verify(!generated,"Retired Workshop cannot generate issue drafts");m.showConflict=false
         }catch{fatalError("native attachments: "+error.localizedDescription)}
     }else{fatalError("native workshop fixture missing")}
     if let r=m.state.pmReviews?.first(where:{$0.source.provider=="github" && !$0.evidenceOnly}),let blank=m.state.pmReviews?.first(where:{$0.source.provider=="local"}),let q=m.state.questions?.first(where:{$0.responseType=="choice"}),let textQuestion=m.state.questions?.first(where:{$0.responseType=="text"}){
@@ -612,7 +574,7 @@ import UniformTypeIdentifiers
         verify(!window.isVisible && hosting.bounds.width>0 && m.section == .projects && m.detailStack == [.project(p.id),.issueLibrary(p.id)],"actual native hidden nested Issue Library over Projects")
         m.closeDetail();verify(m.currentDetail == .project(p.id),"actual native nested Back restores project")
     }
-    if let r=m.state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){m.changeSection(.workshops);m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .workshop(r.id) && m.section == .workshops,"actual native hidden workshop detail")}
+    if let r=m.state.reviews.first(where:{$0.mode=="workshop" && ["draft","pending"].contains($0.status)}){m.changeSection(.reviews);m.selectReview(r.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .review(r.id) && m.section == .reviews,"actual native hidden Visual Preference detail")}
     if let r=m.reviewAttention.first(where:{$0.kind=="pm_testing"}){m.changeSection(.issues);m.selectReview(r.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .review(r.targetId) && m.section == .issues,"actual native PM Showcase over Issue Library")}
     if let q=m.reviewAttention.first(where:{$0.kind=="question"}){m.changeSection(.today);m.selectReview(q.targetId);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.currentDetail == .review(q.targetId) && m.section == .today,"actual native question over Command Deck")}
     if let h=m.state.reviewHistory?.first{m.changeSection(.activity);m.selectReview(h.id);hosting.layoutSubtreeIfNeeded();verify(!window.isVisible && hosting.bounds.width>0 && m.section == .activity && m.currentDetail == .history(h.id),"actual native historical Activity detail")}

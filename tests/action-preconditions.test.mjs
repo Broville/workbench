@@ -14,7 +14,7 @@ test('real hosted CAS guard, idempotence, unrelated concurrent update, access re
  let s=demoState();const db=new LocalDatabase(':memory:');db.seedLegacy(s);const store=new SqlStore(db);await store.migrate();
  let allowed=true;const w=createWorker({verify:async r=>allowed&&r.headers.get('x-role')==='owner'});const call=(path,body)=>w.fetch(new Request('https://fixture.test'+path,{method:body?'POST':'GET',headers:{'x-role':'owner',...body?{'content-type':'application/json'}:{}},body:body?JSON.stringify(body):undefined}),{DB:db});
  const v=await (await call('/api/state')).json(),r=v.reviews[0],action=make(v.revision,'review.decide',{id:r.id,optionId:r.options[0].id,grade:'A',notes:'Exact fictional preference'},v.actionGuards['review:'+r.id]);
- const capture=make(v.revision,'capture.create',{projectId:null,text:'Unrelated note'},v.actionGuards.unassigned);
+ const capture={revision:v.revision,type:'event.record',payload:{projectId:null,type:'fixture',summary:'Unrelated event'}};
  const first=await call('/api/actions',capture);assert.equal(first.status,200);
  const clicks=await Promise.all([call('/api/v2/actions',action),call('/api/v2/actions',action)]);assert.deepEqual(clicks.map(x=>x.status),[200,200]);let after=await store.readSnapshot();assert.equal(after.events.filter(e=>e.id==='client:'+action.actionId).length,1);assert.equal(after.reviews[0].decision.grade,'A');
  const stale={...action,actionId:crypto.randomUUID()};assert.equal((await call('/api/actions',stale)).status,409);

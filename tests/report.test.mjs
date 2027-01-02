@@ -68,5 +68,5 @@ test("service credentials can't access owner endpoints; API receipts don't expos
  r=await worker.fetch(new Request("https://workbench.example.com/"),{DB});assert.equal(r.status,403);
  const input={...base,observedAt:new Date().toISOString()};let req=()=>new Request("https://workbench.example.com/api/report",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input)});
  r=await worker.fetch(req(),{DB});assert.equal(r.status,201);assert.deepEqual(await r.json(),{accepted:true,duplicate:false,reportId:"build-1"});
- r=await worker.fetch(req(),{DB});assert.equal(r.status,200);assert.equal((await r.json()).duplicate,true);assert.equal((await new SqlStore(DB).readSnapshot()).revision,1);DB.close();
+ r=await worker.fetch(req(),{DB});assert.equal(r.status,200);assert.equal((await r.json()).duplicate,true);assert.equal((await new SqlStore(DB).readSnapshot()).revision,2);DB.close();
 });

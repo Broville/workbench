@@ -102,8 +102,8 @@ test("actual structured worker adapter supports narrow CAS, duplicate identity a
  const req=(path,role,body)=>new Request("https://example.com"+path,{method:body?"POST":"GET",headers:{"x-fixture-role":role,...body?{"content-type":"application/json"}:{}},body:body?JSON.stringify(body):undefined});
  const send=(path,role,payload)=>w.fetch(req(path,role,payload),{DB:db});
  const p={name:"Scoped Fixture",identity:{provider:"github",externalId:"9876"},sourceUrl:"https://github.com/example/fixture"};
- let r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:0});assert.equal(r.status,200);
- r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:1});assert.equal(r.status,409);
+ await store.migrate();const migratedRevision=await store.currentRevision();let r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:migratedRevision});assert.equal(r.status,200);
+ r=await send("/api/v2/actions","owner",{type:"project.create",payload:p,revision:migratedRevision+1});assert.equal(r.status,409);
  const realNow=new Date().toISOString(),start=event("start",0,0,{observedAt:realNow});
  r=await send("/api/report","reporter",start);assert.equal(r.status,201);assert.equal((await r.json()).worker.phase,"running");
  r=await send("/api/v2/records?kind=projects","owner");const pg=await r.json();assert.equal(pg.records.find(x=>x.id==="atlas").lifecycle.lane,"actively_working");

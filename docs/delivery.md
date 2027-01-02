@@ -2,14 +2,14 @@
 
 ## Nine Phases
 
-1. **Ideation:** Capture Chat, Voice, Notes and Workshop ideas. An explicit owner agreement retains the original source without creating a draft or starting work. An attributed agent note is not independent owner approval.
+1. **Ideation:** Discuss ideas through chat or voice; use Request Issue when the owner requests a draft. An explicit owner agreement retains the original source without creating a draft or starting work. An attributed agent note is not independent owner approval.
 2. **Refine And Draft:** Clarify, research proportionately and search the exact repository for duplicates. Refine the retained agreement without changing its identity; present the exact draft at **Issue Draft PM Approval**.
 3. **Create And Queue:** Recheck duplicate evidence after approval; create at most once. Select one issue or approved compatible batch per team/project; separate auto-implementation, auto-order and auto-batch controls remain independent.
 4. **Plan And Implement:** Read the current constitution ([AGENTS.md](../AGENTS.md)); record spec, plan, tasks, analysis, actual failing-first tests and isolated integration. Transfer evidence-backed universal UX lessons, never project preferences or private feedback.
 5. **Verify And Qualify:** Qualify the exact PR, CI, isolated [Staging](canary.md), Field Guide and hands-on Showcase. Capture scoped UX feedback; read-only preflight for universal lessons is not external publication. Automatic skill publication remains disabled until that product/integration is qualified. **PM Testing Approval** is the exact candidate the owner reviews and tests before release.
 6. **Production Release:** Recheck latest main and actual provider state; coordinate the exact approved candidate. A material candidate change requires targeted SDD Light/TDD Light, actual integration, fresh qualification and PM Testing. No extra approval is required for normal release of the unchanged exact approved candidate.
 7. **Verify Release:** Confirm actual deployed or distributed identity, health, data, access, rollback target and matching Guide. Never equate Staging or an image build with Production.
-8. **Close Issue:** Independently verify actual provider closure before advancing the queue; retain all historical approvals and source evidence.
+8. **Close Issue:** Independently verify actual provider closure before advancing the queue; archive issue-scoped agent notes, and archive batch-scoped notes only after every exact member has verified closure. Retain all historical approvals and source evidence.
 9. **Cleanup And Continue:** Release only the exact owned coordination claims; delete only an owned merged branch if independently permitted and exact tip guarded. Preserve shared, protected and pending branches. Continue the next eligible issue.
 
 ## Shared Repository Coordination

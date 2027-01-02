@@ -21,16 +21,20 @@ try{for(const [name,width,height] of profiles)for(const configured of [false,tru
  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('server startup timeout')),5000);child.once('exit',c=>reject(Error('server '+c)));child.stdout.once('data',()=>{clearTimeout(timer);resolve()})});
  const page=await browser.newPage({viewport:{width,height},isMobile:name.startsWith('phone'),hasTouch:name!=='desktop'});page.setDefaultTimeout(6500);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+port,dialog=page.locator('#dialog'),detail=page.locator('#detail-layer'),state=async()=>await(await page.request.get(base+'/api/state')).json();const close=async()=>{await detail.getByRole('button',{name:'Close',exact:true}).click();await detail.waitFor({state:'hidden'})};
  try{
-  await page.goto(base+'/#workshops');await page.getByRole('heading',{name:'Workshop',exact:true}).waitFor();
-  await page.locator('#settings-mobile:visible').first().click();await detail.getByRole('heading',{name:'Workshop Provider',exact:true}).waitFor();await detail.getByText(configured?'Ollama Cloud Configured':'No Live Provider Configured',{exact:true}).waitFor();await detail.getByText(/Codex.*unavailable/i).waitFor();await close();
-  await page.getByRole('button',{name:'New Workshop',exact:true}).click();await dialog.getByLabel('Project',{exact:true}).selectOption(fixture.projectId);await dialog.getByLabel('Title',{exact:true}).fill('Fictional Mode Conversation');
-  if(configured){await dialog.getByLabel('Workshop Mode',{exact:true}).selectOption('live');await dialog.getByText(/conversation text.*Ollama/i).waitFor();}else{assert.equal(await dialog.getByLabel('Workshop Mode',{exact:true}).count(),0);assert.equal(await dialog.getByText('Inbox',{exact:true}).count(),0);}
-  await dialog.getByRole('button',{name:'Start Workshop',exact:true}).click();await detail.getByRole('heading',{name:'Fictional Mode Conversation',exact:true}).waitFor();let v=await state(),w=v.workshopSessions.find(x=>x.title==='Fictional Mode Conversation');assert.equal(w.mode,configured?'live':'inbox');assert.equal(await detail.getByLabel('Workshop Mode',{exact:true}).count(),0);
-  await detail.getByLabel('Message',{exact:true}).fill('Fictional mode prompt');await detail.getByRole('button',{name:'Send Message',exact:true}).click();await detail.getByText('Fictional mode prompt',{exact:true}).waitFor();
-  if(configured){await detail.getByText(/Actual controlled partial/).first().waitFor();await detail.getByText('Actual controlled partial reply.',{exact:true}).waitFor();await page.waitForFunction(async title=>{const v=await(await fetch('/api/state')).json(),w=v.workshopSessions.find(x=>x.title===title);return w.liveResponse?.status==='completed'},'Fictional Mode Conversation');v=await state();w=v.workshopSessions.find(x=>x.id===w.id);assert.equal(v.workshopMessages.filter(x=>x.sessionId===w.id&&x.role==='agent').length,1);assert.match(v.workshopMessages.find(x=>x.sessionId===w.id&&x.role==='agent').reporterLabel,/Ollama/);
-   await detail.getByLabel('Message',{exact:true}).fill('Fictional interrupt prompt');await detail.getByRole('button',{name:'Send Message',exact:true}).click();await detail.getByRole('button',{name:'Stop Live Reply',exact:true}).waitFor();await detail.getByRole('button',{name:'Stop Live Reply',exact:true}).click();await page.waitForFunction(async id=>{const v=await(await fetch('/api/state')).json();return v.workshopSessions.find(x=>x.id===id)?.liveResponse?.status==='interrupted'},w.id);assert.equal((await state()).workshopMessages.filter(x=>x.sessionId===w.id&&x.role==='agent').length,1);
-   await page.reload();await detail.getByText('Actual controlled partial reply.',{exact:true}).waitFor();assert.equal(await detail.getByLabel('Workshop Mode',{exact:true}).count(),0);
-  }else{await detail.getByText(/Awaiting Agent Response/).first().waitFor();assert.equal(await detail.getByText('Inbox',{exact:true}).count(),0);assert.equal((await state()).workshopMessages.filter(x=>x.sessionId===w.id&&x.role==='agent').length,0);}
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(errors,[]);console.log(name,configured?'configured controlled Live + cancel':'unconfigured silent Inbox', 'PASS');
+  const before=await state();
+  await page.goto(base+'/#workshops');await page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
+  assert.equal(await page.locator('nav a[href="#workshops"]').count(),0);
+  await page.locator('#settings-mobile:visible').first().click();await detail.getByRole('heading',{name:'Settings',exact:true}).waitFor();
+  assert.equal(await detail.getByRole('heading',{name:'Workshop Provider',exact:true}).count(),0);
+  assert.equal(await detail.getByText(/Ollama Cloud Configured|Live Provider/).count(),0);await close();
+  await page.goto(base+'/#workshops/fixture-chat-one');await detail.getByRole('heading',{name:'Historical Workshop',exact:true}).waitFor();
+  assert.equal(await detail.getByLabel('Message',{exact:true}).count(),0);
+  assert.equal(await detail.getByRole('button',{name:'Send Message',exact:true}).count(),0);
+  assert.equal(await detail.getByRole('button',{name:'Generate Issues',exact:true}).count(),0);
+  assert.equal(await detail.getByRole('button',{name:'Stop Live Reply',exact:true}).count(),0);
+  const oldLive=await page.request.post(base+'/api/workshop/live',{data:{projectId:fixture.projectId,sessionId:'fixture-chat-one',expectedRevision:1,requestId:'blocked',messageId:'blocked'}});
+  assert.ok([400,403,404,405,410].includes(oldLive.status()),'removed Live route must fail closed');
+  assert.equal((await state()).revision,before.revision);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(errors,[]);console.log(name,configured?'old provider configured':'old provider unconfigured','PASS: no active Workshop or provider controls/write routes');
  }finally{await page.close();child.kill();await new Promise(r=>child.once('exit',r));await rm(dir,{recursive:true,force:true});}
 }}finally{await browser.close();}

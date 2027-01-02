@@ -41,7 +41,7 @@ struct HistoricalReviewDetailView:View {
         }.frame(maxWidth:.infinity,alignment:.leading).padding(24)}
         .task(id:entry.id+":"+entry.snapshot+":"+entry.outcome+":"+(entry.recordedAt ?? "")){record=nil;error="";do{record=try await m.client().history(entry.id)}catch{self.error=error.localizedDescription}}
         .sheet(isPresented:$showTechnical){if let record{SheetShell(title:"Technical Details",help:"Exact Retained Record And Audit Evidence"){Text(record.technical).font(.system(.body,design:.monospaced)).textSelection(.enabled);CopyMarkdown(value:record.technical)}}}
-        .sheet(item:$continuation){WorkshopCreateSheet(m:m,previous:$0)}
+        .sheet(item:$continuation){VisualPreferenceCreateSheet(m:m,previous:$0)}
     }
     @ViewBuilder func content(_ h:HistoricalReviewDetail)->some View{
         if h.unavailable{Text("The exact prior revision content was not retained by the earlier implementation. Its real identifier and related activity remain available.").small()}
@@ -54,7 +54,7 @@ struct HistoricalReviewDetailView:View {
             if entry.kind=="pm_testing"{PMEvidenceLink(m:m,title:link.label,value:link.url,destination:link.label=="Candidate App / Canary" || link.label=="Development Field Guide")}
             else{ButtonP(title:link.label){m.openReviewURL(link.url)}}
         }
-        ForEach(Array(h.contextLinks.enumerated()),id:\.offset){_,link in ButtonP(title:link.label){if link.id.hasPrefix("continue:"){continuation=m.state.reviews.first{$0.id==String(link.id.dropFirst(9)) && $0.status=="decided" && $0.nextReviewId==nil}}else if link.route=="workshops"{m.selectWorkshop(link.id)}else{m.selectReview(link.id)}}.restoreDetailFocus(m,link.id)}
+        ForEach(Array(h.contextLinks.enumerated()),id:\.offset){_,link in ButtonP(title:link.id.hasPrefix("continue:") ? "Continue Visual Preference":link.route=="workshops" ? "Open Historical Conversation":link.label){if link.id.hasPrefix("continue:"){continuation=m.state.reviews.first{$0.id==String(link.id.dropFirst(9)) && $0.status=="decided" && $0.nextReviewId==nil}}else if link.route=="workshops"{m.selectLegacyWorkshop(link.id)}else{m.selectReview(link.id)}}.restoreDetailFocus(m,link.id)}
         Text("Related Activity Across Retained Revisions").font(.headline)
         ForEach(h.timeline){event in Card{VStack(alignment:.leading,spacing:6){Text(Stamp.display(event.createdAt)+" · "+event.type).caption();Text(event.summary).small();if !event.nextStep.isEmpty{NativeMarkdown(raw:event.nextStep)};if !event.evidenceUrl.isEmpty{if entry.kind=="pm_testing"{PMEvidenceLink(m:m,title:"Evidence",value:event.evidenceUrl)}else{ButtonP(title:"Evidence"){m.openReviewURL(event.evidenceUrl)}}};PrivateAttachmentList(m:m,ids:event.artifactIds)}}}
         ButtonP(title:"Technical Details"){showTechnical=true}

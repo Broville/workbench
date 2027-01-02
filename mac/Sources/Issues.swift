@@ -251,28 +251,27 @@ struct AdoptIssueSheet:View{
 }
 struct IssueRequestSheet:View{
     @ObservedObject var m:WorkbenchStore
-    let capture:Capture?
     let agreement:IntakeRecord?
     @Environment(\.dismiss) var dismiss
     @State var projectId:String
     @State var raw:String
     @State var sourceId:String
     @StateObject var attachments=NativeAttachmentDraft()
-    init(m:WorkbenchStore,projectId:String,capture:Capture?=nil,agreement:IntakeRecord?=nil){self.m=m;self.capture=capture;self.agreement=agreement;_projectId=State(initialValue:projectId);_raw=State(initialValue:agreement?.input.text ?? capture?.text ?? "");_sourceId=State(initialValue:agreement?.source.sourceId ?? capture?.id ?? UUID().uuidString)}
+    init(m:WorkbenchStore,projectId:String,agreement:IntakeRecord?=nil){self.m=m;self.agreement=agreement;_projectId=State(initialValue:projectId);_raw=State(initialValue:agreement?.input.text ?? "");_sourceId=State(initialValue:agreement?.source.sourceId ?? UUID().uuidString)}
     var disabled:Bool{!m.writable || projectId.isEmpty || raw.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
     func submit(_ type:String)async{
-        let channel=agreement?.source.channel ?? (capture==nil ? "workbench":"capture")
+        let channel=agreement?.source.channel ?? "workbench"
         let ids:[String]
         if let agreement=agreement{ids=agreement.input.artifactIds}
         else{guard let files=await m.upload(attachments,scope:UploadScope(projectId:projectId,kind:"request",sourceId:channel+":"+sourceId)) else{return};ids=files.map(\.id)}
         if await m.write(type,["projectId":projectId,"channel":channel,"sourceId":sourceId,"text":raw,"artifactIds":ids]){dismiss()}
     }
-    var body:some View{SheetShell(title:agreement==nil ? "Request Issue":"Refine And Draft",help:agreement==nil ? "Save Agreement records the decision only. Prepare Draft requests duplicate checks and Issue Draft PM Approval. Attachments stay private.":"Refine the retained agreement into an exact issue draft for PM approval."){
-        Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(capture != nil || agreement != nil)
-        LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(capture != nil || agreement != nil).accessibilityLabel("Issue Request")
+    var body:some View{SheetShell(title:agreement==nil ? "Request Issue":"Refine And Draft",help:agreement==nil ? "Prepare Draft records your request, initiates duplicate checks, and requests Issue Draft Approval. No provider issue is created. Attachments stay private.":"Refine the retained agreement into an exact issue draft for PM approval."){
+        Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}.disabled(agreement != nil)
+        LabelCaps(value:"Request");TextEditor(text:$raw).frame(height:150).disabled(agreement != nil).accessibilityLabel("Issue Request")
         if agreement==nil{ScrollView{NativeAttachmentPicker(m:m,draft:attachments)}.frame(maxHeight:200)}
         Text(m.message).caption()
-        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();if agreement==nil{ButtonP(title:"Save Agreement",disabled:disabled){Task{await submit("intake.agree")}}};ButtonP(title:"Prepare Draft",prominent:true,disabled:disabled){Task{await submit("intake.request")}}}
+        HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Prepare Draft",prominent:true,disabled:disabled){Task{await submit("intake.request")}}}
     }}
 }
 struct QueueSettingsSheet:View{

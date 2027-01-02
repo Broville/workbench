@@ -31,10 +31,10 @@ test("transactional v1 migration is additive, preserves every field, interrupted
  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM workbench_records").get().n,0);
  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM workbench_meta").get().n,0);
  await Promise.all([store.migrate(),store.migrate()]);
- assert.deepEqual(await store.readSnapshot(),legacy);
+ const migrated=await store.readSnapshot();assert.equal(migrated.revision,legacy.revision+1);assert.deepEqual(migrated.captures.map(({noteStatus,noteArchiveReason,noteArchivedAt,noteRevision,...r})=>r),legacy.captures);assert(migrated.captures.every(n=>n.noteStatus==="archived"&&n.noteArchiveReason==="legacy-unbound"));assert.deepEqual({...migrated,captures:legacy.captures,revision:legacy.revision},legacy);
  assert.equal(db.sqlite.prepare("SELECT state FROM workbench_state").get().state,original);
  const old=await store.readMutation(reportSelectors(report,grant));
- const replay=await applyReport(old,report,grant,{now});assert.equal(replay.receipt.duplicate,true);assert.equal((await store.readSnapshot()).revision,legacy.revision);
+ const replay=await applyReport(old,report,grant,{now});assert.equal(replay.receipt.duplicate,true);assert.equal((await store.readSnapshot()).revision,migrated.revision);
  // Trimmed IDs must still find the same durable dedup key.
  const whitespace={...report,reportId:" report-1 ",projectId:" atlas "};
  const same=await applyReport(await store.readMutation(reportSelectors(whitespace,grant)),whitespace,grant,{now});
@@ -49,10 +49,10 @@ test("structured CAS, revision-locked paging, and exact legacy backup restore",a
  try{
   const source=path.join(dir,"fixture.sqlite"),restored=path.join(dir,"restore.sqlite");
   const db=new LocalDatabase(source),legacy=await fixture();db.seedLegacy(legacy);const store=new SqlStore(db);await store.migrate();
-  const input={type:"capture.create",payload:{text:"Fictional idea",projectId:"atlas"},revision:legacy.revision};
+  const input={type:"event.record",payload:{type:"fixture",summary:"Fictional idea",projectId:"atlas"},revision:await store.currentRevision()};
   const before=await store.readMutation(actionSelectors(input)),a=applyAction(before,input,{now}),b=applyAction(before,input,{now});
   assert.equal(await store.commit(before,a),true);assert.equal(await store.commit(before,b),false);
-  const current=await store.readSnapshot();assert.equal(current.captures.at(-1).text,"Fictional idea");
+  const current=await store.readSnapshot();assert.equal(current.events.at(-1).summary,"Fictional idea");
   const rollback=await store.rollbackSnapshot(),newDB=new LocalDatabase(":memory:");newDB.seedLegacy(rollback);
   assert.deepEqual(await new SqlStore(newDB).readSnapshot(),current);newDB.close();
   const first=await store.page(new URL("https://example.com/?kind=events&limit=1"));assert.equal(first.records.length,1);assert.ok(first.nextCursor);
@@ -95,10 +95,10 @@ test("hosted v2 owner pages/mutations and existing reporter/decision routes have
  const req=(p,role,body)=>new Request("https://example.com"+p,{method:body?"POST":"GET",headers:{"x-fixture-role":role,...body?{"content-type":"application/json"}:{}},body:body?JSON.stringify(body):undefined});
  for(const role of ["reader","reporter","anonymous"])assert.equal((await w.fetch(req("/api/v2/records?kind=projects",role),{DB:d})).status,403);
  const original=await (await w.fetch(req("/api/state","owner"),{DB:d})).json();
- assert.equal(original.revision,old.revision);assert.equal(original.workstreams.at(-1).observation.source,"agent-report");
- const created=await w.fetch(req("/api/v2/actions","owner",{revision:old.revision,type:"capture.create",payload:{text:"Fictional capture"}}),{DB:d});assert.equal(created.status,200);
- assert.equal((await created.json()).revision,old.revision+1);
- const page=await (await w.fetch(req("/api/v2/records?kind=captures","owner"),{DB:d})).json();assert.equal(page.records.at(-1).text,"Fictional capture");
+ assert.equal(original.revision,old.revision+1);assert.deepEqual(original.captures,[]);assert.equal(original.workstreams.at(-1).observation.source,"agent-report");
+ const created=await w.fetch(req("/api/v2/actions","owner",{revision:original.revision,type:"event.record",payload:{type:"fixture",summary:"Fictional event"}}),{DB:d});assert.equal(created.status,200);
+ assert.equal((await created.json()).revision,original.revision+1);
+ const page=await (await w.fetch(req("/api/v2/records?kind=captures","owner"),{DB:d})).json();assert.equal(page.records.at(-1).text,old.captures[0].text);assert.equal(page.records.at(-1).noteStatus,"archived");
  const feed=await w.fetch(req("/api/decisions","reader"),{DB:d});assert.equal(feed.status,200);assert.equal((await feed.json()).decisions[0].grade,"A++");
  assert.equal((await w.fetch(req("/api/report","reporter",{...report,observedAt:new Date().toISOString()}),{DB:d})).status,409); // Different payload on retained receipt.
  d.close();

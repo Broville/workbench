@@ -9,6 +9,17 @@ import {mkdtemp} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 const origin='https://workbench.fixture.test',future=()=>new Date(Date.now()+86400000).toISOString();
+// Independent synthetic materialized issue and its exact selected agent lease.
+const noteScope={kind:'issue',issueId:'note-fixture-issue',externalId:'1001'};
+const noteQuery='?issueId='+noteScope.issueId+'&externalId='+noteScope.externalId;
+async function selectNoteWorker(store,projectId,principalId){
+ const before=await store.readSnapshot(),s=structuredClone(before),p=s.projects.find(x=>x.id===projectId),now=new Date().toISOString(),sourceUrl='https://github.com/example/notes';
+ p.identity={provider:'github',externalId:'12345'};p.sourceUrl=sourceUrl;
+ p.queueControl={revision:1,activeIssueId:noteScope.issueId,activeWorkstreamId:'issue:'+noteScope.issueId,autoImplementation:false,autoOrder:false};
+ p.worker={taskId:noteScope.issueId,workstreamId:'issue:'+noteScope.issueId,runId:'note-fixture-run',generation:1,phase:'running',reporterId:principalId,lastHeartbeatAt:now,leaseExpiresAt:new Date(Date.now()+120000).toISOString()};
+ const target={identity:p.identity,sourceUrl};s.issues??=[];s.issues.push({id:noteScope.issueId,projectId:p.id,title:'Fixture scope',body:'Fixture approved scope',status:'open',draftRevision:1,approval:{draftRevision:1,title:'Fixture scope',body:'Fixture approved scope',target},target,external:{provider:'github',repositoryId:'12345',externalId:noteScope.externalId,number:1,url:sourceUrl+'/issues/1',state:'open',receipt:{observedAt:now}},queued:false});s.revision++;await store.commit(before,s);
+}
+
 async function fixture(t){
  const dir=await mkdtemp(path.join(os.tmpdir(),'wb-rest-resources-')),db=new LocalDatabase(path.join(dir,'state.sqlite'));t.after(()=>db.close());
  const seed=demoState();db.seedLegacy(seed);await new SqlStore(db).migrate();const a=seed.projects[0].id,b=seed.projects[1].id;
@@ -29,15 +40,20 @@ test('independent bearer project/resource access, pagination and unauthorized ow
  r=await f.request('/api/v1/projects',{token:scoped.token,originHeader:'https://external.test'});assert.equal(r.status,403);
 });
 test('machine note creation is attributed, idempotent and conflict bounded; revocation ends bearer authority',async t=>{
- const f=await fixture(t);const g=await f.issue(['notes:read','notes:write','activity:read']);
- let r=await f.request('/api/v1/projects/'+f.a+'/notes',{token:g.token});assert.equal(r.status,200);const rev=(await r.json()).revision;
- const route='/api/v1/projects/'+f.a+'/notes',opts={method:'POST',token:g.token,key:'fixture-note-once',revision:rev,body:{text:'Fictional note'}};
+ const f=await fixture(t),route='/api/v1/projects/'+f.a+'/notes',legacy=await f.issue(['notes:read','notes:write','activity:read']);
+ const before=await new SqlStore(f.db).currentRevision();
+ assert.equal((await f.request(route,{method:'POST',token:legacy.token,key:'legacy-note-denied',revision:before,body:{text:'Legacy grant cannot write active notes',scope:noteScope}})).status,403);
+ assert.equal(await new SqlStore(f.db).currentRevision(),before);
+ const issued=await f.request('/api/v1/access/credentials',{method:'POST',owner:true,body:{kind:'service',name:'Fictional exact note worker',preset:'full_agent',expiresAt:future()}});assert.equal(issued.status,201);const g=await issued.json();
+ await selectNoteWorker(new SqlStore(f.db),f.a,g.credential.principalId);
+ let r=await f.request(route+noteQuery,{token:g.token});assert.equal(r.status,200,await r.clone().text());const rev=(await r.json()).revision;
+ const opts={method:'POST',token:g.token,key:'fixture-note-once',revision:rev,body:{text:'Fictional note',scope:noteScope}};
  r=await f.request(route,opts);assert.equal(r.status,201);const first=await r.json();assert.equal(first.note.text,'Fictional note');assert.equal(first.note.reporterId,g.credential.principalId);
  r=await f.request(route,opts);assert.equal(r.status,200);assert.equal((await r.json()).note.id,first.note.id);
- r=await f.request(route,{...opts,body:{text:'Changed note'}});assert.equal(r.status,409);
- r=await f.request(route,{...opts,key:'new-key',body:{text:'Stale revision'}});assert.equal(r.status,409);
+ r=await f.request(route,{...opts,body:{text:'Changed note',scope:noteScope}});assert.equal(r.status,409);
+ r=await f.request(route,{...opts,key:'new-key',body:{text:'Stale revision',scope:noteScope}});assert.equal(r.status,409);
  r=await f.request('/api/v1/access/credentials/'+g.credential.id+'/revoke',{method:'POST',owner:true,body:{version:g.credential.version}});assert.equal(r.status,200);
- r=await f.request(route,{token:g.token});assert.equal(r.status,401);
+ r=await f.request(route+noteQuery,{token:g.token});assert.equal(r.status,401);
  const audit=(await f.db.prepare('SELECT action,outcome FROM workbench_rest_audit').bind().all()).results;assert.ok(audit.some(x=>x.outcome==='denied'));assert.ok(audit.some(x=>x.action==='notes.create'&&x.outcome==='allowed'));
 });
 test('scoped evidence read and safe machine report allowlist; durable rate limit',async t=>{
