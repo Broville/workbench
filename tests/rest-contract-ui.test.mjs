@@ -13,7 +13,8 @@ test('owner credential creation presents exactly two exclusive presets, explicit
 });
 test('published REST contract documents full guarded operations, two human gates, and unchanged legacy grants',()=>{
  const doc=JSON.parse(read('docs/openapi.json'));
- for(const route of ['/api/v1/projects/{projectId}/workflow','/api/v1/projects/{projectId}/workflow/intakes','/api/v1/projects/{projectId}/workflow/reports','/api/v1/projects/{projectId}/attachments/sets/{setId}','/api/v1/projects/{projectId}/attachments/abandon'])assert.ok(doc.paths[route],route);
+ for(const route of ['/api/v1/skill-version','/api/v1/projects/{projectId}/workflow','/api/v1/projects/{projectId}/workflow/intakes','/api/v1/projects/{projectId}/workflow/reports','/api/v1/projects/{projectId}/attachments/sets/{setId}','/api/v1/projects/{projectId}/attachments/abandon'])assert.ok(doc.paths[route],route);
+ const advisory=doc.paths['/api/v1/skill-version'].get.responses['200'].content['application/json'].schema.properties;assert.equal(advisory.versionKind.const,'pinned-supported-release');assert.equal(advisory.latestVersion.type,'null');assert.equal(advisory.latestCompatibleMustBeIndependentlyResolved.const,true);
  const md=read('docs/rest-api.md');
  for(const phrase of ['Read Only','Full Agent Access','Legacy','Issue Draft','PM Testing','No Expiration','Idempotency-Key','If-Match','coordination'])assert.ok(md.includes(phrase),phrase);
 });

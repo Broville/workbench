@@ -1,3 +1,4 @@
+import {skillVersionSignal} from "../core/skill-version.mjs";
 // Versioned, resource-scoped machine interface. No owner action passthrough.
 import {APIError,applyAction} from '../core/state.mjs';
 import {applyReport} from '../core/report.mjs';
@@ -104,6 +105,7 @@ export async function restResource(request,db,{enabled,store=new SqlStore(db),no
  let action='resource.request';
  try{
   const segments=url.pathname.split('/').slice(3);if(segments.some(x=>!validId(x)))fail('Invalid resource',404);
+  if(segments.length===1&&segments[0]==='skill-version'&&request.method==='GET'){scope(g,'projects:read');if(url.search)fail('Unsupported query');if(!await currentCredential(db,g,at))fail('Credential no longer active',401);return json(skillVersionSignal())}
   if(segments[0]!=='projects')fail('Unknown REST resource',404);
   if(!await currentCredential(db,g,at))fail('Credential no longer active',401);
   if(segments.length===1&&request.method==='GET'){

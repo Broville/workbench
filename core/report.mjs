@@ -1,3 +1,4 @@
+import {skillVersionReport} from "./skill-version.mjs";
 import {authorizeCoordinatedOperation,retainCoordinationProof} from "./coordinated-delivery.mjs";
 import {archiveDigest,verifyPriorRunArchives} from "./prior-run-archive.mjs";
 import {isChatReport,chatReport} from "./workshop-chat.mjs";
@@ -79,6 +80,7 @@ function normalize(payload,grant,now){
 export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),maintenanceRecovery=null,coordinationReader}={}){
  if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
  const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
+ if(payload?.type==="skill.version")return skillVersionReport(current,obj(payload),grant,{now,uuid,reporterId,reporterLabel});
  if(payload?.type==="review.workshop"){
   const p=obj(payload);keys(p,["type","projectId","reportId","observedAt","sourceId","title","description","options","artifactIds","previousReviewId","previousDraftRevision","evidenceUrl"]);
   const projectId=id(p.projectId,"projectId"),reportId=id(p.reportId,"reportId"),sourceId=id(p.sourceId,"sourceId");if(!grant.projects.includes(projectId)||!grant.types.includes(p.type))throw new APIError("Report outside scope",403);

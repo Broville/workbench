@@ -80,3 +80,7 @@ Take a consistent private encrypted backup first. Enabling management creates on
 ## GitHub Verification Connection
 
 The human-only [GitHub](github-connection.md) setting is separate from agent API credentials. A GitHub verification failure can contain bounded reason, retryAt, retryable and ownerInputRequired fields; retain exact state and reconcile the same operation rather than duplicate work or infer approval.
+
+### Advisory Skill Version
+
+`GET /api/v1/skill-version` is an authenticated lightweight read, with no additional workspace snapshot or provider request. A Full Agent Access workflow can submit the `skill.version` nonblocking startup observation. See [Skill Startup Version Signal](skill-version.md) for bounded fields and deduplication; no new approval or action authority.
