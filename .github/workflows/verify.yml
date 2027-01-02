@@ -15,12 +15,13 @@ jobs:
       native: ${{ steps.exact.outputs.native }}
       base: ${{ steps.exact.outputs.base }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - id: exact
         name: Exact checked-tree verification plan
         env:
@@ -30,14 +31,15 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: needs.plan.outputs.portable != 'reuse'
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: needs.plan.outputs.portable != 'reuse'
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Validate changed documentation
         if: needs.plan.outputs.portable == 'docs'
         env:
@@ -66,7 +68,7 @@ jobs:
           node scripts/guide-fixture.mjs .tmp/guide-ci/state.json .tmp/proofs/guide || failed=1
           bash scripts/verify-canonical-guide.sh .tmp/proofs/guide || failed=1
           exit "$failed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: needs.plan.outputs.portable == 'full'
         with:
           name: phase7-synthetic-browser-and-migration
@@ -77,7 +79,7 @@ jobs:
       - name: Seal full qualification provenance
         if: needs.plan.outputs.portable == 'full'
         run: node scripts/verify-plan.mjs seal portable
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: needs.plan.outputs.portable == 'full'
         with:
           name: qualified-portable
@@ -90,15 +92,16 @@ jobs:
     if: needs.plan.outputs.native == 'full'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: zsh mac/build.sh
         env:
           WORKBENCH_CAPTURE_QUALIFICATION: "1"
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --self-test
       - run: mac/build/Workbench.app/Contents/MacOS/Workbench --access-test
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
       - name: Native isolated service smoke
         shell: bash
@@ -133,7 +136,7 @@ jobs:
           WORKBENCH_NATIVE_FIXTURE_DATA=.tmp/native-guide-ci/state.json mac/build/Workbench.app/Contents/MacOS/Workbench --guide-test http://127.0.0.1:8767
       - name: Seal actual native raster provenance
         run: node scripts/seal-raster-manifest.mjs proofs proofs/manager-qualification.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: phase7-actual-macos-synthetic-screens
           path: |
@@ -143,7 +146,7 @@ jobs:
           retention-days: 7
       - name: Seal full qualification provenance
         run: node scripts/verify-plan.mjs seal native
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: qualified-native
           path: .tmp/qualification/qualification.json

@@ -52,7 +52,7 @@ function artifactTiming(artifact,upload,job,jobLog){
   if(!skewCandidate(artifact,upload,job)||typeof jobLog!=='string'||
      !Number.isSafeInteger(artifact.id)||artifact.id<1||!Number.isSafeInteger(artifact.size_in_bytes)||artifact.size_in_bytes<1||
      !/^sha256:[0-9a-f]{64}$/.test(artifact.digest||''))return null;
-  const expected=['##[group]Run actions/upload-artifact@v4','  name: '+artifact.name,
+  const expected=['##[group]Run actions/upload-artifact@v6','  name: '+artifact.name,
     '  path: .tmp/qualification/qualification.json',
     'SHA256 digest of uploaded artifact zip is '+artifact.digest.slice(7),
     'Artifact '+artifact.name+'.zip successfully finalized. Artifact ID '+artifact.id,
@@ -72,7 +72,7 @@ export function qualifiedProof({proof,run,job,artifact,archiveDigest,history,tre
      !runMatchesPR(run,pr,repositoryId)||!['native','portable'].includes(lane))return false;
   const seals=job.steps?.filter(s=>s.name==='Seal full qualification provenance')||[];
   const seal=seals.length===1?seals[0]:null;
-  const uploads=job.steps?.filter(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v4')||[];
+  const uploads=job.steps?.filter(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v6')||[];
   const upload=uploads.length===1?uploads[0]:null;
   const parentSHAs=history.parents?.map(p=>p.sha);
   return run.run_attempt===proof.attempt&&String(run.id)===proof.runId&&
@@ -127,7 +127,7 @@ export function priorProof(repo,pr,repositoryId,base,tree,workflowBlob,lane,{get
       }
       if(!exact.test(proof?.checkedCommit||''))continue;
       const history=get(`repos/${repo}/git/commits/${proof.checkedCommit}`);
-      const seal=job.steps?.find(s=>s.name==='Seal full qualification provenance'),upload=job.steps?.find(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v4');
+      const seal=job.steps?.find(s=>s.name==='Seal full qualification provenance'),upload=job.steps?.find(s=>s.number===seal?.number+1&&s.name==='Run actions/upload-artifact@v6');
       const jobLog=skewCandidate(artifact,upload,job)?readJobLog(job.id):undefined;
       if(!qualifiedProof({proof,run,job,artifact,archiveDigest,history,tree,workflowBlob,pr,repositoryId,base,lane,jobLog,now}))continue;
       return {runId:run.id,attempt:run.run_attempt,jobId:job.id,artifactId:artifact.id,artifactDigest:archiveDigest,checkedCommit:proof.checkedCommit,artifactTiming:artifactTiming(artifact,upload,job,jobLog)};
