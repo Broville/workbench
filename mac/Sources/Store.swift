@@ -48,6 +48,8 @@ enum LinkState {case disconnected,connecting,connected,failed}
 
     private var sessionDrafts:[String:[String:String]]=[:]
     private var pendingMutationIDs:[String:String]=[:]
+    private var pendingApprovals:[String:PendingApprovalIdentity]=[:]
+    private var pendingApprovalAttempts:[String:Int]=[:]
     func savedDraft(_ key:String)->[String:String]{sessionDrafts[baseURL+"|"+key] ?? [:]}
     func stageDraft(_ key:String,_ value:[String:String]){sessionDrafts[baseURL+"|"+key]=value}
     func clearDraft(_ key:String){sessionDrafts.removeValue(forKey:baseURL+"|"+key)}
@@ -132,10 +134,10 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func configure(_ base:String,_ bearer:String)async {
         guard !busy else{return}
         do{let ep=try APIEndpoint(base);if ep.isManagedChatGPTSite{
-            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;closeAllDetails();sessionDrafts.removeAll();pendingMutationIDs.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
+            generation+=1;state = .empty;lastSynced=nil;token="";baseURL=ep.url.absoluteString;selected=nil;closeAllDetails();sessionDrafts.removeAll();pendingMutationIDs.removeAll();pendingApprovals.removeAll();pendingApprovalAttempts.removeAll();link = .failed;message=APIError.siteBrowserOnly.localizedDescription;return
         };guard bearer.utf8.count<=AccessJWT.maxLength,!bearer.contains("\n"),!bearer.contains("\r") else{throw APIError.invalidURL}}
         catch{message=error.localizedDescription;link = .failed;return}
-        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll()}
+        if base != baseURL || bearer != token{sessionDrafts.removeAll();pendingMutationIDs.removeAll();pendingApprovals.removeAll();pendingApprovalAttempts.removeAll()}
         generation+=1;state = .empty;lastSynced=nil;baseURL=base;token=bearer;link = .disconnected;selected=nil;closeAllDetails()
         if persist{UserDefaults.standard.set(base,forKey:"Workbench.baseURL")}
         await refresh()
@@ -144,14 +146,14 @@ enum LinkState {case disconnected,connecting,connected,failed}
         guard !fixture,!busy else{return};busy=true;link = .connecting;message="Connecting…"
         generation+=1;let g=generation
         defer{if generation==g{busy=false}}
-        do{let updated=try await client().fetch();guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection()}
+        do{let updated=try await client().fetch();guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;message="Connected · revision \(updated.revision)";repairSelection();await reconcileApprovals(try client())}
         catch{guard generation==g else{return};link = .failed;message="Disconnected · "+error.localizedDescription}
     }
     func quietRefresh()async{
         guard !fixture,!busy,!quietInFlight,!settingsOpen,(link == .connected || (link == .failed && lastSynced != nil)) else{return}
         quietInFlight=true;let g=generation;defer{quietInFlight=false}
         do{let updated=try await client().fetch();guard generation==g,!busy,updated.revision>=state.revision else{return}
-            if updated != state{state=updated;repairSelection()};lastSynced=Date();if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
+            if updated != state{state=updated;repairSelection()};lastSynced=Date();if !pendingApprovals.isEmpty{await reconcileApprovals(try client())};if link != .connected{link = .connected;message="Connected · revision \(updated.revision)"}
         }catch{if generation==g && !busy{link = .failed;message="Disconnected · "+error.localizedDescription}}
     }
     func guardKey(_ type:String,_ p:[String:Any])->String?{
@@ -172,11 +174,18 @@ enum LinkState {case disconnected,connecting,connected,failed}
         return project.isEmpty ? nil:"project-source:"+project
     }
     func guardFor(_ type:String,_ p:[String:Any])->String?{guard let k=guardKey(type,p) else{return nil};return state.actionGuards?[k]}
+    private func reconcileApprovals(_ c:APIClient)async {
+        let g=generation;for (id,pending) in pendingApprovals {let attempts=pendingApprovalAttempts[id] ?? 0;if attempts>=3{continue};pendingApprovalAttempts[id]=attempts+1;do{let receipt=try await c.approvalReceipt(pending);guard generation==g else{return};if receipt.confirms(pending.id,pending.digest){pendingApprovals.removeValue(forKey:id);pendingApprovalAttempts.removeValue(forKey:id);message="Approval saved · revision \(receipt.revision)"}}catch APIError.conflict(_, _){if generation==g{pendingApprovals.removeValue(forKey:id);message="Approval receipt conflicted. Review the current exact scope."}}catch{}}
+    }
+    private func writeCompactApproval(_ type:String,_ payload:[String:Any],guardToken:String,generation g:Int)async->Bool {
+        let id=UUID().uuidString.lowercased();do{let c=try client(),digest=try approvalReceiptDigest(type:type,payload:payload,guardToken:guardToken),pending=PendingApprovalIdentity(id:id,digest:digest);if let prior=pendingApprovals.values.first(where:{$0.digest==digest}){if let receipt=try? await c.approvalReceipt(prior),receipt.confirms(prior.id,prior.digest){pendingApprovals.removeValue(forKey:prior.id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Review current scope before another confirmation.";return false};guard pendingApprovals.count<8 else{message="Pending approvals are being reconciled.";return false};pendingApprovals[id]=pending;var confirmed=false;do{let receipt=try await c.compactApproval(revision:state.revision,type:type,payload:payload,guardToken:guardToken,actionId:id);confirmed=receipt.confirms(id,digest)}catch APIError.conflict(_,let detail){pendingApprovals.removeValue(forKey:id);message=detail ?? "Approval conflict";Task{await Task.yield();await self.quietRefresh()};return false}catch APIError.http(let status,let detail) where (400...499).contains(status){pendingApprovals.removeValue(forKey:id);message="Approval rejected · "+detail;return false}catch{if let receipt=try? await c.approvalReceipt(pending){confirmed=receipt.confirms(id,digest)}};guard generation==g else{return false};if confirmed{pendingApprovals.removeValue(forKey:id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Checking the exact confirmation automatically.";return false}catch{message="Approval could not be confirmed.";return false}
+    }
     func write(_ type:String,_ payload:[String:Any],precondition:String?=nil)async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
         let token=precondition ?? guardFor(type,payload)
+        if state.approvalReceiptVersion==3,["issue.approve","pm.decide"].contains(type),let token{return await writeCompactApproval(type,payload,guardToken:token,generation:g)}
         let key=(try? JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"precondition":token ?? ""],options:.sortedKeys)).flatMap{String(data:$0,encoding:.utf8)} ?? UUID().uuidString
         let actionId=token.map{_ in pendingMutationIDs[key] ?? UUID().uuidString};if let actionId{pendingMutationIDs[key]=actionId}
         do{let updated=try await client().action(revision:state.revision,type:type,payload:payload,guardToken:token,actionId:actionId);guard generation==g else{return false}

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import AppKit
 import ImageIO
 
@@ -115,7 +116,7 @@ struct WorkshopLiveEvent:Decodable {let type:String;let requestId:String;let tex
 struct WorkshopSession:Codable,Equatable,Identifiable {let id:String;let projectId:String;let title:String;let revision:Int;let sequence:Int;let updatedAt:String;let available:Bool;let responseStatus:String;let newDecisions:Int;let generated:[WorkshopGenerated];let generation:WorkshopGeneration?;let generationHistory:[WorkshopGeneration];var mode:String?=nil;var liveResponse:WorkshopLiveResponse?=nil;var repliedThrough:Int?=nil;var newDiscussion:Int?=nil}
 struct WorkshopMessage:Codable,Equatable,Identifiable {let id:String;let projectId:String;let sessionId:String;let sequence:Int;let role:String;let text:String;let artifactIds:[String];let agreed:Bool?;let reporterLabel:String?;let createdAt:String;let reviewId:String?}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil;var statusCatalog:[String:PresentationStatus]?=nil;var workshopSessions:[WorkshopSession]?=nil;var workshopMessages:[WorkshopMessage]?=nil;var workshopProvider:WorkshopProviderStatus?=nil;var reviewHistory:[ReviewHistoryEntry]?=nil;var githubConnectionAvailable:Bool?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil;var statusCatalog:[String:PresentationStatus]?=nil;var workshopSessions:[WorkshopSession]?=nil;var workshopMessages:[WorkshopMessage]?=nil;var workshopProvider:WorkshopProviderStatus?=nil;var reviewHistory:[ReviewHistoryEntry]?=nil;var githubConnectionAvailable:Bool?=nil;var approvalReceiptVersion:Int?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {
@@ -166,6 +167,14 @@ struct APIEndpoint:Equatable {
 final class NoRedirect:NSObject,URLSessionTaskDelegate{
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void){completionHandler(nil)}
 }
+struct ApprovalReceipt:Codable,Equatable {
+    let schemaVersion:Int;let actionId:String;let digest:String;let outcome:String;let revision:Int;let committedRevision:Int?
+    func confirms(_ id:String,_ expected:String)->Bool{schemaVersion==3 && actionId==id.lowercased() && digest==expected && outcome=="committed" && (committedRevision.map{$0<=revision} ?? true)}
+}
+struct PendingApprovalIdentity:Equatable {let id:String;let digest:String}
+func approvalReceiptDigest(type:String,payload:[String:Any],guardToken:String)throws->String {
+    let bytes=try JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"guardToken":guardToken],options:[.sortedKeys,.withoutEscapingSlashes]);return SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+}
 struct APIClient {
     let base:APIEndpoint;let token:String;let session:URLSession
     init(base:APIEndpoint,token:String,session:URLSession?=nil){
@@ -187,6 +196,15 @@ struct APIClient {
         var input:[String:Any]=["revision":revision,"type":type,"payload":payload];if let guardToken,let actionId{input["guardToken"]=guardToken;input["actionId"]=actionId}
         let data=try JSONSerialization.data(withJSONObject:input)
         return try await decode(request(base.endpoint("actions"),method:"POST",body:data))
+    }
+    func compactApproval(revision:Int,type:String,payload:[String:Any],guardToken:String,actionId:String)async throws->ApprovalReceipt {
+        let data=try JSONSerialization.data(withJSONObject:["revision":revision,"type":type,"payload":payload,"guardToken":guardToken,"actionId":actionId]);return try await decodeReceipt(request(base.endpoint("v3").appendingPathComponent("actions"),method:"POST",body:data))
+    }
+    func approvalReceipt(_ pending:PendingApprovalIdentity)async throws->ApprovalReceipt {
+        var components=URLComponents(url:base.endpoint("v3").appendingPathComponent("action-receipts").appendingPathComponent(pending.id),resolvingAgainstBaseURL:false);components?.queryItems=[URLQueryItem(name:"digest",value:pending.digest)];guard let url=components?.url else{throw APIError.invalidURL};return try await decodeReceipt(request(url))
+    }
+    private func decodeReceipt(_ r:URLRequest)async throws->ApprovalReceipt {
+        try base.requireNativeSupport();let (data,res)=try await session.data(for:r);guard let h=res as? HTTPURLResponse,data.count<=8192 else{throw APIError.invalidResponse};let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any];if h.statusCode==409{throw APIError.conflict(obj?["revision"] as? Int,obj?["error"] as? String)};guard (200...299).contains(h.statusCode) else{throw APIError.http(h.statusCode,"Approval receipt request unavailable")};let receipt=try JSONDecoder().decode(ApprovalReceipt.self,from:data);guard receipt.schemaVersion==3 else{throw APIError.unsupported};return receipt
     }
     func decode(_ r:URLRequest)async throws->WorkbenchState{
         try base.requireNativeSupport()

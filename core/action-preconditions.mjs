@@ -2,6 +2,7 @@ import {batchAvailability} from "./pipeline.mjs";
 import {effectiveCIPolicy} from "./ci-policy.mjs";
 import {applyAction,APIError} from './state.mjs';
 import {actionKey} from '../web/action-keys.mjs';
+import {approvalActionDigest} from '../web/action-reconcile.mjs';
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 async function digest(x){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(x))))),v=>v.toString(16).padStart(2,'0')).join('')}
 const src=p=>p?{id:p.id,identity:p.identity,sourceUrl:p.sourceUrl,shelved:p.status==='shelved',shelfRequested:p.shelfRequested??false}:null;
@@ -32,11 +33,11 @@ export async function guardedAction(current,action,opts){
  const {guardToken,actionId}=action;
  if(guardToken===undefined&&actionId===undefined)return applyAction(current,action,opts);
  if(typeof actionId!=='string'||!/^[a-f0-9-]{36}$/i.test(actionId)||typeof guardToken!=='string'||!/^[a-f0-9]{64}$/.test(guardToken)||!Number.isSafeInteger(action.revision)||action.revision>current.revision)throw new APIError('Invalid exact action precondition',409);
- const id='client:'+actionId.toLowerCase(),hash=await digest({type:action.type,payload:action.payload,guardToken}),prior=current.events?.find(e=>e.id===id);
+ const id='client:'+actionId.toLowerCase(),hash=await approvalActionDigest(action),prior=current.events?.find(e=>e.id===id);
  if(prior){if(prior.actionDigest!==hash)throw new APIError('Action identity reused with changed content',409);return current}
  const all=records(current),key=actionKey(action.type,action.payload,all);
  if(!key||all[key]===undefined||await digest(all[key])!==guardToken)throw new APIError('Target changed; review its current exact scope before confirming',409,{revision:current.revision});
  const next=applyAction(current,{revision:current.revision,type:action.type,payload:action.payload},opts);
- if(next!==current){const ev=next.events.at(-1);ev.id=id;ev.actionDigest=hash;}
+ if(next!==current){const ev=next.events.at(-1);ev.id=id;ev.actionDigest=hash;ev.actionRevision=next.revision;}
  return next;
 }

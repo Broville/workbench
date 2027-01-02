@@ -1,3 +1,4 @@
+import {approvalActionDigest,approvalReceiptIdentity,approvalReceiptURL,compactApprovalType,matchesApprovalReceipt} from './action-reconcile.mjs';
 import {deliveryPhases,currentEnvironmentLabel} from './delivery-workflow.mjs';
 import {apiAccessPanel} from './api-access.js';
 import {markdownBlock} from "./markdown.mjs";
@@ -29,6 +30,13 @@ const states = ['queued','running','waiting','blocked','verified','paused'];
 const grades = ['','A++','A+','A','A-','B+','B','B-','C+','C','C-','D','F'];
 let legacyCapture=false,showArchivedNotes=false,managerSection='today',managerPatchProject='all';
 let data = null, online = false, busy = false, problem = '', current = 'today', selectedReview = '', selectedHistory = '', selectedWorkshop = '', detailRoute = null, requestSerial = 0, noticeTimer, query = '', projectFilter = 'all', issueProject = '';
+const pendingApprovalKey='workbench.pending-approvals.v1';
+const pendingApprovals=new Map(),pendingApprovalChecks=new Set(),pendingApprovalAttempts=new Map();
+try{const rows=JSON.parse(sessionStorage.getItem(pendingApprovalKey)||'[]');if(Array.isArray(rows))for(const x of rows.slice(0,8))if(approvalReceiptIdentity(x?.id,x?.digest))pendingApprovals.set(x.id,x.digest);}catch{}
+function persistApprovalIdentity(){try{sessionStorage.setItem(pendingApprovalKey,JSON.stringify([...pendingApprovals].map(([id,digest])=>({id,digest}))));}catch{}}
+function forgetApprovalIdentity(id){pendingApprovals.delete(id);pendingApprovalAttempts.delete(id);persistApprovalIdentity();}
+async function inspectApprovalOutcome(id,digest){const r=await fetch(approvalReceiptURL(id,digest),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(6000)});if(r.status===409)return 'conflict';if(!r.ok)return 'unknown';const receipt=await r.json();return matchesApprovalReceipt(receipt,id,digest)?'committed':'unknown';}
+async function recoverApprovals(){for(const [id,digest] of pendingApprovals){if(pendingApprovalChecks.has(id))continue;const attempts=pendingApprovalAttempts.get(id)||0;if(attempts>=3)continue;pendingApprovalChecks.add(id);pendingApprovalAttempts.set(id,attempts+1);try{const outcome=await inspectApprovalOutcome(id,digest);if(outcome==='committed'){forgetApprovalIdentity(id);toast('Approval saved.');if(!busy)void load({quiet:true});}else if(outcome==='conflict'){forgetApprovalIdentity(id);toast('Approval confirmation conflicted. Review the current scope.',true);}else if(attempts===0){toast('Previous approval outcome unknown. Checking confirmation.',true);}}catch{}finally{pendingApprovalChecks.delete(id);}}}
 const drafts = new Map();
 const draftStorageKey=k=>'workbench.session.draft.'+k;
 const dget=(key,fallback={})=>{if(drafts.has(key))return drafts.get(key);try{const v=JSON.parse(sessionStorage.getItem(draftStorageKey(key))||'null');if(v&&typeof v==='object'){drafts.set(key,v);return v;}}catch{}return fallback;};
@@ -129,6 +137,7 @@ async function load({quiet=false}={}){
     const changed=!data||data.revision!==result.revision||JSON.stringify(data.projects.map(p=>[p.presentationStatus?.key,p.lifecycle?.lane,p.lifecycle?.activeWorker,p.lifecycle?.leaseExpired]))!==JSON.stringify(result.projects.map(p=>[p.presentationStatus?.key,p.lifecycle?.lane,p.lifecycle?.activeWorker,p.lifecycle?.leaseExpired]))||JSON.stringify((data.workshopSessions||[]).map(w=>[w.id,w.responseStatus,w.available]))!==JSON.stringify((result.workshopSessions||[]).map(w=>[w.id,w.responseStatus,w.available]))||!online;
     const previous=data;data=result;online=true;problem='';connection();if(!quiet||changed||current==='manager'){render({quiet:!!previous});if(detailState&&$('detail-layer').open&&detailState.review&&!redirectResolvedReview()){const a=reviewRecord(previous,selectedReview),b=reviewRecord(result,selectedReview);if(JSON.stringify(a)!==JSON.stringify(b)){const target=$('detail-content');if(!target.querySelector('.stale-review-notice'))target.prepend(el('p',{class:'offline-banner stale-review-notice',role:'status',text:'This review changed. Close and reopen to see the current exact scope.'}));for(const form of target.querySelectorAll('form'))form.requiresReconfirmation=true;}}}
     if(detailState?.workshop&&$('detail-layer').open&&!redirectResolvedReview())syncWorkshopChat();
+    if(pendingApprovals.size)void recoverApprovals();
     if(!quiet)toast('Connected.');
     return true;
   }catch(e){
@@ -705,6 +714,23 @@ async function mutate(type,payload,form,{key='',close=false}={}){
   if(!online||busy||!data){setFormFeedback(form,'Refresh the workspace before saving.');return;}
   if(type==='review.decide'&&!payload.optionId){setFormFeedback(form,'Choose an option before recording a preference.');return;}
   const guards=form.actionGuards||data.actionGuards||{},guardToken=guards[actionKey(type,payload,guards)];if(guardToken&&!form.actionId)form.actionId=crypto.randomUUID();
+  if(data.approvalReceiptVersion===3&&compactApprovalType(type)&&guardToken){
+    busy=true;requestSerial++;const buttons=[...form.querySelectorAll('button[type=submit]')];buttons.forEach(b=>b.disabled=true);setFormFeedback(form,'Saving…',false);
+    const action={revision:data.revision,type,payload,guardToken,actionId:form.actionId},id=action.actionId;let digest,confirmed=false,rejected=false;
+    try{
+      digest=await approvalActionDigest(action);
+      if(pendingApprovals.has(id)){const outcome=await inspectApprovalOutcome(id,pendingApprovals.get(id));if(outcome==='committed'){confirmed=true;forgetApprovalIdentity(id);}else{setFormFeedback(form,'Approval confirmation is still unknown. Review the current scope before confirming a new action.');form.requiresReconfirmation=true;return false;}}
+      else{
+        if(pendingApprovals.size>=8){setFormFeedback(form,'Pending confirmations are being reconciled. Review current approvals before proceeding.');return false;}
+        pendingApprovals.set(id,digest);persistApprovalIdentity();
+        const r=await fetch('/api/v3/actions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(action),signal:AbortSignal.timeout(12000)});
+        if(r.status>=400&&r.status<500){rejected=true;forgetApprovalIdentity(id);let j={};try{j=await r.json()}catch{};setFormFeedback(form,j.error||'Approval rejected.');form.requiresReconfirmation=true;return false;}
+        if(!r.ok)throw Error('Approval response unavailable');confirmed=matchesApprovalReceipt(await r.json(),id,digest);if(!confirmed)throw Error('Exact approval receipt missing');forgetApprovalIdentity(id);
+      }
+    }catch(e){if(digest&&pendingApprovals.has(id))try{confirmed=await inspectApprovalOutcome(id,digest)==='committed';if(confirmed)forgetApprovalIdentity(id);}catch{};}
+    finally{busy=false;buttons.forEach(b=>b.disabled=false);if(confirmed){if(key)dclear(key);if(close)$('dialog').close();form.requiresReconfirmation=true;setFormFeedback(form,'Approval saved.',false);toast('Approval saved.');void load({quiet:true});}else if(!rejected){form.requiresReconfirmation=true;setFormFeedback(form,'Approval outcome unknown. Checking the exact confirmation automatically.');toast('Approval outcome unknown. Checking confirmation.',true);void recoverApprovals();void load({quiet:true});}}
+    return confirmed;
+  }
   busy=true;requestSerial++;
   const buttons=[...form.querySelectorAll('button[type=submit]')];buttons.forEach(b=>b.disabled=true);setFormFeedback(form,'Saving…',false);
   try{
@@ -818,4 +844,4 @@ window.addEventListener('hashchange',()=>{const prev=current,hadDetail=!!detailS
 window.addEventListener('offline',()=>{setProblem('Network offline.');if(data&&!$('main').querySelector('.offline-banner'))$('main').prepend(offlineBanner());toast('Offline. Refresh when connected.',true);});
 parseRoute();nav();load({quiet:true}).then(()=>{if(legacyCapture){history.replaceState(null,'',routeHref(current));legacyCapture=false;openCapture();}else if(new URLSearchParams(location.search).get('settings')==='1'&&data){history.replaceState(null,'',routeHref(current));settingsDialog()}else openReviewRoute();});
 let managerNextPoll=0;
-setInterval(()=>{if(document.hidden||busy)return;if(current==='manager'){if(Date.now()<managerNextPoll){render({quiet:true});return;}managerNextPoll=Date.now()+60_000;}else managerNextPoll=0;load({quiet:true});},8000);window.addEventListener('online',()=>load({quiet:true}));document.addEventListener('visibilitychange',()=>{if(!document.hidden)load({quiet:true})});
+setInterval(()=>{if(document.hidden||busy)return;if(current==='manager'){if(Date.now()<managerNextPoll){render({quiet:true});return;}managerNextPoll=Date.now()+60_000;}else managerNextPoll=0;load({quiet:true});},8000);window.addEventListener('online',()=>{pendingApprovalAttempts.clear();void recoverApprovals();load({quiet:true});});document.addEventListener('visibilitychange',()=>{if(!document.hidden)load({quiet:true})});

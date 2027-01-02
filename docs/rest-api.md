@@ -84,3 +84,7 @@ The human-only [GitHub](github-connection.md) setting is separate from agent API
 ### Advisory Skill Version
 
 `GET /api/v1/skill-version` is an authenticated lightweight read, with no additional workspace snapshot or provider request. A Full Agent Access workflow can submit the `skill.version` nonblocking startup observation. See [Skill Startup Version Signal](skill-version.md) for bounded fields and deduplication; no new approval or action authority.
+
+### Human Approval Confirmations (Not Machine REST)
+
+Authenticated human applications advertise `approvalReceiptVersion:3` in workspace views. `POST /api/v3/actions` accepts only guarded `issue.approve` and `pm.decide` with existing exact action ID, guard token and revision. It returns a compact exact committed receipt after atomic commit, with action ID, canonical action digest, committed revision (null only for historical receipts written before the field existed), and current revision. `GET /api/v3/action-receipts/{actionId}?digest={digest}` returns `committed` only from the existing durable matching client-action event; missing is `unknown`, a mismatched digest is conflict. No review payload is returned. Machine credentials cannot use owner routes; all prior human and v2 revision-only behavior stays compatible. After uncertain transport, applications reconcile by GET and never automatically replay approval writes. New actions require the current guard.
