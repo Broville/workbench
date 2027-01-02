@@ -212,6 +212,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
         if ["project.shelf","project.unshelf","worker.control"].contains(type){return "project-life:"+(id.isEmpty ? project:id)}
         if type=="ci.configure"{return "ci:"+project}
         if type.hasPrefix("queue."){return "queue:"+project}
+        if type=="issue.cancel_unmaterialized"{return "supersession:"+issue}
         if ["issue.retire","issue.reconcile_completed"].contains(type){return "retirement:"+issue}
         if type.hasPrefix("issue.") && type != "issue.adopt_request" || type=="intake.split" || type=="pm.publish"{return "issue:"+issue}
         if type=="pm.decide"{return "pm:"+id};if type=="question.respond"{return "question:"+id};if ["workstream.update","workstream.remove_orphan"].contains(type){return "workstream:"+id}

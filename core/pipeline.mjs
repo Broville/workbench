@@ -1,3 +1,4 @@
+import {observeSupersession,cancelUnmaterialized} from "./request-supersession.mjs";
 import {dependencyReadiness,validateDependencies} from "./issue-dependencies.mjs";
 import {stampWorkflowSelection} from "./workflow-contract.mjs";
 import {autoBatchEnabled,autoBatchProof} from "./auto-batch.mjs";
@@ -207,7 +208,7 @@ export function createCIRemediationDraft(s,p,f,now,uuid){
 }
 const record=(p,i,summary,extra={})=>({projectId:p.id,summary,context:{entityId:i?.id??p.id,title:i?.title??p.name,status:i?.status??"reported",...extra}});
 function requireIdentity(p){if(!p.identity)fail("Register a stable provider identity first",409)}
-export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.agree","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft"].includes(type)}
+export function isPipelineAction(type){return typeof type==="string"&&["issue.adopt_request","intake.agree","intake.request","intake.split","issue.revise","issue.feedback","issue.approve","queue.settings","queue.add","queue.remove","queue.order","queue.start","queue.auto","queue.batch_group","queue.batch_select","queue.batch_split","queue.plan_save","queue.plan_split","queue.prioritize_adopted","issue.local_close","issue.retire","issue.reconcile_completed","issue.delete_draft","issue.cancel_unmaterialized"].includes(type)}
 export function pipelineAction(s,type,payload,now,uuid,machine=null){
  if(machine&&(!["intake.request","intake.split","issue.adopt_request"].includes(type)||machine.kind!=="scoped-rest-agent"||typeof machine.reporterId!=="string"||typeof machine.actorId!=="string"||typeof machine.credentialId!=="string"))fail("Invalid internal machine intake scope",403);
  const p=root(s,payload);requireIdentity(p);s.intakes??=[];s.issues??=[];
@@ -274,6 +275,10 @@ export function pipelineAction(s,type,payload,now,uuid,machine=null){
  }
  const i=issue(s,x);
  if(type==="issue.retire")return requestRetirement(s,p,i,x,now,uuid);
+ if(type==="issue.cancel_unmaterialized"){
+  allowed(x,["projectId","issueId","draftRevision","attemptId","lookupId","reason","confirmCancel"]);const r=cancelUnmaterialized(s,p,i,x,now);if(r.duplicate)return r;
+  return record(p,i,"Owner canceled exact obsolete unmaterialized request; approval and attempt history retained",{status:"superseded",reason:r.decision.reason,supersession:structuredClone(r.decision),evidenceUrl:r.decision.lookup.evidenceUrl});
+ }
  if(type==="issue.delete_draft"){
   allowed(x,["projectId","issueId","draftRevision","confirmDelete"]);draftExact(i,x);
   if(x.confirmDelete!==true)fail("Confirm permanent deletion of this exact unapproved draft",409);
@@ -539,11 +544,24 @@ export function pipelineReport(s,payload,grant,now,uuid,{maintenanceRecovery=nul
   i.title=d.title;i.body=d.body;i.status="draft";i.draftRevision++;markDuplicatePending(p,i);const summary=draftSummary(i.body,d.ownerSummary,i.draftRevision);if(summary)i.ownerSummary=summary;else delete i.ownerSummary;i.updatedAt=now;delete i.feedback;
   return {event:record(p,i,"Agent draft revision ready for owner approval",{prior}),receipt:{draftRevision:i.draftRevision}};
  }
+ if(payload.type==="issue.adapter"&&payload.op==="supersede_observe"){
+  allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","attemptId","lookup"]);fresh(payload.observedAt,now);
+  const l=observeSupersession(s,p,i,payload,grant,now,uuid);return {event:record(p,i,"Exact complete marker lookup observed no match; unknown attempt preserved, owner may cancel",{lookup:structuredClone(l),evidenceUrl:l.evidenceUrl}),receipt:{issueId:i.id,lookupId:l.id,attemptId:l.attemptId,createPermit:false,executionPermit:false,notProofOfFailure:true}};
+ }
  allowed(payload,["type","projectId","issueId","reportId","observedAt","op","draftRevision","attemptId","receipt"]);fresh(payload.observedAt,now);
  if(!i.approval||i.approval.draftRevision!==payload.draftRevision)fail("No exact PM approved draft",403);
  if(["local","site"].includes(p.identity.provider))fail("Local issue uses local receipt only",409);
  if(payload.op==="observe"){
   return {readOnly:true,receipt:{issueId:i.id,status:i.status,draftRevision:i.draftRevision,target:i.target,title:i.approval.title,body:approvedBody(i),marker:marker(i),attemptId:i.attempt?.id??null,createPermit:false}};
+ }
+ if(i.status==="superseded"&&i.supersession){
+  if(payload.op!=="lookup"||payload.attemptId!==undefined)fail("Canceled request is lookup-only; never reattempt or materialize",409);
+  const late=externalIdentity(p,i,payload.receipt,now),prior=i.supersession.lateReceipt;
+  if(Date.parse(late.receipt.observedAt)<Date.parse(i.supersession.createdAt))fail("Late receipt must follow exact cancellation",409);
+  if(prior){if(prior.externalId!==late.externalId||prior.url!==late.url||prior.state!==late.state||prior.stateReason!==late.stateReason)fail("Conflicting late provider receipt; preserve exact prior observation",409);return {readOnly:true,receipt:{issueId:i.id,status:i.status,lateReceipt:prior,createPermit:false,executionPermit:false,ownerReconciliationRequired:true}}}
+  const other=(s.issues??[]).find(v=>v.id!==i.id&&v.external?.provider==="github"&&v.external.externalId===late.externalId);
+  i.supersession={...i.supersession,lateReceipt:{...late,reporterId:grant.id,recordedAt:now,...other?{existingIssueId:other.id}:{}}};i.updatedAt=now;
+  return {event:record(p,i,"Unexpected exact provider issue observed after cancellation; owner reconciliation required, no linked work",{status:"superseded",lateReceipt:structuredClone(i.supersession.lateReceipt),evidenceUrl:late.receipt.evidenceUrl}),receipt:{issueId:i.id,status:i.status,lateReceipt:i.supersession.lateReceipt,createPermit:false,executionPermit:false,ownerReconciliationRequired:true}};
  }
  if(payload.op==="reserve"){
   if(i.legacyReconcileOnly)fail("Legacy receipt-only root cannot reserve a creation attempt",409);

@@ -2736,7 +2736,7 @@
             "description": "Exact idempotent replay"
           }
         },
-        "description": "Uses current exact native report schema and scope, worker and source/approval guards. Exact reportId replay is idempotent; never an owner-action passthrough. issue.queue selects ready work, preflights an existing selection, or atomically requeues independently unclaimed untouched automatic work; no worker permit. issue.dependencies records exact immutable prerequisite identities. issue.plan may maintain an untouched automatic future plan with fresh full compatibility proof. Legacy issue.batch without proof is an explicitly rejected compatibility alias. issue.adopt_request and intake.split are proposal-only, without owner authority.",
+        "description": "Uses current exact native report schema and scope, worker and source/approval guards. Exact reportId replay is idempotent; never an owner-action passthrough. issue.queue selects ready work, preflights an existing selection, or atomically requeues independently unclaimed untouched automatic work; no worker permit. issue.dependencies records exact immutable prerequisite identities. issue.plan may maintain an untouched automatic future plan with fresh full compatibility proof. Legacy issue.batch without proof is an explicitly rejected compatibility alias. issue.adopt_request and intake.split are proposal-only, without owner authority. issue.adapter supersede_observe records no matching provider issue after complete marker search; it cannot cancel, authorize another creation or prove failure. Owner-only issue.cancel_unmaterialized is not an agent report. A later exact lookup after cancellation retains an unexpected receipt separately.",
         "x-workbench-preset": "full_agent",
         "requestBody": {
           "required": true,
@@ -2850,6 +2850,83 @@
                   "batch": {
                     "type": "object",
                     "description": "Exact issue.auto_batch compatibility payload (current queue revision, source, members, excluded, reason, releasePath, integratedTests)."
+                  },
+                  "lookup": {
+                    "type": "object",
+                    "description": "For issue.adapter op supersede_observe only: exact scoped independent repository marker lookup, complete open and closed coverage, no observed match. Never proof of failure.",
+                    "additionalProperties": false,
+                    "required": [
+                      "provider",
+                      "repositoryId",
+                      "sourceUrl",
+                      "marker",
+                      "title",
+                      "body",
+                      "outcome",
+                      "matches",
+                      "coverage",
+                      "observedAt",
+                      "evidenceUrl"
+                    ],
+                    "properties": {
+                      "provider": {
+                        "const": "github"
+                      },
+                      "repositoryId": {
+                        "type": "string"
+                      },
+                      "sourceUrl": {
+                        "type": "string"
+                      },
+                      "marker": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "const": "not_found"
+                      },
+                      "matches": {
+                        "const": 0
+                      },
+                      "coverage": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "openIssuesComplete",
+                          "closedIssuesComplete",
+                          "exactMarkerChecked",
+                          "issuesExamined"
+                        ],
+                        "properties": {
+                          "openIssuesComplete": {
+                            "const": true
+                          },
+                          "closedIssuesComplete": {
+                            "const": true
+                          },
+                          "exactMarkerChecked": {
+                            "const": true
+                          },
+                          "issuesExamined": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "observedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "evidenceUrl": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    }
                   }
                 }
               }

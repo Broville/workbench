@@ -220,6 +220,10 @@ struct TodayDetail:View {
             if m.attention.isEmpty{Text("No Requests Need Your Attention").small()}
             ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();if let id=a.displayId{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}.restoreDetailFocus(m,a.targetId)}}}
             if m.attention.count>3{ButtonP(title:"View All "+String(m.attention.count)+" Requests"){m.openDetail(.attention)}.restoreDetailFocus(m,"attention")}
+            if let alerts=m.state.commandDeck?.reconciliationAlerts,!alerts.isEmpty{
+                heading("Provider Reconciliation Required","Unexpected issues after cancellation; history retained")
+                ForEach(alerts){a in Card{VStack(alignment:.leading,spacing:6){Text(a.title).font(.system(size:15,weight:.semibold));HStack{ButtonP(title:"Provider Issue"){m.openURL(a.issueUrl)};ButtonP(title:"Open Request"){m.selectIssue(a.id,projectId:a.projectId)}}}}}
+            }
             heading("Work In Progress","")
             if m.workInProgress.isEmpty{Text("No Active Work").small()}
             ForEach(m.workInProgress){w in CommandProgressRow(m:m,row:w)}

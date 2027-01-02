@@ -549,6 +549,19 @@ import UniformTypeIdentifiers
     let historyState=try! await m.client().fetchView("detail")
     let retired=historyState.issues?.first(where:{$0.id==old.id})
     verify(retired?.status=="retired" && retired?.retirement?.reason=="Native fictional owner changed direction" && retired?.retirement?.replacement?.issueId==replacement.id && historyState.projects.first(where:{$0.id==retirementProject.id})?.queueControl?.activeIssueId==replacement.id,"native retired Not Planned history and next exact root")
+    nativeFixtureStep("supersession-prepare",project:retirementProject.id);await m.refresh()
+    guard let obsolete=m.state.issues?.first(where:{$0.projectId==retirementProject.id && $0.title=="Fictional Obsolete Native Request"}),let lookup=obsolete.supersessionLookup,let currentProject=m.state.projects.first(where:{$0.id==retirementProject.id}) else{fatalError("Native exact obsolete request lookup missing")}
+    verify(obsolete.cancelUnmaterializedEligible==true && obsolete.status=="verification_pending" && lookup.attemptOutcome=="unknown","Native decodes actual fresh exact supersession eligibility")
+    await renderHosted(CancelUnmaterializedSheet(m:m,p:currentProject,i:obsolete),"Native-Cancel-Obsolete-Request",680,580)
+    let attempt:Any=lookup.attemptId.map{$0 as Any} ?? NSNull()
+    let cancelPayload:[String:Any]=["projectId":currentProject.id,"issueId":obsolete.id,"draftRevision":obsolete.draftRevision,"attemptId":attempt,"lookupId":lookup.id,"reason":"Fictional owner obsolete scope","confirmCancel":true]
+    guard let cancelGuard=m.guardFor("issue.cancel_unmaterialized",cancelPayload) else{fatalError("Native exact cancellation guard missing")}
+    let canceled=await m.write("issue.cancel_unmaterialized",cancelPayload,precondition:cancelGuard)
+    let canceledHistory=try! await m.client().fetchView("detail")
+    verify(canceled && canceledHistory.issues?.first(where:{$0.id==obsolete.id})?.status=="superseded" && canceledHistory.issues?.first(where:{$0.id==obsolete.id})?.approval==obsolete.approval,"Native owner cancellation verified; immutable original approval")
+    nativeFixtureStep("supersession-late",project:currentProject.id,issue:obsolete.id);m.changeSection(.today);await m.refresh()
+    verify(m.state.commandDeck?.reconciliationAlerts?.contains(where:{$0.id==obsolete.id})==true && m.state.issues?.first(where:{$0.id==obsolete.id})?.external==nil,"Native actual late receipt is separately visible, never linked")
+    await renderHosted(TodayDetail(m:m),"Native-Late-Provider-Reconciliation",1000,800)
     print("Actual shared-contract integration verified against isolated generic fixture service.")
 }
 @MainActor func hiddenSmoke(_ base:String)async{

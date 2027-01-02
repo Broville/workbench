@@ -26,8 +26,8 @@ function source(row,p){const current=row&&JSON.parse(row.record);if(!current||pr
 async function pinned(store,revision){if(await store.currentRevision()!==revision)fail('Workspace changed; retry exact context read',409)}
 const ref=async(kind,record)=>({kind,id:record.id,sha256:await tokenDigest(JSON.stringify(record))});
 const data=rows=>rows.map(r=>{const v=JSON.parse(r.record);if(v.id!==r.id)fail('Exact workflow record identity unavailable',503);return v});
-const notEnded="COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')";
-const queueFields=['id','projectId','title','status','draftRevision','queued','queuePending','position','plannedBatchId','batchRootId','target','selection','selectedAt','external','pm','duplicatePreflight','retirement','dependencies','createdAt','updatedAt'];
+const notEnded="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR json_type(record,'$.supersession.lateReceipt')='object')";
+const queueFields=['id','projectId','title','status','draftRevision','queued','queuePending','position','plannedBatchId','batchRootId','target','selection','selectedAt','external','pm','duplicatePreflight','retirement','dependencies','supersessionLookup','supersession','createdAt','updatedAt'];
 const issueFields=[...queueFields,'body','approval','workflow','workflowCoordination','release','guideDelivery','pmRequired','attempt','completionAttempt','adoption','manualRecovery','requestId','ownerSummary','premergeReleaseArchives'];
 const pmFields=['id','projectId','issueId','revision','candidate','candidateType','status','title','source','checks','decision','releasePlan','normalDelivery','mergeAfterPM','appUrl','guideUrl','evidenceUrl','artifactIds','batchIssues','previousId','createdAt','updatedAt','evidenceManifest'];
 const guideFields=['status','phase','candidate','candidateTree','prUrl','guideUrl','guideLinkRevision','trackedGuideLinkRevision','worker','members','evidenceUrl','reason','observedAt','recordedAt','coverage'];
