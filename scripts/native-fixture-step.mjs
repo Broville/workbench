@@ -1,3 +1,4 @@
+import {fixtureAction,duplicateFixtureReport} from "../tests/fixtures/duplicate-qualified.mjs";
 import {fixtureWorkshopReply} from "./workshop-chat-fixture.mjs";
 // Deterministic fictional adapter follow-up for native acceptance only. No network.
 import {localStore} from "../server/local-store.mjs";
@@ -5,11 +6,29 @@ import {reportSelectors} from "../server/store.mjs";
 import {applyReport} from "../core/report.mjs";
 import {revisePMFixture,satisfyOwnerFixture} from "./pm-fixture.mjs";
 const [mode,file,pid,issueId]=process.argv.slice(2);
-if(!["pm-revision","guide-recovery","guide-multi","retirement-complete","owner-ci-ready","workshop-reply","workshop-generate"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
+if(!["pm-revision","guide-recovery","guide-multi","retirement-complete","supersession-prepare","supersession-late","owner-ci-ready","workshop-reply","workshop-generate"].includes(mode)||!file||!pid||!file.includes(".tmp/"))throw Error("Explicit isolated native fixture path and IDs required");
 const store=localStore(file+".sqlite");
 const state=await store.readSnapshot(),project=state.projects.find(p=>p.id===pid);
 if(mode==="workshop-reply"||mode==="workshop-generate"){store.db.close();await fixtureWorkshopReply(file,pid,issueId,null,mode==="workshop-generate");process.exit(0);}
 if(mode==="owner-ci-ready"){store.db.close();await satisfyOwnerFixture(file,pid,issueId);console.log("Exact fictional owner question obsolete; no response or lease");process.exit(0);}
+if(mode==="supersession-prepare"||mode==="supersession-late"){
+ if(project?.name!=="Fictional Retirement"||project.identity?.externalId!=="87654322"||project.sourceUrl!=="https://github.com/example/retirement")throw Error("Not exact fictional supersession fixture");
+ const grant={id:"fictional-supersession",label:"Synthetic Supersession",projects:[pid],types:["issue.adapter","issue.duplicate_check"],workstreams:[]};
+ const send=async payload=>{const r={projectId:pid,observedAt:new Date().toISOString(),...payload},before=await store.readMutation(reportSelectors(r,grant)),applied=await applyReport(before,r,grant);if(applied.state!==before&&!await store.commit(before,applied.state))throw Error("Native synthetic supersession conflict");return applied.receipt};
+ const current=async()=>store.readSnapshot();
+ const action=async(type,payload)=>{const before=await current(),next=fixtureAction(before,{revision:before.revision,type,payload:{projectId:pid,...payload}});if(!await store.commit(before,next))throw Error("Native synthetic owner fixture conflict");return next};
+ if(mode==="supersession-prepare"){
+  const req=await action("intake.request",{channel:"workbench",sourceId:"native-supersession",text:"Fictional Obsolete Native Request"}),i=req.issues.find(i=>i.requestId==="workbench:native-supersession");
+  await action("issue.approve",{issueId:i.id,draftRevision:1,title:i.title,body:i.body});const approved=(await current()).issues.find(x=>x.id===i.id);
+  await send(duplicateFixtureReport(approved,"create",new Date().toISOString(),"native-supersession-duplicate"));const r=await send({type:"issue.adapter",issueId:i.id,draftRevision:1,op:"reserve",reportId:"native-supersession-reserve"});await send({type:"issue.adapter",issueId:i.id,draftRevision:1,op:"unknown",attemptId:r.attemptId,reportId:"native-supersession-unknown"});
+  const marker="<!-- workbench-request:"+i.id+" -->",at=new Date().toISOString();
+  await send({type:"issue.adapter",issueId:i.id,draftRevision:1,op:"supersede_observe",attemptId:r.attemptId,reportId:"native-supersession-lookup",lookup:{provider:"github",repositoryId:project.identity.externalId,sourceUrl:project.sourceUrl,marker,title:i.title,body:i.body+"\n\n"+marker,outcome:"not_found",matches:0,coverage:{openIssuesComplete:true,closedIssuesComplete:true,exactMarkerChecked:true,issuesExamined:25},observedAt:at,evidenceUrl:project.sourceUrl+"/issues"}});
+ }else{
+  const i=state.issues.find(i=>i.id===issueId&&i.projectId===pid);if(i?.status!=="superseded"||i.supersession?.authority!=="authenticated-instance-owner"||i.attempt?.outcome!=="unknown")throw Error("Exact fictional canceled request required first");
+  const marker="<!-- workbench-request:"+i.id+" -->",url=project.sourceUrl+"/issues/88";await send({type:"issue.adapter",issueId:i.id,draftRevision:i.draftRevision,op:"lookup",reportId:"native-supersession-late",receipt:{provider:"github",repositoryId:project.identity.externalId,externalId:"87654888",number:88,url,state:"open",title:i.title,body:i.body+"\n\n"+marker,marker,matches:1,observedAt:new Date().toISOString(),evidenceUrl:url}});
+ }
+ store.db.close();console.log("Actual isolated synthetic supersession observation; zero external calls");process.exit(0);
+}
 if(mode==="retirement-complete"){
  if(project?.name!=="Fictional Retirement"||project.identity?.externalId!=="87654322"||project.sourceUrl!=="https://github.com/example/retirement"||project.queueControl?.activeIssueId!==issueId||project.worker?.phase!=="cancel_requested")throw Error("Not the exact fictional retained retirement project");
  const i=state.issues.find(v=>v.id===issueId&&v.projectId===pid),w=project.worker;

@@ -190,3 +190,6 @@ body.manager-mode #mobile-nav .nav-label{white-space:normal;text-align:center}
 button.summary-stat{border:0;background:transparent;padding:5px 6px;min-height:44px;font-weight:inherit;text-align:left;justify-content:flex-start;align-items:baseline}button.summary-stat:hover:not(:disabled){background:var(--raised)}button.summary-stat:disabled{opacity:1;cursor:default}
 
 .status-item-reason{display:block;margin-top:6px;line-height:1.45}
+
+/* Healthy service connection is not a header control; no flex placeholder. */
+#connection-status[hidden]{display:none}

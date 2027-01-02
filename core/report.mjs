@@ -1,3 +1,4 @@
+import {selectedReadiness} from "./issue-dependencies.mjs";
 import {archiveClosedAgentNotes} from "./agent-notes.mjs";
 import {skillVersionReport} from "./skill-version.mjs";
 import {authorizeCoordinatedOperation,retainCoordinationProof} from "./coordinated-delivery.mjs";
@@ -8,7 +9,7 @@ import {isGuideReport,guideReport} from "./field-guide.mjs";
 import {isAdapterReport,adapterReport} from "./reconciliation.mjs";
 import {isStructuredReport,structuredReport,reconcileQuestions} from "./pm-review.mjs";
 import {APIError} from "./state.mjs";
-import {isPipelineReport,pipelineReport,refreshPipelineSummary} from "./pipeline.mjs";
+import {isPipelineReport,pipelineReport,refreshPipelineSummary,reconsiderDependencies} from "./pipeline.mjs";
 import {applyWorkerReport,workerReceipt} from "./lifecycle.mjs";
 
 const statuses=new Set(["queued","running","waiting","blocked","verified","paused"]);
@@ -136,9 +137,9 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
    }
   }
   const coordination=await authorizeCoordinatedOperation(current,p,{now,reader:coordinationReader,grant});
-  const state=structuredClone(current);retainCoordinationProof(state,p,coordination);const a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery:coordination?.compatibilityAuthority??maintenanceRecovery,archiveContext,priorPlanArchive,premergeArchive,coordination}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
+  const state=structuredClone(current);retainCoordinationProof(state,p,coordination);const a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery:coordination?.compatibilityAuthority??maintenanceRecovery,archiveContext,priorPlanArchive,premergeArchive,coordination}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery,coordination});
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt,...coordination?{coordinationProof:coordination}:{}}};
-  if(p.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt.stateReason==="completed")archiveClosedAgentNotes(state,state.projects.find(x=>x.id===projectId),now);
+  if(p.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt.stateReason==="completed"&&state.issues?.some(i=>i.id===p.issueId&&i.projectId===projectId&&i.status==="closed")){archiveClosedAgentNotes(state,state.projects.find(x=>x.id===projectId),now);reconsiderDependencies(state,projectId,p.issueId,now,uuid)}
   if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   // The same exact accepted candidate Guide event seals the original raw
@@ -192,6 +193,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const project=state.projects.find(x=>x.id===p.projectId),streamId=p.workstreamId||"agent:"+reporterId+":"+p.projectId+":"+p.workstreamKey;
   const stream=state.workstreams.find(x=>x.id===streamId);
   if(!stream||stream.orphanRemoval||stream.projectId!==project.id||(!p.workstreamId&&stream.reporterId!==reporterId))throw new APIError("Report outside scope",403);
+  if(p.op==="start"){const readiness=selectedReadiness(state,project);if(!readiness.ready)throw new APIError(readiness.reason,409)}
   const applied=applyWorkerReport(project,stream,p,{id:reporterId,label:reporterLabel,deliveryPolicyVersion:grant.types.includes("delivery.practice")&&grant.types.includes("delivery.guide")?1:null,deliveryWaveVersion:grant.types.includes("delivery.practice")&&grant.types.includes("delivery.guide")?1:null},now);worker=applied.worker;
   if(applied.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId:p.reportId,worker}};
   context=applied.context;

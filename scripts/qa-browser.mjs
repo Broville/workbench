@@ -31,7 +31,23 @@ try{
   await page.route("https://example.com/**",r=>r.abort());
   const base="http://127.0.0.1:"+port;
   try{
-   await page.goto(base);await page.getByRole("heading",{name:"Command Deck",exact:true}).waitFor();
+   // Initial failure, healthy header layout, actual 503 after load, Retry and
+   // native online-event reconnect all use the real workspace loader.
+   const workspaceRoute=/\/api\/v3\/workspace\?/;let unavailable=true,workspaceRequests=0;
+   await page.route(workspaceRoute,async r=>{workspaceRequests++;if(unavailable)await r.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Synthetic workspace unavailable"})});else await r.continue()});
+   await page.goto(base);await page.getByRole("heading",{name:"Workbench is unavailable.",exact:true}).waitFor();
+   const connection=page.locator("#connection-status");assert.equal(await connection.getAttribute("role"),"status");await connection.waitFor({state:"visible"});assert.equal(await connection.getAttribute("class"),"connection offline");
+   await page.screenshot({path:path.join(output,name+"-connection-initial-unavailable.png")});unavailable=false;await page.getByRole("button",{name:"Try again",exact:true}).click();
+   await page.getByRole("heading",{name:"Command Deck",exact:true}).waitFor();await connection.waitFor({state:"hidden"});assert.equal(await connection.evaluate(e=>getComputedStyle(e).display),"none");
+   assert.equal(await connection.evaluate(e=>e.getBoundingClientRect().width+e.getBoundingClientRect().height),0);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(output,name+"-connection-healthy.png")});
+   unavailable=true;const last=workspaceRequests;await page.evaluate(()=>window.dispatchEvent(new Event("online")));await page.getByText("Showing the last loaded state. Changes are not queued. Reconnecting automatically.",{exact:true}).waitFor();assert.ok(workspaceRequests>last);await connection.waitFor({state:"visible"});assert.equal(await connection.getAttribute("class"),"connection offline");
+   assert.equal(await page.locator(".offline-banner").getAttribute("role"),"status");await page.screenshot({path:path.join(output,name+"-connection-stale.png")});unavailable=false;await page.getByRole("button",{name:"Retry",exact:true}).click();await connection.waitFor({state:"hidden"});await page.locator(".offline-banner").waitFor({state:"detached"});
+   // Existing browser offline/online events and the unchanged periodic poll
+   // clear the warning, including recovery without another manual Retry.
+   await page.evaluate(()=>window.dispatchEvent(new Event("offline")));await page.locator(".offline-banner").waitFor({state:"visible"});unavailable=false;
+   if(name==="desktop"){await connection.waitFor({state:"hidden",timeout:15000});}else{await page.evaluate(()=>window.dispatchEvent(new Event("online")));await connection.waitFor({state:"hidden"});}
+   await page.locator(".offline-banner").waitFor({state:"detached"});await page.unroute(workspaceRoute);
+
    // Demo workstreams aren't managed selected roots or current worker leases.
    // Command Deck must not imply they're active. Their original diagnostics
    // still appear intact in Project Details And Controls.

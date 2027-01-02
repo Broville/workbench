@@ -1,3 +1,4 @@
+import {supersessionEligible,supersessionScope} from "./request-supersession.mjs";
 import {deliveryEvidenceProjection} from "./pm-review.mjs";
 import {draftPurgeEligible} from "./draft-purge.mjs";
 import {terminalDeliveryAttention} from "./terminal-recovery.mjs";
@@ -31,7 +32,7 @@ export function presentRecord(kind, value, now, hasPendingReview=false, state=nu
  const context=state||{projects:kind==="projects"?[value]:[],issues:[],pmReviews:[],questions:[]};
  if(kind==="projects")return {...value,...value.queueControl?{queueControl:{...value.queueControl,autoBatch:value.queueControl.autoBatch!==false}}:{},deliveryAttention:terminalDeliveryAttention(context,value),guideAccess:guideLinkProjection(value,now),ciPolicy:effectiveCIPolicy(value),reconciliation:reconcileStatus(value,now),ciMonitoring:ciMonitoring(value,now),lifecycle:projectObservation(value,hasPendingReview,now),presentationStatus:projectStatus(context,value,now,hasPendingReview)};
  if(kind==="workstreams"){const o=observation(value,now);return {...value,observation:o,presentationStatus:streamStatus(context,value,o,now)}}
- if(kind==="issues")return {...value,draftDeleteEligible:draftPurgeEligible(context.projects.find(p=>p.id===value.projectId),value,context.workstreams||[]),presentationStatus:issueStatus(context,value,now)};
+ if(kind==="issues")return {...value,cancelUnmaterializedEligible:supersessionEligible(context,context.projects.find(p=>p.id===value.projectId),value,now),cancelUnmaterializedLookupRequired:supersessionScope(context,context.projects.find(p=>p.id===value.projectId),value)&&!supersessionEligible(context,context.projects.find(p=>p.id===value.projectId),value,now),draftDeleteEligible:draftPurgeEligible(context.projects.find(p=>p.id===value.projectId),value,context.workstreams||[]),presentationStatus:issueStatus(context,value,now)};
  if(kind==="pmReviews"){const evidence=deliveryEvidenceProjection(value);return {...value,...evidence!==undefined?{deliveryEvidenceText:evidence}:{},presentationStatus:reviewStatus(value)}}
  if(["reviews","questions"].includes(kind))return {...value,presentationStatus:reviewStatus(value)};
  if(kind==="events"&&value.status)return {...value,presentationStatus:eventStatus(value.status,value.type)};

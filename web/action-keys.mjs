@@ -5,6 +5,7 @@ export function actionKey(type,p,guards={}){
  if(['project.shelf','project.unshelf','worker.control'].includes(type))return 'project-life:'+(p.id||p.projectId);
  if(type==='ci.configure')return 'ci:'+p.projectId;
  if(type.startsWith('queue.'))return 'queue:'+p.projectId;
+ if(type==='issue.cancel_unmaterialized')return 'supersession:'+p.issueId;
  if(['issue.retire','issue.reconcile_completed'].includes(type))return 'retirement:'+p.issueId;
  if(type.startsWith('issue.')&&type!=='issue.adopt_request')return 'issue:'+p.issueId;
  if(type==='intake.split')return 'issue:'+p.issueId;

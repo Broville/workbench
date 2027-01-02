@@ -60,7 +60,7 @@ struct IssueLibraryDetail:View{
      .sheet(isPresented:$settings){QueueSettingsSheet(m:m,p:p)}
      .sheet(isPresented:$batch){BatchManageSheet(m:m,p:p,all:all,split:splitBatch)}
      .sheet(isPresented:$planOpen){PlannedBatchSheet(m:m,p:p,existing:editingPlan)}
-     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else if op.mode=="retire"{RetireIssueSheet(m:m,p:p,i:op.issue,all:all)}else if op.mode=="manual-recovery"{ManualRecoverySheet(m:m,p:p,i:op.issue)}else if op.mode=="delete-draft"{DeleteDraftSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
+     .sheet(item:$operation){op in if op.mode=="source"{IssueSourceSheet(m:m,i:op.issue)}else if op.mode=="prioritize"{PrioritizeAdoptedSheet(m:m,p:p,i:op.issue)}else if op.mode=="retire"{RetireIssueSheet(m:m,p:p,i:op.issue,all:all)}else if op.mode=="manual-recovery"{ManualRecoverySheet(m:m,p:p,i:op.issue)}else if op.mode=="delete-draft"{DeleteDraftSheet(m:m,p:p,i:op.issue)}else if op.mode=="cancel-unmaterialized"{CancelUnmaterializedSheet(m:m,p:p,i:op.issue)}else{ManagedIssueSheet(m:m,p:p,op:op)}}}
     func unit(_ i:ManagedIssue)->[String]{if let plan=i.plannedBatchId{return rows.filter{$0.plannedBatchId==plan}.map(\.id)};return [i.id]}
     func move(_ from:Int,_ to:Int){guard m.writable,from != to,from>=0,from<rows.count,to>=0,to<rows.count else{return};let source=unit(rows[from]),target=unit(rows[to]);guard !source.contains(rows[to].id) else{return};var ids=rows.map(\.id).filter{!source.contains($0)};guard let start=ids.firstIndex(of:target[0]) else{return};ids.insert(contentsOf:source,at:start+(to>from ? target.count:0));Task{_ = await m.write("queue.order",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"issueIds":ids])}}
     func planCard(_ plan:PlannedBatch)->some View{let first=rows.firstIndex{$0.plannedBatchId==plan.id} ?? -1;let end=first+plan.issueIds.count-1;return Card{VStack(alignment:.leading,spacing:8){
@@ -83,6 +83,9 @@ struct IssueLibraryDetail:View{
         if let f=i.feedback{Text(f).small().foregroundStyle(P.amber)}
         if let pm=i.pm{HStack{ButtonP(title:"PM Testing · "+structuredLabel(pm.status)){m.selectReview(pm.id)}.restoreDetailFocus(m,pm.id);if !pm.latestGrade.isEmpty{Text("Latest PM Grade: "+pm.latestGrade).caption()}}}
         PrivateAttachmentList(m:m,ids:(i.feedbackArtifacts ?? [])+(i.draftArtifacts ?? []))
+        if i.cancelUnmaterializedEligible==true{ButtonP(title:"Cancel Obsolete Request",disabled:!m.writable){op(i,"cancel-unmaterialized")}}
+        if i.cancelUnmaterializedLookupRequired==true{Text("Cancellation requires a fresh exact provider lookup. No creation retry.").caption()}
+        if let cancellation=i.supersession{Text("Canceled without materialization · "+cancellation.reason+" · Original approval and attempt retained.").small();if let late=cancellation.lateReceipt{Text("Unexpected provider issue found after cancellation. Owner reconciliation required; no issue was linked or closed.").small().foregroundStyle(P.amber);ButtonP(title:"Unexpected Provider Issue"){m.openURL(late.url)}}}
         if i.draftDeleteEligible==true{ButtonP(title:"Delete Draft",disabled:!m.writable){op(i,"delete-draft")}}
         if i.status=="draft"{ButtonP(title:"Review Issue Draft",prominent:true){m.selectReview(i.id)}.restoreDetailFocus(m,i.id)}
         else if i.status=="changes_requested"{HStack{
@@ -355,5 +358,26 @@ struct DeleteDraftSheet:View{
       Toggle("I confirm permanent deletion of this exact draft.",isOn:$confirmed)
       Text(m.message).caption()
       HStack{ButtonP(title:"Cancel"){dismiss()};Spacer();ButtonP(title:"Delete Draft",prominent:true,disabled:!confirmed || !m.writable){Task{if await m.write("issue.delete_draft",["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"confirmDelete":true],precondition:initialGuard){dismiss()}}}}
+    }}
+}
+
+
+struct CancelUnmaterializedSheet:View{
+    @ObservedObject var m:WorkbenchStore;let p:Project;let i:ManagedIssue
+    @Environment(\.dismiss) var dismiss
+    @State var confirmed=false
+    @State var reason=""
+    let initialGuard:String?
+    init(m:WorkbenchStore,p:Project,i:ManagedIssue){self.m=m;self.p=p;self.i=i;initialGuard=m.guardFor("issue.cancel_unmaterialized",["projectId":p.id,"issueId":i.id])}
+    var body:some View{SheetShell(title:"Cancel Obsolete Request",help:"An exact complete provider lookup observed no matching issue. This does not prove a previous creation failed. Original approval, attempt and audit history remain; no provider write is repeated."){
+      Text(i.title).font(.headline)
+      if let lookup=i.supersessionLookup{
+        Text("Lookup "+lookup.observedAt+" · "+(lookup.attemptOutcome ?? "No Creation Attempt")).caption()
+        ButtonP(title:"Verified Lookup"){m.openURL(lookup.evidenceUrl)}
+        TextField("Cancellation Reason",text:$reason)
+        Toggle("I confirm cancellation of this exact obsolete request without deleting its history.",isOn:$confirmed)
+        HStack{ButtonP(title:"Back"){dismiss()};Spacer();ButtonP(title:"Cancel Request",prominent:true,disabled:!confirmed || reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !m.writable){Task{let attempt:Any=lookup.attemptId.map{$0 as Any} ?? NSNull();if await m.write("issue.cancel_unmaterialized",["projectId":p.id,"issueId":i.id,"draftRevision":i.draftRevision,"attemptId":attempt,"lookupId":lookup.id,"reason":reason,"confirmCancel":true],precondition:initialGuard){dismiss()}}}}
+      }
+      Text(m.message).caption()
     }}
 }

@@ -1,3 +1,4 @@
+import {validateDependencies} from "./issue-dependencies.mjs";
 import {githubReadError} from "./github-app-auth.mjs";
 import {APIError} from './state.mjs';
 import {COORDINATION_REF,commitToken,hashToken,validateCoordination,stable,publicCoordinationHash as H} from './repository-coordination.mjs';
@@ -21,7 +22,7 @@ const boundedResponse=async response=>{if(!response.ok||!response.body)fail('Pro
 // requires an already configured read-only provider credential, otherwise
 // fails closed. Public repos use the actual unauthenticated GitHub API.
 export function createGitHubCoordinationReader({fetcher=fetch,token=null,refreshToken=null,clock=()=>new Date().toISOString(),sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
- return async (project,{compatibility=null,merge=null,releaseCheck=null}={})=>{
+ return async (project,{compatibility=null,merge=null,releaseCheck=null,queueCheck=false}={})=>{
   const u=new URL(project.sourceUrl);if(project.identity?.provider!=='github'||u.origin!=='https://github.com'||u.username||u.password||u.search||u.hash||!/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(u.pathname))fail('Exact registered GitHub source required',403);
   const repo=u.pathname.replace(/\/$/,''),base='https://api.github.com/repos'+repo,headers={Accept:'application/vnd.github+json','User-Agent':'Workbench-Coordination','X-GitHub-Api-Version':'2022-11-28',...token?{Authorization:'Bearer '+token}:{}};
   // The API client uses only the exact registered repo and provider-controlled
@@ -56,7 +57,8 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
   if(data.length!==blob.size)fail('Provider ledger byte length mismatch',503);const prefix=new TextEncoder().encode('blob '+data.length+'\0'),all=new Uint8Array(prefix.length+data.length);all.set(prefix);all.set(data,prefix.length);
   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',all)),x=>x.toString(16).padStart(2,'0')).join('');if(actual!==blob.sha)fail('Provider ledger blob digest mismatch',503);
   let state;try{state=validateCoordination(JSON.parse(new TextDecoder().decode(data)),project.identity.externalId)}catch{fail('Invalid provider coordination ledger',503)}
-  let compatibilityProof=null,premergeProof=null;
+  let compatibilityProof=null,premergeProof=null,mainTree=null;
+  if(queueCheck){const object=await get("/git/commits/"+main);if(object.sha!==main||!commitToken(object.tree?.sha))fail("Exact current queue source tree required");mainTree=object.tree.sha}
   if(compatibility){
    const {priorCandidate,priorTree,mainCommit,mainTree,candidate,candidateTree,parents,prUrl}=compatibility;
    if(![priorCandidate,priorTree,mainCommit,mainTree,candidate,candidateTree].every(commitToken)||mainCommit!==main||!same(parents,[priorCandidate,mainCommit]))fail('Exact ordinary compatibility main and ordered parents required');
@@ -87,12 +89,33 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
    if(object.sha!==main||object.tree?.sha!==merge.mainTree||!same(object.parents?.map(x=>x.sha),merge.parents)||pull.merged!==true||pull.merge_commit_sha!==main||pull.head?.sha!==merge.candidate||String(pull.base?.repo?.id)!==project.identity.externalId)fail('Provider actual merge evidence changed');
   }
   const [afterHead,afterMain]=await Promise.all([ref(COORDINATION_REF.slice(5)),ref('heads/main')]);if(afterHead!==head||afterMain!==main)fail('Provider coordination or main changed during read; reconcile',409);
-  return {head,main,state,observedAt:clock(),compatibilityProof,premergeProof};
+  return {head,main,state,observedAt:clock(),compatibilityProof,premergeProof,...queueCheck?{mainTree}:{}};
  };
 }
 const defaultReader=createGitHubCoordinationReader();
 const needsStep=x=>x.type==='worker.lifecycle'&&['start','success','recover_ack','resume_ack'].includes(x.op)||x.type==='delivery.practice'&&['plan','requalify'].includes(x.phase)||x.type==='pm.showcase'||x.type==='pm.merge_scope'||x.type==='pm.evidence_scope'||x.type==='release.record'&&x.phase!=='blocked'||x.type==='issue.adapter'&&(x.op==='close_scope'||x.op==='lookup'&&x.receipt?.state==='closed');
 export async function authorizeCoordinatedOperation(state,payload,{now,reader=defaultReader,grant}={}){
+ if(payload.type==='issue.queue'&&['requeue_select','requeue_batch'].includes(payload.op)||payload.type==='issue.dependencies'&&state.projects.some(p=>p.id===payload.projectId&&p.queueControl?.activeIssueId===payload.issueId)){
+  const p=state.projects.find(x=>x.id===payload.projectId),old=state.issues.find(i=>i.id===p?.queueControl?.activeIssueId&&i.projectId===p.id);
+  if(!p||!old||!grant?.projects?.includes(p.id)||!grant.types?.includes(payload.type))fail('Exact selected scope required',403);
+  if(p.queueControl.revision!==payload.queueRevision||payload.type==='issue.queue'&&payload.activeIssueId!==old.id)fail('Queue revision or selected identity changed');
+  if(payload.type==='issue.dependencies')validateDependencies(state,old,payload.dependencies);
+  if(p.identity?.provider!=='github')return {queueUnclaimed:true};
+  if(old.workflowCoordination?.work||old.workflowCoordination?.stage||old.workflowCoordination?.release)fail('Retained provider work/fence requires reconciliation');
+  let snapshot;try{snapshot=await reader(p,{queueCheck:payload.op==="requeue_batch"})}catch(e){if(e instanceof APIError)throw e;fail('Independent repository coordination read unavailable',503)}
+  if(!snapshot||!commitToken(snapshot.head)||!commitToken(snapshot.main)||!snapshot.observedAt||!Number.isFinite(Date.parse(snapshot.observedAt))||Math.abs(Date.parse(now)-Date.parse(snapshot.observedAt))>60000)fail('Fresh independent repository coordination read required');
+  let ledger;try{ledger=validateCoordination(snapshot.state,p.identity.externalId)}catch{fail('Invalid independently read coordination ledger',503)}
+  const teamId=p.workflowTeam?.id?await teamCoordinationId(p.workflowTeam.id):null,ids=(p.queueControl.activeBatch?.issueIds??[old.id]).map(id=>state.issues.find(i=>i.id===id&&i.projectId===p.id)?.external?.externalId);
+  if(ledger.work.some(w=>w.teamId===teamId||w.issueIds.some(id=>ids.includes(id)))||ledger.staging.some(w=>w.teamId===teamId)||ledger.queue.some(w=>w.teamId===teamId)||ledger.release?.teamId===teamId)fail('Retained provider claim or fence prevents automatic requeue');
+  return {queueUnclaimed:true,head:snapshot.head,main:snapshot.main,mainTree:snapshot.mainTree,observedAt:snapshot.observedAt};
+ }
+ if(payload.type==="issue.plan"&&payload.source){
+  const p=state.projects.find(x=>x.id===payload.projectId);if(!p||!grant?.projects?.includes(p.id)||!grant.types?.includes(payload.type))fail("Exact project source required",403);
+  let snapshot;try{snapshot=await reader(p,{queueCheck:true})}catch(e){if(e instanceof APIError)throw e;fail("Independent repository source read unavailable",503)}
+  if(!snapshot||!commitToken(snapshot.head)||!commitToken(snapshot.main)||!commitToken(snapshot.mainTree)||!snapshot.observedAt||!Number.isFinite(Date.parse(snapshot.observedAt))||Math.abs(Date.parse(now)-Date.parse(snapshot.observedAt))>60000||snapshot.main!==payload.source.commit||snapshot.mainTree!==payload.source.tree)fail("Fresh independently verified current source required");
+  try{validateCoordination(snapshot.state,p.identity.externalId)}catch{fail("Invalid independently read coordination ledger",503)}
+  return {queueSource:true,head:snapshot.head,main:snapshot.main,mainTree:snapshot.mainTree,observedAt:snapshot.observedAt};
+ }
  if(!needsStep(payload))return null;
  const p=state.projects.find(x=>x.id===payload.projectId);if(!p)return null;
  const root=scopeRoot(state,p,payload);if(!root?.workflow?.coordinationRequired)return null; // exact older selected work retained, not retroactively stamped
@@ -172,6 +195,6 @@ export async function authorizeCoordinatedOperation(state,payload,{now,reader=de
  return proof;
 }
 export function retainCoordinationProof(state,payload,proof){
- if(!proof)return;const p=state.projects.find(x=>x.id===payload.projectId),root=scopeRoot(state,p,payload);if(!root)return;
+ if(!proof||proof.queueUnclaimed||proof.queueSource)return;const p=state.projects.find(x=>x.id===payload.projectId),root=scopeRoot(state,p,payload);if(!root)return;
  const prior=root.workflowCoordination??{},safe={...proof};delete safe.compatibilityAuthority;delete safe.premerge;root.workflowCoordination={...prior,...safe,...proof.stage?{}:prior.stage?{stage:prior.stage}:{},...proof.release?{}:prior.release?{release:prior.release}:{}};
 }

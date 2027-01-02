@@ -1,3 +1,4 @@
+import {dependencyReadiness} from "../core/issue-dependencies.mjs";
 // Read-only, revision-pinned agent context. No reducer input, execution permit,
 // retained history rewrite, or credential expansion is introduced here.
 import {APIError} from '../core/state.mjs';
@@ -25,8 +26,8 @@ function source(row,p){const current=row&&JSON.parse(row.record);if(!current||pr
 async function pinned(store,revision){if(await store.currentRevision()!==revision)fail('Workspace changed; retry exact context read',409)}
 const ref=async(kind,record)=>({kind,id:record.id,sha256:await tokenDigest(JSON.stringify(record))});
 const data=rows=>rows.map(r=>{const v=JSON.parse(r.record);if(v.id!==r.id)fail('Exact workflow record identity unavailable',503);return v});
-const notEnded="COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged')";
-const queueFields=['id','projectId','title','status','draftRevision','queued','queuePending','position','plannedBatchId','batchRootId','target','selection','selectedAt','external','pm','duplicatePreflight','retirement','createdAt','updatedAt'];
+const notEnded="(COALESCE(json_extract(record,'$.status'),'') NOT IN ('closed','retired','superseded','purged') OR json_type(record,'$.supersession.lateReceipt')='object')";
+const queueFields=['id','projectId','title','status','draftRevision','queued','queuePending','position','plannedBatchId','batchRootId','target','selection','selectedAt','external','pm','duplicatePreflight','retirement','dependencies','supersessionLookup','supersession','createdAt','updatedAt'];
 const issueFields=[...queueFields,'body','approval','workflow','workflowCoordination','release','guideDelivery','pmRequired','attempt','completionAttempt','adoption','manualRecovery','requestId','ownerSummary','premergeReleaseArchives'];
 const pmFields=['id','projectId','issueId','revision','candidate','candidateType','status','title','source','checks','decision','releasePlan','normalDelivery','mergeAfterPM','appUrl','guideUrl','evidenceUrl','artifactIds','batchIssues','previousId','createdAt','updatedAt','evidenceManifest'];
 const guideFields=['status','phase','candidate','candidateTree','prUrl','guideUrl','guideLinkRevision','trackedGuideLinkRevision','worker','members','evidenceUrl','reason','observedAt','recordedAt','coverage'];
@@ -115,12 +116,14 @@ async function snapshot(store,g,p,now){
  const [issues,pmReviews,questions,workstreams,intakes]=lists.map(r=>data(r.results.slice(0,limit)));
  const q=p0.queueControl??{},rootId=q.activeIssueId??null,memberIds=q.activeBatch?.issueIds??(rootId?[rootId]:[]),selectedIds=new Set(memberIds),root=issues.find(i=>i.id===rootId),missing=memberIds.filter(id=>!issues.some(i=>i.id===id));
  const missingRefs=[];for(const i of issues.filter(i=>selectedIds.has(i.id))){if(i.pm?.id&&!pmReviews.some(r=>r.id===i.pm.id))missingRefs.push({kind:'pmReviews',id:i.pm.id});if(i.requestId&&!intakes.some(r=>r.id===i.requestId))missingRefs.push({kind:'intakes',id:i.requestId})}if(q.activeWorkstreamId&&!workstreams.some(w=>w.id===q.activeWorkstreamId))missingRefs.push({kind:'workstreams',id:q.activeWorkstreamId});
- const state={projects:[p0],issues,pmReviews,questions,workstreams};
+ const dependencyRefs=issues.flatMap(i=>i.dependencies??[]);let dependencyState={projects:[],issues:[]};
+ if(dependencyRefs.length){dependencyState=await store.readMutation([["dependencyRefs",JSON.stringify(dependencyRefs.slice(0,100))]]);if(dependencyState.revision!==revision)fail("Workspace changed; retry exact context read",409)}
+ const state={projects:[p0,...(dependencyState.projects??[]).filter(p=>p.id!==p0.id)],issues:[...issues,...(dependencyState.issues??[]).filter(i=>!issues.some(v=>v.id===i.id))],pmReviews,questions,workstreams};
  const review=pmReviews.find(r=>r.id===root?.pm?.id),cleanupIssue=issues.find(i=>i.id===p0.worker?.taskId&&i.status==='closed');
  const records=[await ref('projects',pick(p0,projectFields)),...await Promise.all([...issues.map(i=>['issues',i]),...pmReviews.map(r=>['pmReviews',r]),...questions.map(r=>['questions',r]),...workstreams.map(r=>['workstreams',r]),...intakes.map(r=>['intakes',r])].map(([k,r])=>ref(k,r)))];
  const currentIssues=await Promise.all(issues.map(async i=>{
   const selected=selectedIds.has(i.id)||i.id===cleanupIssue?.id,draft=['draft','changes_requested','duplicate_pending'].includes(i.status),v=pick(i,selected?issueFields:draft?[...queueFields,'body','ownerSummary','requestId']:queueFields);
-  v.displayStatus=issueStatus(state,i,now);
+  v.displayStatus=issueStatus(state,i,now);if(i.dependencies?.length)v.dependencyReadiness=dependencyReadiness(state,i);
   if(i.approval)v.approvalExact=i.approval.authority==='authenticated-instance-owner'&&i.approval.draftRevision===i.draftRevision&&i.approval.title===i.title&&i.approval.body===i.body&&same(i.approval.target,i.target)&&same(i.target,{identity:p0.identity,sourceUrl:p0.sourceUrl})&&same(i.approval.ownerSummary??null,i.ownerSummary??null);
   const d=v.duplicatePreflight;if(d?.draft&&d.create){
    v.duplicatePreflight={...d,create:{...d.create}};
