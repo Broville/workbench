@@ -46,7 +46,7 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   // Private fixed provider endpoints; no caller-provided hostname or redirects.
   if(!/^\/(?:app-manifests\/[A-Za-z0-9_-]{1,200}\/conversions|app|app\/installations\/\d+(?:\/access_tokens)?|repos\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/installation|(?:orgs|users)\/[A-Za-z0-9-]+\/installation)$/.test(path)&&!/^\/installation\/repositories\?per_page=30&page=(?:[1-9]|[1-2][0-9]|3[0-4])$/.test(path))fail('Invalid GitHub App endpoint');
   let r;try{r=await fetcher('https://api.github.com'+path,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000),headers:{Accept:'application/vnd.github+json','User-Agent':'Workbench-Verification','X-GitHub-Api-Version':'2022-11-28',...jwt?{Authorization:'Bearer '+jwt}:{},...body?{'Content-Type':'application/json'}:{}},...body?{body:JSON.stringify(body)}:{}})}catch{fail('GitHub connection temporarily unavailable',503,{reason:'github_unavailable',retryable:true,ownerInputRequired:false})}
-  if(!r.ok)throw githubReadError(r,clock(),!!jwt);if(empty){if(r.status!==202)fail('GitHub uninstall receipt was not confirmed',409);await r.body?.cancel();return r.status}return bounded(r);
+  if(!r.ok)throw githubReadError(r,clock(),!!jwt);if(empty){if(![202,204].includes(r.status))fail('GitHub uninstall receipt was not confirmed',409);await r.body?.cancel();return r.status}return bounded(r);
  }
  // GitHub's REST integration response schema does not declare public, and
  // slug is optional. Never treat omission as a different owner or permission
@@ -80,7 +80,12 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   const absent=e=>e?.details?.reason==='github_access'&&e.details.providerStatus===404;
   try{const i=installation(await api(path,{jwt}),app);if(i.id!==id)fail('GitHub installation identity changed',409)}catch(e){if(absent(e))return {absent:true};throw e}
   try{await api(path,{jwt,method:'DELETE',empty:true})}catch(e){if(!absent(e))throw e}
-  try{installation(await api(path,{jwt}),app)}catch(e){if(absent(e))return {absent:true};throw e}
+  // GitHub documents 204. A 202 may be asynchronous; bounded exact
+  // readback is required for both, and only an authenticated 404 settles.
+  for(const delay of [0,250,750]){
+   if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+   try{const i=installation(await api(path,{jwt}),app);if(i.id!==id)fail('GitHub installation identity changed',409)}catch(e){if(absent(e))return {absent:true};throw e}
+  }
   fail('GitHub uninstall is not confirmed yet. The connection was retained; try Disconnect again to reconcile.',409);
  }
  // A separate short-lived token lists only repositories already granted to
