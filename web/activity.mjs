@@ -29,7 +29,7 @@ export function activityGroups(state,raw=false){
 }
 // Only current actionable cards belong in Review Studio. The ledger remains unchanged.
 export function pendingReviewEntries(state){
- return (state?.commandDeck?.attention||[]).filter(a=>a.kind!=="workshop"&&a.actionLabel!=="Review Stale Candidate").filter(a=>{
+ return (state?.commandDeck?.attention||[]).filter(a=>a.actionLabel!=="Review Stale Candidate").filter(a=>{
   const list=a.kind==="issue_draft"?state.issues:a.kind==="pm_testing"?state.pmReviews:a.kind==="question"?state.questions:state.reviews;
   const r=(list||[]).find(x=>x.id===a.targetId&&x.projectId===a.projectId);
   return r&&(a.kind==="issue_draft"?r.status==="draft":r.status==="pending");

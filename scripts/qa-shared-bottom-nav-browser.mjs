@@ -19,7 +19,7 @@ const profiles=[['desktop',1440,1000,false,false],['tablet-landscape',1180,820,f
 try{
  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('fixture start')),8000);child.stdout.once('data',()=>{clearTimeout(timer);resolve()});child.once('exit',reject)});
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--disable-background-networking','--disable-sync']});
- const routes=[['today','Command Deck','Command Deck'],['projects','Projects','Projects'],['issues','Issues','Issue Library'],['reviews','Review','Review Studio'],['workshops','Workshop','Workshop'],['activity','Activity','Activity']];
+ const routes=[['today','Command Deck','Command Deck'],['projects','Projects','Projects'],['issues','Issues','Issue Library'],['reviews','Review','Review Studio'],['activity','Activity','Activity']];
  for(const [profile,width,height,isMobile,hasTouch] of profiles){
   const page=await browser.newPage({viewport:{width,height},isMobile,hasTouch}),errors=[],external=[];
   page.on('pageerror',e=>errors.push(e.message));await page.route('**/*',r=>{if(!r.request().url().startsWith(base+'/')&&!r.request().url().startsWith('blob:')){external.push(r.request().url());return r.abort()}return r.continue()});
@@ -28,9 +28,9 @@ try{
   const activate=async item=>{if(hasTouch)await item.tap();else await item.click()};
   const check=async mode=>{
    assert.equal(await nav.count(),1);assert.equal(await page.locator('aside.sidebar,#desktop-nav').count(),0);
-   assert.equal(await nav.locator('.nav-item').count(),mode==='Manager'?5:6);
+   assert.equal(await nav.locator('.nav-item').count(),5);
    assert.equal(await nav.locator('[aria-current=page]').count(),1);
-   const metrics=await page.evaluate(()=>{const n=document.querySelector('#mobile-nav'),m=document.querySelector('main'),h=document.querySelector('.topbar'),nr=n.getBoundingClientRect(),mr=m.getBoundingClientRect(),hr=h.getBoundingClientRect();return {viewportWidth:document.documentElement.clientWidth,viewportHeight:innerHeight,scrollWidth:document.documentElement.scrollWidth,nav:{left:nr.left,right:nr.right,bottom:nr.bottom,height:nr.height,position:getComputedStyle(n).position},main:{left:mr.left,right:mr.right,padding:parseFloat(getComputedStyle(m).paddingBottom)},header:{left:hr.left,right:hr.right,scrollWidth:h.scrollWidth,clientWidth:h.clientWidth},controls:['manager-entry-mobile','capture-global','settings-mobile'].map(id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height}})}});
+   const metrics=await page.evaluate(()=>{const n=document.querySelector('#mobile-nav'),m=document.querySelector('main'),h=document.querySelector('.topbar'),nr=n.getBoundingClientRect(),mr=m.getBoundingClientRect(),hr=h.getBoundingClientRect();return {viewportWidth:document.documentElement.clientWidth,viewportHeight:innerHeight,scrollWidth:document.documentElement.scrollWidth,nav:{left:nr.left,right:nr.right,bottom:nr.bottom,height:nr.height,position:getComputedStyle(n).position},main:{left:mr.left,right:mr.right,padding:parseFloat(getComputedStyle(m).paddingBottom)},header:{left:hr.left,right:hr.right,scrollWidth:h.scrollWidth,clientWidth:h.clientWidth},controls:['manager-entry-mobile','request-issue-global','settings-mobile'].map(id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height}})}});
    assert.equal(metrics.nav.position,'fixed');assert.ok(Math.abs(metrics.nav.bottom-metrics.viewportHeight)<=1,JSON.stringify(metrics));
    assert.ok(metrics.nav.left>=-1&&metrics.nav.right<=metrics.viewportWidth+1&&metrics.scrollWidth<=metrics.viewportWidth+1,JSON.stringify(metrics));
    assert.ok(metrics.main.left>=-1&&metrics.main.right>=metrics.viewportWidth-1&&metrics.main.right<=metrics.viewportWidth+1&&metrics.main.padding>=metrics.nav.height,JSON.stringify(metrics));
@@ -47,7 +47,7 @@ try{
   const card=page.locator('article.project-card').filter({has:page.getByRole('heading',{name:project.name,exact:true})});await activate(card.getByRole('button',{name:project.name,exact:true}));await layer.waitFor({state:'visible'});assert.match(new URL(page.url()).hash,/^#projects/);await activate(layer.getByRole('button',{name:'Close',exact:true}));await layer.waitFor({state:'hidden'});
   await page.goto(base+'/#reviews');await head('Review Studio');await page.goBack();await head('Projects');await page.goForward();await head('Review Studio');
   await activate(page.getByRole('button',{name:'Settings',exact:true}));await layer.waitFor({state:'visible'});await layer.getByLabel('Accent',{exact:true}).waitFor();await screenshot('settings');await activate(layer.getByRole('button',{name:'Close',exact:true}));await layer.waitFor({state:'hidden'});
-  await activate(page.getByRole('button',{name:'Capture',exact:true}));await layer.waitFor({state:'visible'});await layer.getByRole('heading',{name:'Capture',exact:true}).waitFor();await screenshot('capture');await activate(layer.getByRole('button',{name:'Close',exact:true}));await layer.waitFor({state:'hidden'});
+  await activate(page.getByRole('button',{name:'Request Issue',exact:true}));const request=page.locator('#dialog');await request.getByRole('heading',{name:'Request Issue',exact:true}).waitFor();await screenshot('request-issue');await activate(request.getByRole('button',{name:'Cancel',exact:true}));await request.waitFor({state:'hidden'});
   await activate(page.getByRole('button',{name:'Manager’s Office',exact:true}));await head('Manager’s Office');await check('Manager');await screenshot('manager');
   for(const [button,heading] of [['Roadmap',/^Up next/],['Decisions',/^Waiting on you/],['Completed',/^What was done/],['Patch Notes',/^Patch notes/],['Today',/^Waiting on you/]]){const target=nav.getByRole('button',{name:button,exact:true});await activate(target);await page.getByRole('heading',{name:heading}).first().waitFor();assert.equal(await target.getAttribute('aria-current'),'page');await check('Manager')}
   if(profile==='desktop'){
@@ -56,7 +56,7 @@ try{
    for(const w of [779,780,781]){await page.setViewportSize({width:w,height:900});await check('Advanced');assert.equal(await nav.getByRole('link',{name:'Command Deck',exact:true}).getAttribute('aria-current'),'page');await screenshot('advanced-boundary-'+w)}
   }else{await page.getByRole('link',{name:'Advanced workspace',exact:true}).click();await head('Command Deck');await check('Advanced')}
   const final=await page.request.get(base+'/api/state').then(r=>r.json());assert.equal(final.revision,snapshot.revision,'navigation must not mutate workspace');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-  await page.close();console.log('PASS',profile,'shared header/nav, route/detail/history, keyboard and pointer/touch, Settings/Capture, Manager and width bounds');
+  await page.close();console.log('PASS',profile,'shared header/nav, route/detail/history, keyboard and pointer/touch, Settings/Request Issue, Manager and width bounds');
  }
  await writeFile(path.join(out,'capture-manifest.json'),JSON.stringify({source,tree,runId:process.env.GITHUB_RUN_ID??null,attempt:process.env.GITHUB_RUN_ATTEMPT??null,profiles:profiles.map(([id,width,height])=>({id,width,height})),captures},null,2)+'\n');
 }finally{if(browser)await browser.close();if(child.exitCode===null){child.kill('SIGTERM');await new Promise(r=>child.once('exit',r))}await rm(dir,{recursive:true,force:true})}

@@ -113,11 +113,11 @@ test("structured CAS and authenticated route scope: exact owner ingress, duplica
  const db=new LocalDatabase(":memory:"),legacy=base(),store=new SqlStore(db);db.seedLegacy(legacy);const w=createWorker({verify:async r=>r.headers.get("x-role")==="owner",reporter:async r=>r.headers.get("x-role")==="adapter"?grant:null});
  const req=(path,role,body)=>new Request("https://example.com"+path,{method:body?"POST":"GET",headers:{"x-role":role,...body?{"content-type":"application/json"}:{}},body:body?JSON.stringify(body):undefined});
  const go=(path,role,body)=>w.fetch(req(path,role,body),{DB:db});
- let input={revision:0,type:"intake.request",payload:{projectId:"atlas",channel:"voice",sourceId:"route-1",text:"Fictional route"}};
+ await store.migrate();const initialRevision=await store.currentRevision();let input={revision:initialRevision,type:"intake.request",payload:{projectId:"atlas",channel:"voice",sourceId:"route-1",text:"Fictional route"}};
  assert.equal((await go("/api/v2/actions","adapter",input)).status,403);
  assert.equal((await go("/api/v2/actions","owner",input)).status,200);
  assert.equal((await go("/api/v2/actions","owner",input)).status,409);
- input.revision=1;assert.equal((await go("/api/v2/actions","owner",input)).status,200);assert.equal(await store.currentRevision(),1);
+ input.revision=initialRevision+1;assert.equal((await go("/api/v2/actions","owner",input)).status,200);assert.equal(await store.currentRevision(),initialRevision+1);
  let s=await store.readSnapshot(),i=s.issues[0];
  assert.equal((await go("/api/v2/records?kind=issues","adapter")).status,403);
  assert.equal((await (await go("/api/v2/records?kind=issues","owner")).json()).records[0].id,i.id);

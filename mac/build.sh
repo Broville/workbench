@@ -20,8 +20,7 @@ if [[ -f ../web/assets/workbench-icon.png ]]; then
   done
   iconutil -c icns build/Workbench.iconset -o build/Workbench.app/Contents/Resources/Workbench.icns
 fi
-cp ../web/assets/workshop-send.png build/Workbench.app/Contents/Resources/
-for n in command-deck projects issues review workshops activity; do
+for n in command-deck projects issues review activity; do
   cp "../web/assets/nav-${n}.png" build/Workbench.app/Contents/Resources/
 done
 for n in save edit archive restore request-issue delete notes download paperclip; do

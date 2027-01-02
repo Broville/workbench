@@ -1,32 +1,33 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import {emptyState,applyAction} from '../core/state.mjs';import {applyReport} from '../core/report.mjs';import {SqlStore,actionSelectors,reportSelectors} from '../server/store.mjs';import {LocalDatabase} from '../server/local-store.mjs';import {presentState} from '../core/status.mjs';
-const now='2026-01-01T00:00:00Z',grant={id:'fictional-scope-agent',label:'Fictional Agent',projects:['a'],workstreams:[],types:['workshop.observe','workshop.claim','workshop.reply','workshop.generation_claim','workshop.generated']};
+import {emptyState,applyAction} from '../core/state.mjs';import {SqlStore,actionSelectors} from '../server/store.mjs';import {LocalDatabase} from '../server/local-store.mjs';import {guardedAction} from '../core/action-preconditions.mjs';
+const now='2026-01-01T00:00:00Z';
 const project=id=>({id,name:'Fictional '+id,identity:{provider:'github',externalId:id==='a'?'100':'200'},sourceUrl:'https://github.com/example/'+id,queueControl:{revision:0,autoImplementation:true,autoOrder:true,activeIssueId:null}});
-const body='## Goal\nUse the agreed blue layout only.\n\n## Acceptance Criteria\n- [ ] Verify the agreed blue layout.';
-test('full attributed natural conversation, scoped real agent workflow, rejected alternative, exact snapshot, dedup and ordinary owner draft gate',async()=>{
- const db=new LocalDatabase(':memory:'),store=new SqlStore(db);db.seedLegacy({...emptyState(),projects:[project('a'),project('b')]});await store.migrate();let serial=0;
- const read=()=>store.readSnapshot(),session=async()=>((await read()).workshopSessions||[]).find(w=>w.id==='natural');const act=async(type,payload)=>{const a={type,payload},before=await store.readMutation(actionSelectors(a)),next=applyAction(before,{...a,revision:before.revision},{now});if(next!==before)assert.ok(await store.commit(before,next));return read()};
- const report=async(type,fields={},g=grant)=>{const p={type,projectId:'a',sessionId:'natural',reportId:'report-'+ ++serial,observedAt:now,...fields},before=await store.readMutation(reportSelectors(p,g)),result=await applyReport(before,p,g,{now});if(result.state!==before)assert.ok(await store.commit(before,result.state));return result.receipt};
- const owner=async(id,text,revisesIssueId)=>act('workshop.message',{projectId:'a',sessionId:'natural',expectedRevision:(await session()).revision,messageId:id,text,artifactIds:[],...revisesIssueId?{revisesIssueId}:{}});
- const reply=async(id,text)=>{const claimId='claim-'+id;await report('workshop.claim',{expectedRevision:(await session()).revision,claimId});await report('workshop.reply',{expectedRevision:(await session()).revision,claimId,messageId:id,text,artifactIds:[]})};
- const generate=async(id)=>{await act('workshop.generate',{projectId:'a',sessionId:'natural',expectedRevision:(await session()).revision,generationId:id,scope:'conversation'});const g=(await session()).generation;await report('workshop.generation_claim',{expectedRevision:(await session()).revision,generationId:id,claimId:'generation-'+id});return g};
- const publish=async(g,proposals,clarification)=>report('workshop.generated',{expectedRevision:(await session()).revision,generationId:g.id,claimId:'generation-'+g.id,snapshotSequence:g.snapshotSequence,proposals,...clarification?{clarification}:{}});
+test('retained attributed owner agreement refines into one gated draft; exploratory alternative/agent message/foreign source cannot become new provider work',async()=>{
+ let seed={...emptyState(),projects:[project('a'),project('b')]};
+ seed.workshopMessages=[{id:'natural:explore',projectId:'a',sessionId:'natural',role:'owner',text:'Should we use blue or green?',sequence:1},{id:'natural:compare',projectId:'a',sessionId:'natural',role:'agent',text:'Blue is clearer; green remains exploratory.',sequence:2},{id:'natural:choose',projectId:'a',sessionId:'natural',role:'owner',text:'Use blue only. Reject green.',sequence:3},{id:'natural:confirm',projectId:'a',sessionId:'natural',role:'agent',text:'Agreed blue only.',sequence:4},{id:'other:owner',projectId:'b',sessionId:'other',role:'owner',text:'Unrelated separate project',sequence:1}];
+ const scope={projectId:'a',channel:'workshop',sourceId:'natural:choose',text:'Use blue only. Reject green.'};
+ // Produce the already retained pre-upgrade agreement, before current owner
+ // action guards were installed. No current Workshop endpoint is invoked.
+ seed=applyAction(seed,{type:'intake.agree',revision:seed.revision,payload:scope},{now});
+ const db=new LocalDatabase(':memory:'),store=new SqlStore(db);db.seedLegacy({...emptyState(),projects:[project('a'),project('b')]});await store.migrate();const baseline=await store.readSnapshot();assert.ok(await store.commit(baseline,{...baseline,...seed,revision:baseline.revision+1}));
  try{
-  await act('workshop.create',{projectId:'a',sessionId:'natural',title:'Fictional natural discussion'});await act('workshop.create',{projectId:'b',sessionId:'other',title:'Another project'});
-  await act('workshop.message',{projectId:'b',sessionId:'other',expectedRevision:1,messageId:'other-owner',text:'Unrelated separate project',agreed:true});
-  await owner('explore','Should we use blue or green?');await reply('agent-compare','Blue is clearer; green remains an exploratory alternative.');await owner('choose','Let us use blue only. Reject green.');await reply('agent-confirm','Agreed. Blue only; no green change.');
-  const before=await read(),messages=before.workshopMessages.filter(m=>m.sessionId==='natural');assert.deepEqual(messages.map(m=>m.role),['owner','agent','owner','agent']);assert.equal(messages[0].agreed,undefined);assert.equal(presentState(before,now).workshopSessions.find(w=>w.id==='natural').newDiscussion>0,true);
-  const g=await generate('one');assert.deepEqual(g.sourceMessageIds,messages.map(m=>m.id));assert.equal(g.scope,'conversation');assert.equal(g.snapshotSequence,4);
-  const proposal={title:'Use Blue Layout',body,decisionIds:['natural:choose'],sourceMessageIds:['natural:agent-compare','natural:choose','natural:agent-confirm'],decisionEvidence:'Owner explicitly rejected green and agent confirmed blue only.'};
-  await assert.rejects(publish(g,[{...proposal,sourceMessageIds:['natural:choose','other:other-owner']}]),/snapshot|source|attributed/i);
-  await assert.rejects(publish(g,[{...proposal,sourceMessageIds:['natural:choose']}]),/attributed|agent/i);
-  await assert.rejects(publish(g,[{...proposal,decisionIds:['natural:agent-confirm']}]),/owner|decision/i);
-  const r=await publish(g,[proposal]);assert.equal(r.approval,false);assert.equal(r.createPermit,false);const after=await read();assert.equal(after.issues.length,1);const issue=after.issues[0];assert.equal(issue.status,'duplicate_pending');assert.equal(issue.external,undefined);assert.equal(after.projects[0].queueControl.activeIssueId,null);assert.deepEqual(issue.workshop.sourceMessageIds,proposal.sourceMessageIds);assert.equal(issue.workshop.decisionEvidence,proposal.decisionEvidence);assert.match(issue.body,/Agent Interpretation.*Pending Owner Review/i);assert.ok(!issue.body.includes('other:other-owner'));
-  await assert.rejects(act('workshop.generate',{projectId:'a',sessionId:'natural',expectedRevision:(await session()).revision,generationId:'duplicate',scope:'conversation'}),/new|snapshot/i);
-  await owner('unclear','Maybe a green option later; not a decision.');await reply('agent-unclear','No agreement reached; clarify if you want a change.');const unresolved=await generate('two');await assert.rejects(publish(unresolved,[]),/clarification/i);await publish(unresolved,[],'No new agreement; green remains unresolved.');assert.equal((await read()).issues.length,1);
-  await owner('change','Revise the existing blue layout draft to increase contrast.',issue.id);await reply('agent-change','Agreed; retain blue and increase contrast.');const revision=await generate('three');await publish(revision,[{title:'Increase Blue Layout Contrast',body,decisionIds:['natural:change'],sourceMessageIds:['natural:choose','natural:change','natural:agent-change'],decisionEvidence:'Owner requested the linked earlier draft revision, agent confirmed.',revisesIssueId:issue.id,expectedDraftRevision:1}]);const final=await read();assert.equal(final.issues.length,1);assert.equal(final.issues[0].draftRevision,2);assert.equal(final.issues[0].status,'duplicate_pending');assert.equal(final.workstreams.length,0);assert.equal((await session()).generationHistory.length,3);assert.equal((await session()).generated.length,2);
+ const before=await store.readSnapshot();
+ for(const candidate of [{...scope,sourceId:'natural:explore',text:'Should we use blue or green?'},{...scope,sourceId:'natural:confirm',text:'Agreed blue only.'},{...scope,projectId:'b'},{...scope,sourceId:'other:owner',text:'Unrelated separate project'},{...scope,text:'Changed scope'}]){
+  await assert.rejects(guardedAction(before,{type:'intake.request',revision:before.revision,payload:candidate},{now}),/retired|exact retained|changed/i);
+ }
+ await assert.rejects(guardedAction(before,{type:'intake.agree',revision:before.revision,payload:scope},{now}),/retired/i);
+ const action={type:'intake.request',payload:scope},partial=await store.readMutation(actionSelectors(action)),result=await guardedAction(partial,{...action,revision:partial.revision},{now});assert.ok(await store.commit(partial,result));
+ const after=await store.readSnapshot();assert.equal(after.intakes.length,1);assert.equal(after.intakes[0].agreement.status,'refined');assert.equal(after.intakes[0].input.text,scope.text);
+ assert.equal(after.issues.length,1);const issue=after.issues[0];assert.equal(issue.status,'duplicate_pending');assert.equal(issue.external,undefined);assert.equal(issue.approval,undefined);assert.equal(after.projects[0].queueControl.activeIssueId,null);assert.deepEqual(after.workshopMessages,before.workshopMessages);
+ assert.ok(!issue.body.includes('Agreed blue only.'));assert.ok(!issue.body.includes('Unrelated separate project'));
+ const replay=await store.readMutation(actionSelectors(action));await assert.rejects(guardedAction(replay,{...action,revision:replay.revision},{now}),/retired/i);
+ assert.equal((await store.readSnapshot()).issues.length,1);
  }finally{db.close()}
 });
-test('web and native natural composer use no manual decision checkbox and explicitly request full conversation',()=>{
- const web=readFileSync(new URL('../web/app.js',import.meta.url),'utf8'),native=readFileSync(new URL('../mac/Sources/Workshop.swift',import.meta.url),'utf8');for(const s of [web,native]){assert.doesNotMatch(s,/This Message Records An Agreed Decision/);assert.match(s,/scope["']?\s*:\s*["']conversation["']/);assert.match(s,/newDiscussion/);assert.match(s,/Agreed Decision/);assert.match(s,/Private Attachments/);}
+test('web/native global issue request has no standalone conversation composer, still presents private intake and retained visual feedback',()=>{
+ const web=readFileSync(new URL('../web/app.js',import.meta.url),'utf8'),native=readFileSync(new URL('../mac/Sources/Issues.swift',import.meta.url),'utf8'),visual=readFileSync(new URL('../mac/Sources/Workshop.swift',import.meta.url),'utf8');
+ assert.doesNotMatch(web,/This Message Records An Agreed Decision|function workshopChat|workshop-composer|\/api\/workshop\/live/);
+ assert.match(web,/function requestIssueDialog/);assert.match(web,/intake\.request/);assert.match(web,/Historical Workshop/);
+ assert.match(native,/Request Issue/);assert.match(native,/intake\.request/);assert.match(native,/NativeAttachmentPicker/);
+ assert.match(visual,/VisualPreferenceDetail/);assert.match(visual,/review\.workshop_decide/);
 });

@@ -51,7 +51,7 @@ try{
   await page.locator("#detail-close").click();await page.locator('#detail-layer').waitFor({state:'hidden'});assert.equal(await page.locator('#detail-layer[open]').count(),0);await capture('manager-decision-return');
   await page.goto(base+"/#manager");await head('Manager’s Office');
   await page.getByRole("link",{name:"Advanced workspace",exact:true}).click();await head('Command Deck');await capture('advanced-return');
-  for(const [route,heading] of [['projects','Projects'],['issues','Issue Library'],['reviews','Review Studio'],['workshops','Workshop'],['activity','Activity']]){await page.goto(base+'/#'+route);await head(heading);await capture('advanced-'+route)}
+  for(const [route,heading] of [['projects','Projects'],['issues','Issue Library'],['reviews','Review Studio'],['activity','Activity']]){await page.goto(base+'/#'+route);await head(heading);await capture('advanced-'+route)}
   await page.locator('#settings-mobile').click();await page.locator('#detail-layer[open]').waitFor();await capture('advanced-settings');await page.locator('#detail-close').click();await page.locator('#detail-layer').waitFor({state:'hidden'});
   // Test-only network and time fixtures: same actual application and existing
   // synthetic snapshot, no production state or claim of a real outage.

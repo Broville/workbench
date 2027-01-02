@@ -1,3 +1,4 @@
+import {requireAgentNoteScope,validNoteScope,sameNoteScope} from "../core/agent-notes.mjs";
 import {skillVersionSignal} from "../core/skill-version.mjs";
 // Versioned, resource-scoped machine interface. No owner action passthrough.
 import {APIError,applyAction} from '../core/state.mjs';
@@ -12,7 +13,7 @@ const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).
 const validId=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(x);
 const json=(v,status=200,extra={})=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra}});
 const mapping={issues:['issues'],workstreams:['workstreams'],reviews:['reviews','pmReviews','questions'],notes:['captures'],attachments:['artifactBindings'],activity:['events']};
-const fields={projects:['id','name','description','status','identity','sourceUrl','updatedAt'],issues:['id','projectId','title','body','status','draftRevision','queued','external','pm','createdAt','updatedAt','closedAt'],workstreams:['id','projectId','title','status','nextStep','evidenceUrl','updatedAt','reporterId'],reviews:['id','projectId','kind','title','description','status','revision','candidate','decision','options','createdAt','updatedAt'],pmReviews:['id','projectId','issueId','title','status','revision','candidate','decision','source','checks','createdAt'],questions:['id','projectId','title','status','scope','resolution','createdAt'],captures:['id','projectId','text','channel','artifactIds','createdAt','updatedAt','noteRevision','noteStatus','reporterId','reporterLabel'],artifactBindings:['id','setId','scope','name','mime','size','sha256','width','height','verified','sealedAt'],events:['id','projectId','type','summary','createdAt','evidenceUrl','observedAt','reporterId','reporterLabel','entityId','status']};
+const fields={projects:['id','name','description','status','identity','sourceUrl','updatedAt'],issues:['id','projectId','title','body','status','draftRevision','queued','external','pm','createdAt','updatedAt','closedAt'],workstreams:['id','projectId','title','status','nextStep','evidenceUrl','updatedAt','reporterId'],reviews:['id','projectId','kind','title','description','status','revision','candidate','decision','options','createdAt','updatedAt'],pmReviews:['id','projectId','issueId','title','status','revision','candidate','decision','source','checks','createdAt'],questions:['id','projectId','title','status','scope','resolution','createdAt'],captures:['id','projectId','text','channel','artifactIds','createdAt','updatedAt','noteRevision','noteStatus','reporterId','reporterLabel','scope','noteArchivedAt','noteArchiveReason'],artifactBindings:['id','setId','scope','name','mime','size','sha256','width','height','verified','sealedAt'],events:['id','projectId','type','summary','createdAt','evidenceUrl','observedAt','reporterId','reporterLabel','entityId','status']};
 const projectFields=p=>projected('projects',p);
 function projected(kind,r){return Object.fromEntries(fields[kind].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]))}
 const scope=(grant,required)=>{if(!grant.scopes.includes(required))fail('Resource or action outside credential scope',403)};
@@ -46,18 +47,42 @@ async function readScopedRows(db,store,projectId,kinds,url,context,revision){
 async function projectState(store,id){return store.readMutation([['projects',id]])}
 async function noteWrite(request,db,store,g,p,at){
  scope(g,'notes:write');const input=await decodeRestJSON(request),key=validKey(request);
- if(!exact(input,['text','artifactIds'])||typeof input.text!=='string'||input.text.length>4000||!input.text.trim()&&!input.artifactIds?.length||input.artifactIds!==undefined&&(!Array.isArray(input.artifactIds)||input.artifactIds.length>12||input.artifactIds.some(x=>!validId(x))))fail('Invalid note');
- const sourceId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,key])),bodyDigest=await tokenDigest(JSON.stringify([input.text,input.artifactIds??[]]));
+ if(g.preset!=='full_agent')fail('Full Agent Access required for exact agent notes',403);
+ if(!exact(input,['text','artifactIds','scope'])||!validNoteScope(input.scope)||typeof input.text!=='string'||input.text.length>4000||!input.text.trim()&&!input.artifactIds?.length||input.artifactIds!==undefined&&(!Array.isArray(input.artifactIds)||input.artifactIds.length>12||input.artifactIds.some(x=>!validId(x))))fail('Invalid note');
+ const sourceId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,key])),bodyDigest=await tokenDigest(JSON.stringify([input.text,input.artifactIds??[],input.scope]));
  const action={type:'capture.create',payload:{projectId:p.id,sourceId,channel:'workbench',text:input.text,artifactIds:input.artifactIds??[]}};
- const before=await store.readMutation(actionSelectors(action)),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project)||projectBinding(project)!==projectBinding(p))fail('Project binding changed',403);
+ const before=await store.readMutation([...actionSelectors(action),["projectPipeline",p.id],["projectNotes",p.id]]),project=before.projects.find(x=>x.id===p.id);if(!project||!projectAllowed(g,project)||projectBinding(project)!==projectBinding(p))fail('Project binding changed',403);
  const prior=before.captures.find(x=>x.id==='note:'+sourceId);
- if(prior){if(prior.reporterId!==g.principalId||prior.restDigest!==bodyDigest||prior.noteStatus==='deleted')fail('Idempotency key reused with changed note or deleted result',409);return {value:{revision:before.revision,note:projected('captures',prior)},status:200}}
+ if(prior){if(prior.reporterId!==g.principalId||prior.restDigest!==bodyDigest||prior.noteStatus==='deleted'||!sameNoteScope(prior.scope,input.scope))fail('Idempotency key reused with changed note or unavailable result',409);if(prior.noteStatus!=='active')return {value:{revision:before.revision,note:{id:prior.id,noteStatus:prior.noteStatus,scope:prior.scope}},status:200};requireAgentNoteScope(before,project,input.scope,g.principalId,at);return {value:{revision:before.revision,note:projected('captures',prior)},status:200}}
+ const noteScope=requireAgentNoteScope(before,project,input.scope,g.principalId,at);
+ if(before.captures.filter(n=>n.projectId===p.id&&n.noteStatus==='active'&&sameNoteScope(n.scope,noteScope)).length>=64)fail('Active scoped note limit reached',409);
  if(matchRevision(request)!==before.revision)fail('Workspace changed',409);
  for(const aid of input.artifactIds??[]){const a=before.artifactBindings?.find(x=>x.id===aid);if(!a||a.scope.projectId!==p.id||a.scope.kind!=='capture'||a.scope.sourceId!==sourceId)fail('Attachment outside exact REST note source',403)}
- const next=applyAction(before,{...action,revision:before.revision}),note=next.captures.find(x=>x.id==='note:'+sourceId);note.reporterId=g.principalId;note.reporterLabel=g.reporterLabel;note.restDigest=bodyDigest;note.channel='api';
- const event=next.events.at(-1);event.reporterId=g.principalId;event.reporterLabel=g.reporterLabel;event.type='api.note.create';event.summary='API account saved a note';
+ const next=applyAction(before,{...action,revision:before.revision}),note=next.captures.find(x=>x.id==='note:'+sourceId);note.reporterId=g.principalId;note.reporterLabel=g.reporterLabel;note.restDigest=bodyDigest;note.channel='api';note.scope=noteScope;
+ const event=next.events.at(-1);event.reporterId=g.principalId;event.reporterLabel=g.reporterLabel;event.type='api.note.create';event.summary='API account saved an exact issue or batch note';event.noteScope=noteScope;
  if(!await store.commit(before,next,{apiGrant:guardFor(g,project,nowISO())}))fail('Workspace or credential changed; retry same key',409);
  return {value:{revision:next.revision,note:projected('captures',note)},status:201};
+}
+async function noteRead(request,db,store,g,p,at){
+ scope(g,'notes:read');const url=new URL(request.url),q=url.searchParams;
+ if([...q.keys()].some(k=>!['limit','cursor','issueId','externalId','batchId','members','history'].includes(k))||new Set(q.keys()).size!==[...q.keys()].length)fail('Unsupported note query');
+ const history=q.get('history')==='1';if(q.has('history')&&!history)fail('Invalid history selection');
+ let requested;if(q.has('issueId')&&!q.has('batchId')&&!q.has('members'))requested={kind:'issue',issueId:q.get('issueId'),externalId:q.get('externalId')};
+ else if(q.has('batchId')&&!q.has('issueId')&&!q.has('externalId')){let members;try{members=JSON.parse(q.get('members'))}catch{fail('Exact batch members required')}requested={kind:'batch',batchId:q.get('batchId'),members};}
+ if(!validNoteScope(requested))fail('Exact note scope is required');
+ const state=await store.readMutation([['projects',p.id],['projectPipeline',p.id]]),project=state.projects.find(x=>x.id===p.id);
+ if(!project||projectBinding(project)!==projectBinding(p))fail('Note project binding changed',403);
+ if(!history&&g.preset!=='full_agent')fail('Active notes require the exact agent worker',403);
+ requested=requireAgentNoteScope(state,project,requested,g.principalId,at,{historical:history});
+ const page=new URL(url);for(const k of ['issueId','externalId','batchId','members','history'])page.searchParams.delete(k);
+ const context=g.id+':'+p.id+':notes:'+await tokenDigest(JSON.stringify([requested,history]));const {limit,after}=pagination(page,context,state.revision);
+ // Match exact scope and reporter before decoding any note bytes. An explicit
+ // historical audit is still project/issue/batch scoped, never a routine list.
+ const sqlScope=requested.kind==='issue'?"json_extract(record,'$.scope.kind')='issue' AND json_extract(record,'$.scope.issueId')=? AND json_extract(record,'$.scope.externalId')=?":"json_extract(record,'$.scope.kind')='batch' AND json_extract(record,'$.scope.batchId')=? AND json_extract(record,'$.scope.members')=?";
+ const bindings=requested.kind==='issue'?[requested.issueId,requested.externalId]:[requested.batchId,JSON.stringify(requested.members)];
+ const [meta,rows]=await db.batch([stmt(db,'SELECT revision FROM workbench_meta WHERE id=1'),stmt(db,`SELECT kind,id,record FROM workbench_records WHERE kind='captures' AND json_extract(record,'$.projectId')=? AND ${sqlScope} AND json_extract(record,'$.noteStatus')=? AND ( ?=1 OR json_extract(record,'$.reporterId')=? ) AND (? IS NULL OR id>?) ORDER BY id LIMIT ?`,p.id,...bindings,history?'archived':'active',history?1:0,g.principalId,after?.[3]??null,after?.[3]??'',limit+1)]);
+ if(meta.results[0]?.revision!==state.revision)fail('Workspace changed; retry',409);
+ return paginate(rows.results.map(x=>({kind:x.kind,record:JSON.parse(x.record)})),page,context,state.revision);
 }
 async function reportWrite(request,db,store,g,p,at){
  scope(g,'reports:write');const input=await decodeRestJSON(request),key=validKey(request);
@@ -77,16 +102,18 @@ async function reportWrite(request,db,store,g,p,at){
 async function attachmentWrite(request,db,g,p,op,at){
  scope(g,'attachments:write');const input=await decodeRestJSON(request);const guard=guardFor(g,p,at),a=new AttachmentStore(db,{apiGrant:guard});
  const prefix='rest:'+g.id+':';
- const evidenceKinds=['request','review','pm_showcase','guide_capture','issue_draft','capture','workshop_message'];
+ const evidenceKinds=['request','review','pm_showcase','guide_capture','issue_draft','capture'];
  if(op==='prepare'){
   if(g.preset==='full_agent'&&input?.scope!==undefined){
+   if(input.scope?.kind==='capture')fail('Use the exact issue-scoped noteKey and noteScope attachment path',403);
    if(!exact(input,['scope','key','files','intakeKey'])||!validId(input.key)||!Array.isArray(input.files)||!exact(input.scope,['projectId','kind','sourceId'])||input.scope.projectId!==p.id||!evidenceKinds.includes(input.scope.kind))fail('Exact scoped evidence manifest required');
    let scope=input.scope;
    if(scope.kind==='request'){if(!validId(input.intakeKey)||input.intakeKey.length>100||scope.sourceId!==undefined)fail('Exact intake key required for request evidence');scope={...scope,sourceId:await restIntakeSourceId(g,p,input.intakeKey)}}
    else if(input.intakeKey!==undefined||!validId(scope.sourceId))fail('Exact attachment source required');
    return a.prepare({key:prefix+await tokenDigest(JSON.stringify([p.id,input.key])),scope,files:input.files});
   }
-  if(!exact(input,['noteKey','files'])||!validId(input.noteKey)||input.noteKey.length>100||!Array.isArray(input.files))fail('Exact note key and file manifests required');
+  if(g.preset!=='full_agent'||!exact(input,['noteKey','noteScope','files'])||!validNoteScope(input.noteScope)||!validId(input.noteKey)||input.noteKey.length>100||!Array.isArray(input.files))fail('Exact note key, scope and file manifests required');
+  const state=await new SqlStore(db).readMutation([['projects',p.id],['projectPipeline',p.id]]);requireAgentNoteScope(state,state.projects.find(x=>x.id===p.id),input.noteScope,g.principalId,at);
   const sourceId='rest:'+await tokenDigest(JSON.stringify([g.principalId,p.id,input.noteKey]));
   const key=prefix+await tokenDigest(JSON.stringify([p.id,input.noteKey]));
   const result=await a.prepare({key,scope:{projectId:p.id,kind:'capture',sourceId},files:input.files});return result;
@@ -131,6 +158,7 @@ export async function restResource(request,db,{enabled,store=new SqlStore(db),no
   }
   if(segments.length===2&&request.method==='GET'){scope(g,'projects:read');if(url.search)fail('Unsupported query');action='projects.get';if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json({revision:state.revision,project:projectFields(p)})}
   if(segments.length===3&&request.method==='GET'&&['queues','settings'].includes(resource)){scope(g,resource+':read');if(url.search)fail('Unsupported query');action=resource+'.get';const q=p.queueControl??{};const value=resource==='queues'?{activeIssueId:q.activeIssueId??null,activeBatch:q.activeBatch??null,revision:q.revision??0,autoImplementation:q.autoImplementation===true,autoOrder:q.autoOrder===true,autoBatch:q.autoBatch!==false}:{ciPolicy:p.ciPolicy??null,automation:{autoImplementation:q.autoImplementation===true,autoOrder:q.autoOrder===true,autoBatch:q.autoBatch!==false}};if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json({revision:state.revision,[resource]:value})}
+  if(segments.length===3&&request.method==='GET'&&resource==='notes'){action='notes.list';const result=await noteRead(request,db,store,g,p,at);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result)}
   if(segments.length===3&&request.method==='GET'&&mapping[resource]){scope(g,resource+':read');action=resource+'.list';const r=await readScopedRows(db,store,id,mapping[resource],url,g.id+':'+id+':'+resource,state.revision);if(r.revision!==state.revision)fail('Workspace changed; retry',409);const value=paginate(r.rows,url,g.id+':'+id+':'+resource,r.revision);if(!await currentCredential(db,g,now()))fail('Credential no longer active',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(value)}
   if(segments.length===5&&resource==='attachments'&&segments[3]==='files'&&request.method==='GET'){scope(g,'attachments:read');if(url.search)fail('Unsupported query');action='attachments.read';const row=await stmt(db,"SELECT record FROM workbench_attachment_records WHERE kind='artifactBindings' AND id=? AND json_extract(record,'$.scope.projectId')=?",segments[4],id).first();if(!row)fail('Attachment outside project scope',403);const file=await new AttachmentStore(db).readArtifact(segments[4]);if(file.meta.scope.projectId!==id||!await currentCredential(db,g,now()))fail('Attachment or credential scope changed',403);await restAudit(db,g.actorId,g.id,action,'allowed',at);return attachmentResponse(file.meta,file.bytes,true)}
   if(segments.length===4&&resource==='attachments'&&request.method==='POST'){action='attachments.'+segments[3];const result=await attachmentWrite(request,db,g,p,segments[3],at);if(!await currentCredential(db,g,now()))fail('Credential changed',401);await restAudit(db,g.actorId,g.id,action,'allowed',at);return json(result)}

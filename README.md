@@ -35,7 +35,8 @@ For independently hosted remote access, follow the [Cloudflare Access / D1 Setup
 | Projects | Register stable source identities, inspect issue/PR/check links, and safely shelve or resume projects. |
 | Issue Library | Request work, revise draft issues, attach private evidence, adopt verified existing issues without recreating them, and manage compatible batches in the ordered queue. |
 | Review Studio | Review exact PM showcases, give actionable feedback, answer questions, and compare verified private visual options using stable short review references and immutable visual IDs. Grades are optional and independent of approval. |
-| Activity / Capture | Retain attributed records and evidence links, or save notes, text or private images from the global Capture control. |
+| Activity | Retain attributed historical records, decisions and evidence links. |
+| Request Issue | Use the global plus to create an immutable intake and reviewable issue draft; no provider issue is created before approval. |
 | Development Field Guides | Navigate current and historical screen evidence, orientations, pages and stable references. |
 
 There are **two routine approval gates**:

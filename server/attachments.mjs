@@ -105,7 +105,7 @@ export async function attachmentRoute(store,url,method,read){
  const path=url.pathname,root="/api/attachments";
  const json=obj=>new Response(JSON.stringify(obj),{headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
  const op=path.slice(root.length+1);
- if(method==="POST"&&["prepare","chunk","finish","seal","abandon"].includes(op)){if(url.search)fail("Unsupported attachment query");return json(await store[op](await read()))}
+ if(method==="POST"&&["prepare","chunk","finish","seal","abandon"].includes(op)){if(url.search)fail("Unsupported attachment query");const input=await read();if(op==="prepare"&&["capture","workshop_message"].includes(input?.scope?.kind))fail("Owner Capture and Workshop attachments are retired; use Request Issue or exact agent note evidence",410);return json(await store[op](input))}
  if(method==="GET"&&/^sets\/[a-zA-Z0-9._:-]+$/.test(op)&&!url.search)return json(await store.status(op.slice(5)));
  if(method==="GET"&&/^files\/[a-zA-Z0-9._:-]+$/.test(op)&&(!url.search||url.search==="?download=1")){const f=await store.readArtifact(op.slice(6));return attachmentResponse(f.meta,f.bytes,url.search==="?download=1")}
  fail("Attachment route not found",404)

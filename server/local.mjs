@@ -17,7 +17,7 @@ import {actionSelectors} from "./store.mjs";
 import {AttachmentStore,attachmentRoute} from "./attachments.mjs";
 import {guardedAction,actionGuards} from "../core/action-preconditions.mjs";
 import {presentState} from "../core/status.mjs";
-import {workshopLiveRoute,requireWorkshopMode,workshopProviderProjection} from "../core/workshop-live.mjs";
+
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const args=process.argv.slice(2);
 const opt=(key,fallback)=>args.includes(key)?args[args.indexOf(key)+1]:fallback;
@@ -75,24 +75,19 @@ const endpoint=http.createServer(async(req,res)=>{
       return respond(res,401,{error:'Local sign-in required'});
     }
 
-    if(["/api/workshop/provider","/api/workshop/live","/api/workshop/live/cancel"].includes(u.pathname)){
-      if(req.method==="POST"&&origin!=="http://"+host)return respond(res,403,{error:"Same-origin owner Live request required"});
-      await verifyLegacy();const abort=new AbortController(),guardedStore={readMutation:async(...args)=>{await verifyLegacy();return store.readMutation(...args)},commit:async(...args)=>{await verifyLegacy();return store.commit(...args)}};
-      res.on("close",()=>{if(!res.writableEnded)abort.abort()});const r=await workshopLiveRoute({pathname:u.pathname,method:req.method,store:guardedStore,env:process.env,readBody:()=>readJSON(req),signal:abort.signal});
-      if(res.destroyed)return;res.writeHead(r.status,{...headers,...Object.fromEntries(r.headers)});const reader=r.body?.getReader();try{if(reader)for(;;){const chunk=await reader.read();if(chunk.done||res.destroyed)break;res.write(Buffer.from(chunk.value));}if(!res.destroyed)res.end();}finally{try{await reader?.cancel()}catch{}}return;
-    }
+    if(u.pathname.startsWith("/api/workshop/"))return respond(res,410,{error:"Standalone Workshop retired; historical records are retained"});
     if(u.pathname.startsWith("/api/attachments/")){await verifyLegacy();const r=await attachmentRoute(new AttachmentStore(store.db),u,req.method,()=>readJSON(req));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
     if(/^\/api\/guides\/[a-zA-Z0-9._:-]+$/.test(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.guideProject(u.pathname.slice(12),u.searchParams.get("archive")))}
-    if(u.pathname.startsWith("/api/review-history/")&&req.method==="GET"){await verifyLegacy();const view=await reviewIdentifiers(store.db,presentState(await store.readWorkspace()));return respond(res,200,reviewHistoryDetail(view,decodeURIComponent(u.pathname.slice(20))));}
+    if(u.pathname.startsWith("/api/review-history/")&&req.method==="GET"){await verifyLegacy();const view=await reviewIdentifiers(store.db,presentState(await store.readWorkspace(),new Date().toISOString(),{history:true}));return respond(res,200,reviewHistoryDetail(view,decodeURIComponent(u.pathname.slice(20))));}
     if(u.pathname==="/api/v3/workspace"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await workspaceView(store,u,{env:process.env,capabilities:{...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}}}));}
-    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=workshopProviderProjection({...presentState(snapshot),actionGuards:await actionGuards(snapshot),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env);return respond(res,200,await reviewIdentifiers(store.db,view));}
+    if(u.pathname==="/api/state"&&req.method==="GET"){await verifyLegacy();const snapshot=await store.readWorkspace(),view=({...presentState(snapshot),actionGuards:await actionGuards(snapshot),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}});return respond(res,200,await reviewIdentifiers(store.db,view));}
     if(u.pathname==="/api/v2/records"&&req.method==="GET"){await verifyLegacy();return respond(res,200,await store.page(u));}
     if(ownerReceiptPath(u.pathname)&&req.method==="GET"){await verifyLegacy();return respond(res,200,await lookupApprovalReceipt(store,u));}
     if(["/api/actions","/api/v2/actions","/api/v3/actions"].includes(u.pathname)&&req.method==="POST"){
-      const action=await readJSON(req),legacy=u.pathname==="/api/actions",compact=u.pathname==="/api/v3/actions";requireWorkshopMode(action,process.env);if(compact)validateCompactApproval(action);
+      const action=await readJSON(req),legacy=u.pathname==="/api/actions",compact=u.pathname==="/api/v3/actions";if(compact)validateCompactApproval(action);
       const next=chain.then(async()=>{await verifyLegacy();const before=legacy&&!/^(guide|adapter)\./.test(action.type)?await store.readWorkspace():await store.readMutation(actionSelectors(action));const update=await guardedAction(before,action);
-        let response=legacy?workshopProviderProjection({...presentState(update),actionGuards:await actionGuards(update),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env):{schemaVersion:2,revision:update.revision};
-        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=workshopProviderProjection({...presentState(full),actionGuards:await actionGuards(full),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}},process.env)};return legacy?await reviewIdentifiers(store.db,response):compact?await receiptForAction(update,action):response;});
+        let response=legacy?({...presentState(update),actionGuards:await actionGuards(update),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}}):{schemaVersion:2,revision:update.revision};
+        if(update.revision!==before.revision&&!await store.commit(before,update))throw new APIError("Conflict",409);if(legacy&&/^(guide|adapter)\./.test(action.type)){const full=await store.readWorkspace();response=({...presentState(full),actionGuards:await actionGuards(full),approvalReceiptVersion:3,...localAuth?{githubConnectionAvailable:true}:{},...restEnabled(process.env)&&localAuth?{restAccess:{enabled:true,provider:"local"}}:{}})};return legacy?await reviewIdentifiers(store.db,response):compact?await receiptForAction(update,action):response;});
       chain=next.catch(()=>{});return respond(res,200,await next);
     }
     if(u.pathname.startsWith("/api/"))return respond(res,404,{error:"Not found"});

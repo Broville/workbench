@@ -21,11 +21,11 @@ struct RootView:View {
     #endif
     @AppStorage("Workbench.accent") private var selectedAccent="violet"
     var detailPresented:Bool{m.detailPresented}
-    var captureControl:some View{
-        Button{m.openCapture()}label:{
+    var requestIssueControl:some View{
+        Button{m.openRequestIssue()}label:{
             Image(systemName:"plus").font(.system(size:24,weight:.heavy)).foregroundStyle(P.text).frame(width:44,height:44)
                 .background(P.card,in:RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).strokeBorder(P.stroke,lineWidth:1))
-        }.buttonStyle(.plain).accessibilityLabel("Capture").help("Capture").keyboardShortcut("n",modifiers:[.command,.shift])
+        }.buttonStyle(.plain).accessibilityLabel("Request Issue").help("Request Issue").disabled(!m.writable || !m.state.projects.contains{$0.identity != nil}).keyboardShortcut("n",modifiers:[.command,.shift])
     }
     var body:some View{
         ZStack{VStack(spacing:0){
@@ -53,9 +53,9 @@ struct RootView:View {
         }.onExitCommand{if m.detailPresented{m.closeDetail()}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(P.bg).foregroundStyle(P.text).environment(\.colorScheme,.dark)
         // The same top-right affordance stays available above detail layers;
         // the background copy is hidden, not a second navigation action.
-        .overlay(alignment:.topTrailing){if detailPresented{captureControl.padding(.trailing,17).padding(.top,6)}}
+        .overlay(alignment:.topTrailing){if detailPresented{requestIssueControl.padding(.trailing,17).padding(.top,6)}}
         .environment(\.openURL,OpenURLAction{url in if m.openInternalDetailURL(url){return .handled};return .systemAction})
-        .sheet(isPresented:$m.captureOpen){CapturePanel(m:m)}
+        .sheet(isPresented:$m.requestIssueOpen){IssueRequestSheet(m:m,projectId:m.requestIssueProjectID)}
         .sheet(isPresented:$m.settingsOpen){WorkbenchSettingsSheet(m:m)}
         .alert("Changes were not saved",isPresented:$m.showConflict){Button("Review current state",role:.cancel){}} message:{Text(m.message)}
         .onReceive(Timer.publish(every:8,on:.main,in:.common).autoconnect()){now in if managersOffice{managerClock=now;if now.timeIntervalSince(managerLastPoll)<60{return}};managerLastPoll=now;Task{await m.quietRefresh()}}
@@ -69,7 +69,7 @@ struct RootView:View {
             if m.fixture {Badge(value:"Generic fixture",tint:P.amber)}
             else {Badge(value:m.link == .connected ? "Connected":m.link == .connecting ? "Connecting":"Disconnected",tint:m.link == .connected ? P.green:P.amber)}
             if m.link == .failed {ButtonP(title:"Try Again",icon:"arrow.clockwise",disabled:m.busy || m.fixture){Task{await m.refresh()}}}
-            captureControl.opacity(detailPresented ? 0:1).accessibilityHidden(detailPresented)
+            requestIssueControl.opacity(detailPresented ? 0:1).accessibilityHidden(detailPresented)
 
         }.padding(.horizontal,17).frame(height:57).background(P.side).dividerLine()
     }
@@ -84,9 +84,7 @@ struct RootView:View {
         case .today:TodayDetail(m:m)
         case .projects:EmptyPanel(icon:"folder",title:"Choose A Project",detail:"Select a project to open its details and controls.")
         case .reviews:EmptyPanel(icon:"rectangle.on.rectangle",title:"Review Studio",detail:"Select a review to open its exact details and decisions.")
-        case .workshops:EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Workshop",detail:"Select a project conversation to open its transcript.")
         case .activity:EmptyPanel(icon:"waveform.path.ecg",title:"Activity",detail:"Select a history record or activity event to open its retained details.")
-        case .capture:TodayDetail(m:m)
         case .issues:if let p=m.state.projects.first(where:{$0.id==m.selected && $0.identity != nil}){IssueLibraryDetail(m:m,p:p).id(p.id)}else{EmptyPanel(icon:"list.bullet.rectangle",title:"No Registered Project",detail:"Register a project identity before requesting work.")}
         }
     }
@@ -121,14 +119,13 @@ struct RootView:View {
             if let i=m.state.issues?.first(where:{$0.id==id}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueLibraryDetail(m:m,p:p,focusedIssueId:id).id(id)}else{Text("Issue no longer available.").small()}
         case .history(let id):
             if let h=m.historicalReference(id){HistoricalReviewDetailView(m:m,entry:h).id(h.id)}else{Text("Historical record no longer available.").small()}
-        case .workshop(let id):
-            if let w=m.state.workshopSessions?.first(where:{$0.id==id}){WorkshopChatDetail(m:m,sessionId:w.id).id(w.id)}
-            else if let r=m.state.reviews.first(where:{$0.id==id && $0.mode=="workshop"}){WorkshopDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}
-            else{Text("Workshop no longer available.").small()}
+        case .historicalWorkshop(let id):
+            HistoricalConversationDetail(m:m,id:id)
         case .review(let id):
             if let i=m.state.issues?.first(where:{$0.id==id}),let p=m.state.projects.first(where:{$0.id==i.projectId}){IssueDraftReviewDetail(m:m,p:p,i:i).id(i.id+":"+String(i.draftRevision)+":"+i.status)}
             else if let r=m.state.pmReviews?.first(where:{$0.id==id}){PMReviewDetail(m:m,r:r).id(r.id+":"+r.status)}
             else if let q=m.state.questions?.first(where:{$0.id==id}){QuestionDetail(m:m,q:q).id(q.id+":"+q.status)}
+            else if let r=m.state.reviews.first(where:{$0.id==id && $0.mode=="workshop"}){VisualPreferenceDetail(m:m,r:r).id(r.id+":"+String(r.draftRevision ?? 0)+":"+String(r.ratingRevision ?? 0)+":"+r.status)}
             else if let r=m.state.reviews.first(where:{$0.id==id}){ReviewDetail(m:m,r:r).id(r.id)}
             else{Text("Review no longer available.").small()}
         case .milestone(let id):
@@ -161,7 +158,6 @@ struct MiddlePane:View{
     @State private var showProject=false
     @FocusState private var focusedProject:String?
     @FocusState private var reviewSearchFocused:Bool
-    @State private var showWorkshop=false
     @State private var reviewSearch=""
     func matchesReview(_ title:String,_ id:String?)->Bool{let q=reviewSearch.trimmingCharacters(in:.whitespacesAndNewlines);return q.isEmpty || title.localizedCaseInsensitiveContains(q) || id?.localizedCaseInsensitiveContains(q)==true}
     var body:some View{
@@ -171,7 +167,6 @@ struct MiddlePane:View{
                     if m.section == .projects{ButtonP(title:"New",icon:"plus",disabled:!m.writable){showProject=true}}
                 }
                 if m.section == .reviews{TextField("Find Review By ID Or Title",text:$reviewSearch).focused($reviewSearchFocused)}
-                if m.section == .workshops{ButtonP(title:"New Workshop",icon:"plus",disabled:!m.writable || !m.state.projects.contains(where:{$0.identity != nil})){showWorkshop=true}}
             }.padding(14)
             Rectangle().fill(P.stroke).frame(height:1)
             if m.section == .activity{ActivityControls(m:m).padding(.horizontal,12).padding(.vertical,10);Rectangle().fill(P.stroke).frame(height:1)}
@@ -188,17 +183,11 @@ struct MiddlePane:View{
                     case .reviews:
                         LabelCaps(value:"Needs Review · "+String(m.reviewAttention.count))
                         ForEach(m.reviewAttention.filter{matchesReview($0.title,$0.displayId)}){a in Button{m.selected=a.targetId;m.openAttention(a)}label:{VStack(alignment:.leading,spacing:5){Text(a.title).small();Text(a.gate+" · "+m.projectName(a.projectId)).caption();Text(a.actionLabel).font(.system(size:11,weight:.semibold)).foregroundStyle(P.accentText)}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(m.selected==a.targetId ? P.accent.opacity(0.12):P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).focused($focusedProject,equals:a.targetId).accessibilityLabel(a.actionLabel+": "+a.title)}
-                    case .workshops:
-                        ForEach(m.workshopRows){w in
-                            row(w.title,m.projectName(w.projectId),w.status,w.id)
-                                .accessibilityValue(m.projectName(w.projectId)+" · "+w.status)
-                        }
                     case .activity:
                         LabelCaps(value:"Review History · "+String(m.reviewHistoryEntries.count))
                         ForEach(m.reviewHistoryEntries){h in Button{m.selectHistory(h.id)}label:{VStack(alignment:.leading,spacing:5){Text(h.title).small();Text(m.projectName(h.projectId)+" · "+h.kindLabel+" · Revision "+String(h.revision)).caption();if let code=h.displayId{Text(code).caption()};Text(h.outcome).caption()}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(P.card,in:RoundedRectangle(cornerRadius:7))}.buttonStyle(.plain).focused($focusedProject,equals:h.id).accessibilityLabel("Open Historical Review: "+h.title)}
                         LabelCaps(value:"Activity History")
                         ForEach(m.activityMilestones){g in MilestoneRow(m:m,group:g)}
-                    case .capture:EmptyView() // legacy alias opens the global sheet
                     }
                 }.padding(11)
             }
@@ -210,13 +199,13 @@ struct MiddlePane:View{
                 if let next=visible.first(where:{$0.targetId==returned.recordID}) ?? visible.first{focusedProject=next.targetId}
                 else{reviewSearchFocused=true}
             }else{focusedProject=returned.recordID}
-        }.sheet(isPresented:$showProject){ProjectCreate(m:m)}.sheet(isPresented:$showWorkshop){WorkshopSessionCreate(m:m)}
+        }.sheet(isPresented:$showProject){ProjectCreate(m:m)}
     }
     func metric(_ title:String,_ n:Int,_ icon:String,_ color:Color,focus:String,action:@escaping()->Void)->some View{
         Button(action:action){HStack{Image(systemName:icon).foregroundStyle(color);Text(title).font(.system(size:12));Spacer();Text("\(n)").font(.system(size:17,weight:.semibold,design:.monospaced)).foregroundStyle(color)}.padding(12).background(P.card,in:RoundedRectangle(cornerRadius:6))}.buttonStyle(.plain).focused($focusedProject,equals:focus)
     }
     func row(_ title:String,_ sub:String,_ status:String?,_ id:String)->some View{
-        Button{m.selected=id;if m.section == .projects{m.selectProject(id)}else if m.section == .reviews{m.selectReview(id)}else if m.section == .workshops{m.selectWorkshop(id)}}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).focused($focusedProject,equals:id).accessibilityLabel(title)
+        Button{m.selected=id;if m.section == .projects{m.selectProject(id)}else if m.section == .reviews{m.selectReview(id)}}label:{VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:13,weight:.semibold)).lineLimit(2);Text(sub).small().lineLimit(2);if let status{Badge(value:status)}}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(m.selected==id ? P.accent.opacity(0.10):P.card,in:RoundedRectangle(cornerRadius:7)).overlay(RoundedRectangle(cornerRadius:7).strokeBorder(m.selected==id ? P.accent:P.stroke,lineWidth:1))}.buttonStyle(.plain).focused($focusedProject,equals:id).accessibilityLabel(title)
     }
 }
 struct TodayDetail:View {
@@ -378,10 +367,10 @@ struct ProjectDetail:View{
             Text("Reviews").font(.system(size:18,weight:.semibold))
             ForEach((m.state.pmReviews ?? []).filter{$0.projectId==p.id}){r in Card{HStack{Text("PM Testing · "+r.title).small();Spacer();ButtonP(title:"Showcase"){m.selectReview(r.id)}.restoreDetailFocus(m,r.id)}}}
             ForEach((m.state.questions ?? []).filter{$0.projectId==p.id}){q in Card{HStack{Text("Question · "+q.title).small();Spacer();ButtonP(title:"Response"){m.selectReview(q.id)}.restoreDetailFocus(m,q.id)}}}
-            ForEach(m.state.reviews.filter{$0.projectId==p.id && $0.mode != "workshop"}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}.restoreDetailFocus(m,r.id)}}}
+            ForEach(m.state.reviews.filter{$0.projectId==p.id}){r in Card{HStack{Text(r.title).font(.system(size:14,weight:.semibold));Spacer();Badge(value:r.status);ButtonP(title:"Review"){m.selectReview(r.id)}.restoreDetailFocus(m,r.id)}}}
             Text("Workstream reports and worker leases are attributed evidence, not independent verification.").caption()
         }.padding(24)
-    }.confirmationDialog("Move Field Guide Link?",isPresented:$guideMigration,titleVisibility:.visible){if let g=p.guideAccess?.migration{Button("Move Guide Link"){Task{_ = await m.write("guide.rebind",["projectId":p.id,"expectedRevision":g.expectedRevision,"priorUrl":g.priorUrl,"url":g.url,"reportId":g.reportId,"confirm":true])}}};Button("Cancel",role:.cancel){}} message:{if let g=p.guideAccess?.migration{Text("Current: "+g.priorUrl+"\nVerified new: "+g.url+"\nFormer archive and evidence remain unchanged.")}}.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id,capture:nil)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
+    }.confirmationDialog("Move Field Guide Link?",isPresented:$guideMigration,titleVisibility:.visible){if let g=p.guideAccess?.migration{Button("Move Guide Link"){Task{_ = await m.write("guide.rebind",["projectId":p.id,"expectedRevision":g.expectedRevision,"priorUrl":g.priorUrl,"url":g.url,"reportId":g.reportId,"confirm":true])}}};Button("Cancel",role:.cancel){}} message:{if let g=p.guideAccess?.migration{Text("Current: "+g.priorUrl+"\nVerified new: "+g.url+"\nFormer archive and evidence remain unchanged.")}}.sheet(isPresented:$showGuide){FieldGuideSheet(m:m,p:p)}.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:p.id)}.sheet(isPresented:$editProject){ProjectCreate(m:m,project:p)}.sheet(item:$operation){op in ProjectControlSheet(m:m,p:p,op:op)}}
     var sourceCard:some View{Card{VStack(alignment:.leading,spacing:8){
         LabelCaps(value:"Objective");Text(p.objective).font(.system(size:16,weight:.semibold))
         if let identity=p.identity{Text(identity.provider+" · "+identity.externalId).small()}else{Text("Provider Identity Not Registered").caption()}
@@ -525,114 +514,6 @@ struct MilestoneDetail:View{
     func detail(_ title:String,_ value:String)->some View{VStack(alignment:.leading,spacing:5){Text(title).font(.system(size:12,weight:.semibold)).foregroundStyle(P.muted);Text(value).font(.system(size:15)).fixedSize(horizontal:false,vertical:true)}}
 }
 
-struct CapturePanel:View{
-    @ObservedObject var m:WorkbenchStore
-    var showArchive:Bool=false
-    @Environment(\.dismiss) private var dismiss
-    var body:some View{
-        VStack(spacing:0){
-            HStack{Text("Capture").font(.system(size:24,weight:.semibold));Spacer();ButtonP(title:"Close"){dismiss()}.keyboardShortcut(.cancelAction)}.padding(20)
-            Divider().overlay(P.stroke)
-            CaptureDetail(m:m,showArchive:showArchive)
-        }.frame(width:640).frame(minHeight:420,idealHeight:650,maxHeight:680).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)
-    }
-}
-struct CaptureDetail:View{
-    @ObservedObject var m:WorkbenchStore
-    @Environment(\.proofRender) var proof
-    @State var text=""
-    @State var project=""
-    @State var requestIssue=false
-    @State var sourceCapture:Capture?
-    @State var sourceAgreement:IntakeRecord?
-    @StateObject var attachments=NativeAttachmentDraft()
-    @State var sourceId=UUID().uuidString
-    @State private var archiveOpen=false
-    @State private var operation:NoteOperation?
-    init(m:WorkbenchStore,showArchive:Bool=false){self.m=m;_archiveOpen=State(initialValue:showArchive)}
-    var entries:[Capture]{m.state.captures.filter{$0.effectiveStatus==(archiveOpen ? "archived":"active")}.sorted{($0.updatedAt ?? $0.createdAt)>($1.updatedAt ?? $1.createdAt)}}
-    func referenced(_ note:Capture)->Bool{!(note.artifactIds ?? []).isEmpty || (m.state.intakes ?? []).contains{$0.source.channel=="capture" && $0.source.sourceId==note.id}}
-    func begin(_ note:Capture,mode:String){
-        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
-        operation=NoteOperation(note:note,mode:mode,guardToken:token)
-    }
-    func change(_ note:Capture,mode:String){
-        guard let token=m.guardFor("capture."+mode,["id":note.id]) else{m.message="Refresh this note before making changes.";return}
-        Task{_ = await m.write("capture."+mode,["id":note.id,"noteRevision":note.effectiveRevision],precondition:token)}
-    }
-    var body:some View{FlowScroll{
-        VStack(alignment:.leading,spacing:18){
-            HStack{Text("New Note").font(.headline);Spacer();NoteIconAction(title:"Request Issue",name:"request-issue",prominent:true,disabled:!m.writable || !m.state.projects.contains{$0.identity != nil}){sourceCapture=nil;sourceAgreement=nil;requestIssue=true}}
-            Card{
-                VStack(alignment:.leading,spacing:12){
-                    if proof{Text("What do you want to remember?").small().frame(maxWidth:.infinity,minHeight:100,alignment:.topLeading).padding(10).background(P.bg,in:RoundedRectangle(cornerRadius:6))}
-                    else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:105).padding(7).background(P.bg,in:RoundedRectangle(cornerRadius:6)).accessibilityLabel("Capture note")}
-                    NativeAttachmentPicker(m:m,draft:attachments,noteRaster:true)
-                    HStack{if proof{Text("Project: Unassigned").small()}else{Picker("Project",selection:$project){Text("Unassigned").tag("");ForEach(m.state.projects){p in Text(p.name).tag(p.id)}}};Spacer()
-                        NoteIconAction(title:"Save Note",name:"save",prominent:true,disabled:!m.writable || text.count>4000 || (text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachments.files.isEmpty)){
-                            Task{let scope=UploadScope(projectId:project.isEmpty ? "unassigned":project,kind:"capture",sourceId:sourceId);guard let files=await m.upload(attachments,scope:scope) else{return};if await m.write("capture.create",["text":text,"projectId":project.isEmpty ? NSNull():project as Any,"sourceId":sourceId,"channel":"workbench","artifactIds":files.map(\.id)]){text="";project="";sourceId=UUID().uuidString;attachments.resetAfterSave();archiveOpen=false}}
-                        }
-                    }
-                }
-            }
-            let agreements=(m.state.intakes ?? []).filter{$0.agreement?.status=="agreed"}
-            if !agreements.isEmpty{Text("Agreements").font(.headline);ForEach(agreements){a in Card{VStack(alignment:.leading,spacing:8){Text(a.input.text).textSelection(.enabled);Text(m.projectName(a.projectId)+" · "+a.source.channel).small();ButtonP(title:"Refine And Draft",disabled:!m.writable){sourceCapture=nil;sourceAgreement=a;requestIssue=true}}}}}
-            HStack{Text(archiveOpen ? "Archived Notes":"Notes").font(.system(size:20,weight:.semibold));Spacer();NoteIconAction(title:archiveOpen ? "Notes":"Archive",name:archiveOpen ? "notes":"archive"){archiveOpen.toggle()}}
-            if entries.isEmpty{Text(archiveOpen ? "No Archived Notes":"No Notes Yet").small()}
-            ForEach(entries){note in Card{VStack(alignment:.leading,spacing:10){
-                if !note.text.isEmpty{Text(note.text).font(.system(size:15)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)}
-                Text(m.projectName(note.projectId)+" · "+(note.channel ?? "workbench")+" · "+Stamp.display(note.updatedAt ?? note.createdAt)).small()
-                ForEach((m.state.artifactBindings ?? []).filter{(note.artifactIds ?? []).contains($0.id)}){binding in AttachmentThumbnail(m:m,meta:binding,noteRaster:true)}
-                if referenced(note){Text("This note retains attachments or issue evidence. Archive it instead of deleting.").caption()}
-                HStack(spacing:7){
-                    if archiveOpen{NoteIconAction(title:"Restore",name:"restore",disabled:!m.writable){change(note,mode:"restore")}}
-                    else{
-                        NoteIconAction(title:"Edit",name:"edit",disabled:!m.writable){begin(note,mode:"edit")}
-                        NoteIconAction(title:"Archive",name:"archive",disabled:!m.writable){change(note,mode:"archive")}
-                        if let pid=note.projectId,m.state.projects.contains(where:{$0.id==pid && $0.identity != nil}){NoteIconAction(title:"Request Issue",name:"request-issue",disabled:!m.writable){sourceCapture=note;sourceAgreement=nil;requestIssue=true}}
-                    }
-                    NoteIconAction(title:"Delete",name:"delete",disabled:!m.writable || referenced(note)){begin(note,mode:"delete")};Spacer()
-                }
-            }.frame(maxWidth:.infinity,alignment:.leading)}}
-            Text(m.message).caption().accessibilityLabel("Note Action Status: "+m.message)
-        }.padding(20)
-    }.sheet(isPresented:$requestIssue){IssueRequestSheet(m:m,projectId:sourceAgreement?.projectId ?? sourceCapture?.projectId ?? project,capture:sourceCapture,agreement:sourceAgreement)}
-    .sheet(item:$operation){op in NoteActionSheet(m:m,operation:op)}}
-}
-struct NoteOperation:Identifiable{
-    let note:Capture;let mode:String;let guardToken:String
-    var id:String{note.id+":"+mode+":"+String(note.effectiveRevision)}
-}
-struct NoteActionSheet:View{
-    @ObservedObject var m:WorkbenchStore
-    @Environment(\.dismiss) var dismiss
-    let operation:NoteOperation
-    @State private var text:String
-    @State private var feedback=""
-    init(m:WorkbenchStore,operation:NoteOperation){self.m=m;self.operation=operation;_text=State(initialValue:operation.note.text)}
-    var note:Capture{operation.note}
-    var deleting:Bool{operation.mode=="delete"}
-    var stillExact:Bool{m.state.captures.contains{$0.id==note.id && $0.effectiveRevision==note.effectiveRevision && $0.effectiveStatus==note.effectiveStatus} && m.guardFor("capture."+operation.mode,["id":note.id])==operation.guardToken}
-    var valid:Bool{stillExact && m.writable && (deleting || (text.count<=4000 && (!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(note.artifactIds ?? []).isEmpty)))}
-    var body:some View{SheetShell(title:deleting ? "Delete Note?":"Edit Note",help:deleting ? "Delete only this exact note. This cannot be undone. Referenced evidence must be archived instead.":"Only the note text changes. Its project, source and attachments remain intact."){
-        Text(m.projectName(note.projectId)+" · Note Revision "+String(note.effectiveRevision)).caption()
-        if deleting{Text(note.text).font(.headline).fixedSize(horizontal:false,vertical:true);Text(note.id).caption().textSelection(.enabled)}
-        else{TextEditor(text:$text).font(.system(size:15)).scrollContentBackground(.hidden).frame(minHeight:140).accessibilityLabel("Note Text")}
-        if !stillExact{Text("Note changed. Close and reopen its current revision.").small().foregroundStyle(P.amber)}
-        if !feedback.isEmpty{Text(feedback).small()}
-        HStack{ButtonP(title:"Cancel"){dismiss()}.keyboardShortcut(.cancelAction);Spacer()
-            if deleting{Button("Delete Note",role:.destructive){Task{await submit()}}.disabled(!valid)}
-            else{ButtonP(title:"Save Changes",prominent:true,disabled:!valid){Task{await submit()}}}
-        }
-    }}
-    func submit()async{
-        guard valid else{return}
-        var payload:[String:Any]=["id":note.id,"noteRevision":note.effectiveRevision]
-        if deleting{payload["confirmDelete"]=true}else{payload["text"]=text}
-        if await m.write("capture."+operation.mode,payload,precondition:operation.guardToken){dismiss()}
-        else{feedback=m.message}
-    }
-}
 struct SheetShell<Content:View>:View{
     let title:String;let help:String;@ViewBuilder var content:()->Content
     var body:some View{VStack(alignment:.leading,spacing:12){Text(title).font(.system(size:24,weight:.semibold));Text(help).small().fixedSize(horizontal:false,vertical:true);ScrollView{VStack(alignment:.leading,spacing:15){content()}.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)}}.padding(24).frame(width:500).frame(maxHeight:640).background(P.side).foregroundStyle(P.text).environment(\.colorScheme,.dark)}
@@ -660,11 +541,6 @@ struct WorkbenchSettingsSheet:View{
             ButtonP(title:"Delivery Workflow"){workflowOpen=true}
             if m.state.githubConnectionAvailable == true,let endpoint=try? APIEndpoint(m.baseURL){ButtonP(title:"GitHub",icon:"arrow.up.right.square"){m.openURL(endpoint.url.appendingPathComponent("github-connection.html").absoluteString)}}
             if let u=URL(string:m.baseURL),u.host?.hasSuffix(".chatgpt.site")==true{ButtonP(title:"Agent Access"){m.openURL(m.baseURL.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+"/site-agent-access.html")}}
-            Text("Workshop Provider").font(.headline)
-            Text(m.state.workshopProvider?.configured == true ? "Ollama Cloud Configured" : "No Live Provider Configured").small()
-            if let provider=m.state.workshopProvider,provider.configured{Text("Configured Model: "+(provider.model ?? "Unavailable")).caption()}
-            Text("Configure or revoke WORKSHOP_OLLAMA_API_KEY through authorized secure host settings and WORKSHOP_OLLAMA_MODEL as the model. Never paste credentials into chat.").caption()
-            Text("Codex unavailable: "+(m.state.workshopProvider?.codex.reason ?? "No verified eligible authorization path is connected.")).caption()
             Picker("Project",selection:$projectId){Text("Select A Project").tag("");ForEach(m.state.projects.filter{$0.identity != nil}){p in Text(p.name).tag(p.id)}}
             if let p=project{Toggle("Auto-Implementation",isOn:$autoImplementation);Toggle("Auto-Order",isOn:$autoOrder);Toggle("Auto-Batch",isOn:$autoBatch)
                 ButtonP(title:"Save Queue Settings",disabled:!m.writable){Task{_ = await m.write("queue.settings",["projectId":p.id,"queueRevision":p.queueControl?.revision ?? 0,"autoImplementation":autoImplementation,"autoOrder":autoOrder,"autoBatch":autoBatch])}}
@@ -676,7 +552,7 @@ struct WorkbenchSettingsSheet:View{
 struct DeliveryWorkflowSheet:View{
     let back:()->Void
     static let phases:[(String,String,String?)]=[
-        ("Ideation","Capture Chat, Voice, Notes or Workshop ideas. Agreement is not execution.",nil),
+        ("Ideation","Request issues from Chat, Voice or Workbench. Agreement is not execution.",nil),
         ("Refine And Draft","Clarify scope, investigate proportionately and check duplicates.","Issue Draft PM Approval"),
         ("Create And Queue","Recheck duplicates before creation; queue the approved scope.",nil),
         ("Plan And Implement","Constitution, specification, plan, tasks, analysis and failing-first tests. Transfer evidence-backed universal UX lessons, not private feedback.",nil),

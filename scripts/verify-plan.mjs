@@ -13,8 +13,8 @@ const markdown=p=>/^(README\.md|AGENTS\.md|mac\/README\.md|docs\/[^/]+\.md|skill
 // Exact read-only web presentation leaves and their unit tests. Do not infer
 // native independence from a directory or filename: core imports web/activity
 // and web/action-keys, and web/app includes authorization and shared contracts.
-const portableLeaves=new Set(['web/manager-office.mjs','web/patch-notes.mjs','web/workshop-list.mjs',
-  'tests/manager-office.test.mjs','tests/patch-notes.test.mjs','tests/workshop-list.test.mjs']);
+const portableLeaves=new Set(['web/manager-office.mjs','web/patch-notes.mjs',
+  'tests/manager-office.test.mjs','tests/patch-notes.test.mjs']);
 const portableOnly=p=>portableLeaves.has(p);
 export function classify(paths,{known=true,providerUnrestricted=false}={}){
   if(!known||!providerUnrestricted||!Array.isArray(paths)||!paths.length)return{portable:'full',native:'full',reason:'Unknown inputs or provider context; full suites'};

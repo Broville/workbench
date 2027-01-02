@@ -97,7 +97,7 @@ body:has(dialog[open]){overflow:hidden}
 @media(max-width:780px){.workshop-message{max-width:100%}.workshop-chat .project-actions{gap:6px}}
 
 /* Global Capture is the only note entry; compact navigation keeps touch targets and accessible names. */
-#capture-global{font-size:2rem;font-weight:900;line-height:1;min-width:48px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--raised);color:var(--ink)}
+#request-issue-global{font-size:2rem;font-weight:900;line-height:1;min-width:48px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--raised);color:var(--ink)}
 /* Icon-only note controls: a single compact action group, with generous touch bounds.
    Use neutral surfaces to retain the approved white raster foreground contrast. */
 .capture-toolbar{display:flex;justify-content:flex-start;margin:0 0 14px;padding:4px 0 0}
@@ -163,7 +163,7 @@ body.manager-mode #mobile-nav .nav-label{display:block;font-size:11px;line-heigh
 .mobile-brand{display:flex;align-items:center;gap:9px;font-weight:700;color:var(--ink);letter-spacing:-.025em;min-width:0}
 .mobile-brand:hover{text-decoration:none}
 #settings-mobile,.mobile-manager-entry{display:inline-flex}
-.mobile-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));position:fixed;bottom:0;left:0;right:0;z-index:5;background:#1b1b1d;border-top:1px solid var(--line);padding:3px max(6px,env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));min-height:61px}
+.mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;bottom:0;left:0;right:0;z-index:5;background:#1b1b1d;border-top:1px solid var(--line);padding:3px max(6px,env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));min-height:61px}
 .mobile-nav .nav-item{display:flex;justify-content:center;flex-direction:column;gap:4px;padding:6px 2px;margin:0;min-width:0;min-height:52px;position:relative;text-align:center;font-size:.75rem;line-height:1.1}
 .mobile-nav .nav-label{display:none}
 .mobile-nav .nav-count{position:absolute;right:4px;top:2px;padding:0 4px;font-size:.65rem}

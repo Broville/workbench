@@ -1073,8 +1073,44 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "issueId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "externalId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "members",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "description": "Exact issueId/externalId or batchId/members (JSON array); history=1 requests explicit archived history."
       },
       "post": {
         "summary": "Create own attributed note",
@@ -1164,10 +1200,75 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "scope": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "issueId",
+                          "externalId"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "const": "issue"
+                          },
+                          "issueId": {
+                            "type": "string"
+                          },
+                          "externalId": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,19}$"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "batchId",
+                          "members"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "const": "batch"
+                          },
+                          "batchId": {
+                            "type": "string"
+                          },
+                          "members": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 5,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "issueId",
+                                "externalId"
+                              ],
+                              "properties": {
+                                "issueId": {
+                                  "type": "string"
+                                },
+                                "externalId": {
+                                  "type": "string",
+                                  "pattern": "^[1-9][0-9]{0,19}$"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
                   }
                 },
                 "required": [
-                  "text"
+                  "text",
+                  "scope"
                 ]
               }
             }
@@ -1682,11 +1783,76 @@
                             "sha256"
                           ]
                         }
+                      },
+                      "noteScope": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "kind",
+                              "issueId",
+                              "externalId"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "const": "issue"
+                              },
+                              "issueId": {
+                                "type": "string"
+                              },
+                              "externalId": {
+                                "type": "string",
+                                "pattern": "^[1-9][0-9]{0,19}$"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "kind",
+                              "batchId",
+                              "members"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "const": "batch"
+                              },
+                              "batchId": {
+                                "type": "string"
+                              },
+                              "members": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 5,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "issueId",
+                                    "externalId"
+                                  ],
+                                  "properties": {
+                                    "issueId": {
+                                      "type": "string"
+                                    },
+                                    "externalId": {
+                                      "type": "string",
+                                      "pattern": "^[1-9][0-9]{0,19}$"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "noteKey",
-                      "files"
+                      "files",
+                      "noteScope"
                     ]
                   },
                   {
@@ -1719,8 +1885,7 @@
                               "pm_showcase",
                               "guide_capture",
                               "issue_draft",
-                              "capture",
-                              "workshop_message"
+                              "capture"
                             ]
                           },
                           "sourceId": {
@@ -2360,11 +2525,6 @@
                       "guide.link",
                       "delivery.guide",
                       "delivery.practice",
-                      "workshop.observe",
-                      "workshop.claim",
-                      "workshop.reply",
-                      "workshop.generation_claim",
-                      "workshop.generated",
                       "adapter.event",
                       "adapter.due",
                       "adapter.observe",

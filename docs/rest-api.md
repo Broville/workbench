@@ -30,7 +30,7 @@ curl -fsS -H "Authorization: Bearer $WORKBENCH_API_KEY" "$WORKBENCH_ORIGIN/api/v
 # Create one note; use the latest returned revision and a stable idempotency key.
 curl -fsS -X POST -H "Authorization: Bearer $WORKBENCH_API_KEY" \
   -H 'Content-Type: application/json' -H 'Idempotency-Key: integration-note-0001' \
-  -H 'If-Match: "12"' --data '{"text":"Fictional integration note"}' \
+  -H 'If-Match: "12"' --data '{"text":"Fictional integration note","scope":{"kind":"issue","issueId":"ISSUE_ID","externalId":"123456"}}' \
   "$WORKBENCH_ORIGIN/api/v1/projects/PROJECT_ID/notes"
 ```
 
@@ -43,7 +43,7 @@ Machine requests use only the Authorization header. No browser cookie, cross-ori
 | queues:read | /projects/{id}/queues | GET selected/automation summary |
 | workstreams:read | /projects/{id}/workstreams | GET |
 | reviews:read | /projects/{id}/reviews | GET scoped ordinary/PM/question summaries |
-| notes:read, notes:write | /projects/{id}/notes | GET, POST create only |
+| notes:read, notes:write | /projects/{id}/notes | Exact issue/batch scoped GET, Full Agent Access POST under current worker |
 | attachments:read | /projects/{id}/attachments, /projects/{id}/attachments/files/{fileId} | GET metadata or verified byte download |
 | attachments:write | /projects/{id}/attachments/{prepare,chunk,finish,seal} | POST scoped staging for an own note |
 | activity:read | /projects/{id}/activity | GET attributed summaries, not internal archive blobs |
@@ -54,7 +54,11 @@ Machine requests use only the Authorization header. No browser cookie, cross-ori
 | Full Agent Access | /projects/{id}/workflow/reports | POST existing typed native agent report |
 | Full Agent Access | /projects/{id}/attachments/sets/{setId}, /attachments/abandon | GET own staged set; POST abandon own unbound set |
 
-The scoped attachment protocol reuses exact existing manifest/hash validation and byte limits. Prepare with `{noteKey,files:[{name,mime,size,sha256}]}`, where noteKey is the later note Idempotency-Key. Upload the exact indexed chunks with `{setId,fileId,index,base64}` (46,080 raw bytes per full chunk); finish each file with `{setId,fileId}`; seal the manifest using `{setId,digest}`. Link sealed artifact IDs in the own note creation request. Each machine owns only its own exact staging records and same-project sealed files; no cross-account staging mutations. Download always returns a safe attachment, never executes document content. Full Agent Access can additionally prepare evidence with {key,scope:{projectId,kind,sourceId},files}, or use intakeKey for an intake source. It can inspect and abandon only its own staged, unbound sets. Sealed evidence remains subject to current exact source and binding guards.
+### Exact agent notes
+
+Full Agent Access may create a note only for the actual current authenticated worker's selected, verified open GitHub issue or exact active batch. A note body uses `scope: {kind:"issue",issueId,externalId}` or `scope: {kind:"batch",batchId,members:[{issueId,externalId}]}` (ordered exact member identities). Missing, stale, unrelated, cross-project or unverified bindings fail closed. A normal issue read uses `?issueId=ISSUE_ID&externalId=PROVIDER_ID`; a batch uses `?batchId=BATCH_ID&members=ENCODED_JSON_ARRAY`. A distinct authorized historical audit may add `history=1` for archived notes of that exact scope. General project note listing, owner Capture/Notes lifecycle actions and legacy project-only `capture_note` are retired. Verified provider completion archives matching issue notes once and batch notes only when all exact members are verified closed; legacy unbound notes are archived without guessing associations or deleting evidence. Routine owner state and agent context do not hydrate archived note bytes. Use the current revision and replay the same exact body/key.
+
+The scoped attachment protocol reuses exact existing manifest/hash validation and byte limits. Prepare with `{noteKey,noteScope,files:[{name,mime,size,sha256}]}` where noteScope matches the exact active note scope, where noteKey is the later note Idempotency-Key. Upload the exact indexed chunks with `{setId,fileId,index,base64}` (46,080 raw bytes per full chunk); finish each file with `{setId,fileId}`; seal the manifest using `{setId,digest}`. Link sealed artifact IDs in the own note creation request. Each machine owns only its own exact staging records and same-project sealed files; no cross-account staging mutations. Download always returns a safe attachment, never executes document content. Full Agent Access can additionally prepare evidence with {key,scope:{projectId,kind,sourceId},files}, or use intakeKey for an intake source. It can inspect and abandon only its own staged, unbound sets. Sealed evidence remains subject to current exact source and binding guards.
 
 ## Bounded Workflow
 

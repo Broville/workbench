@@ -110,14 +110,11 @@ struct CommandStatusUnit:Codable,Equatable,Identifiable{let id:String;let kind:S
 struct CommandDeckProjection:Codable,Equatable{let schemaVersion:Int;let attention:[CommandAttention];let projectActions:[CommandProjectAction];var progress:[CommandProgress]?=nil;var statusCounts:[String:Int]?=nil;var statusItems:[CommandStatusUnit]?=nil}
 struct WorkshopGenerated:Codable,Equatable,Identifiable {let issueId:String;let draftRevision:Int;let decisionIds:[String];let generationId:String;let priorIssueId:String?;var id:String{generationId+":"+issueId}}
 struct WorkshopGeneration:Codable,Equatable {let id:String;let status:String;let clarification:String?}
-struct WorkshopProviderStatus:Codable,Equatable {let configured:Bool;let provider:String?;let model:String?;let liveAvailable:Bool;let reason:String;let codex:WorkshopCodexStatus;let disposable:Bool}
-struct WorkshopCodexStatus:Codable,Equatable {let available:Bool;let reason:String}
 struct WorkshopLiveResponse:Codable,Equatable {let requestId:String;let ownerMessageId:String;let status:String;let reason:String?;let messageId:String?}
-struct WorkshopLiveEvent:Decodable {let type:String;let requestId:String;let text:String?;let message:String?}
 struct WorkshopSession:Codable,Equatable,Identifiable {let id:String;let projectId:String;let title:String;let revision:Int;let sequence:Int;let updatedAt:String;let available:Bool;let responseStatus:String;let newDecisions:Int;let generated:[WorkshopGenerated];let generation:WorkshopGeneration?;let generationHistory:[WorkshopGeneration];var mode:String?=nil;var liveResponse:WorkshopLiveResponse?=nil;var repliedThrough:Int?=nil;var newDiscussion:Int?=nil}
 struct WorkshopMessage:Codable,Equatable,Identifiable {let id:String;let projectId:String;let sessionId:String;let sequence:Int;let role:String;let text:String;let artifactIds:[String];let agreed:Bool?;let reporterLabel:String?;let createdAt:String;let reviewId:String?}
 struct WorkbenchState:Codable,Equatable {
-    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil;var statusCatalog:[String:PresentationStatus]?=nil;var workshopSessions:[WorkshopSession]?=nil;var workshopMessages:[WorkshopMessage]?=nil;var workshopProvider:WorkshopProviderStatus?=nil;var reviewHistory:[ReviewHistoryEntry]?=nil;var githubConnectionAvailable:Bool?=nil;var approvalReceiptVersion:Int?=nil;var workspaceViewVersion:Int?=nil;var view:String?=nil;var observedAt:String?=nil
+    let schemaVersion:Int;let revision:Int;let projects:[Project];let workstreams:[Workstream];let reviews:[Review];let captures:[Capture];let events:[Event];var intakes:[IntakeRecord]?=nil;var issues:[ManagedIssue]?=nil;var artifactBindings:[PrivateArtifactBinding]?=nil;var pmReviews:[PMReview]?=nil;var questions:[StructuredQuestion]?=nil;var commandDeck:CommandDeckProjection?=nil;var actionGuards:[String:String]?=nil;var statusCatalog:[String:PresentationStatus]?=nil;var workshopSessions:[WorkshopSession]?=nil;var workshopMessages:[WorkshopMessage]?=nil;var reviewHistory:[ReviewHistoryEntry]?=nil;var githubConnectionAvailable:Bool?=nil;var approvalReceiptVersion:Int?=nil;var workspaceViewVersion:Int?=nil;var view:String?=nil;var observedAt:String?=nil
     static let empty=WorkbenchState(schemaVersion:1,revision:0,projects:[],workstreams:[],reviews:[],captures:[],events:[])
 }
 enum Stamp {
@@ -236,22 +233,6 @@ struct APIClient {
         let state=try JSONDecoder().decode(WorkbenchState.self,from:data)
         guard state.schemaVersion==1 else{throw APIError.unsupported}
         return state
-    }
-    func workshopRequest(_ route:[String],payload:[String:Any])throws->URLRequest{
-        try base.requireNativeSupport();var url=base.endpoint("workshop");for part in route{url.appendPathComponent(part)}
-        guard var origin=URLComponents(url:base.url,resolvingAgainstBaseURL:false) else{throw APIError.invalidURL};origin.path="";origin.query=nil;origin.fragment=nil
-        guard let value=origin.string else{throw APIError.invalidURL};var req=request(url,method:"POST",body:try JSONSerialization.data(withJSONObject:payload));req.setValue(value,forHTTPHeaderField:"Origin");return req
-    }
-    func workshopLive(_ payload:[String:Any],onEvent:@MainActor (WorkshopLiveEvent)->Void)async throws{
-        var req=try workshopRequest(["live"],payload:payload);req.setValue("application/x-ndjson",forHTTPHeaderField:"Accept");req.timeoutInterval=100
-        let config=URLSessionConfiguration.ephemeral;config.httpShouldSetCookies=false;config.urlCache=nil;config.timeoutIntervalForRequest=100;config.timeoutIntervalForResource=105
-        let streaming=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil);defer{streaming.finishTasksAndInvalidate()}
-        let (bytes,response)=try await streaming.bytes(for:req);guard let h=response as? HTTPURLResponse,(200...299).contains(h.statusCode) else{throw APIError.invalidResponse}
-        var terminal=false,total=0;for try await line in bytes.lines{total+=line.utf8.count;guard total<=256*1024 else{throw APIError.tooLarge};if line.isEmpty{continue};let event=try JSONDecoder().decode(WorkshopLiveEvent.self,from:Data(line.utf8));guard let expected=payload["requestId"] as? String,event.requestId==expected else{throw APIError.invalidResponse};await onEvent(event);if event.type=="done" || event.type=="error"{terminal=true}}
-        guard terminal else{throw APIError.invalidResponse}
-    }
-    func workshopCancel(_ payload:[String:Any])async throws{
-        let req=try workshopRequest(["live","cancel"],payload:payload);let (_,res)=try await session.data(for:req);guard let h=res as? HTTPURLResponse,(200...299).contains(h.statusCode) else{throw APIError.invalidResponse}
     }
     func image(_ raw:String) async throws->Data {
         try base.requireNativeSupport()

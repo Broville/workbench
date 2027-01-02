@@ -22,7 +22,7 @@ async function fixture(db,sourceCommit){
  // A deterministic seed is not interactive user state: commit a small group of
  // fully reduced synthetic records together while retaining every event, receipt,
  // and per-project queue/worker revision. This keeps D1 subrequests bounded.
- async function group(fn){if(seedBatch)fail("Nested synthetic seed batch");seedBatch=state;try{await fn();const before=seedBatch;state={...state,revision:before.revision+1};if(!await store.commit(before,state))fail("Synthetic grouped fixture conflict");}finally{seedBatch=null;}}
+ async function group(fn){if(seedBatch)fail("Nested synthetic seed batch");seedBatch=state;try{await fn();for(const n of state.captures??[])if((n.noteStatus??"active")==="active"&&!n.scope){n.noteStatus="archived";n.noteArchiveReason="legacy-unbound";n.noteArchivedAt=new Date().toISOString();n.noteRevision=(n.noteRevision??0)+1;}const before=seedBatch;state={...state,revision:before.revision+1};if(!await store.commit(before,state))fail("Synthetic grouped fixture conflict");}finally{seedBatch=null;}}
  const ids={};let root;
  await group(async()=>{
  for(const [name,status,provider] of [["Needs Review","active","local"],["Waiting","active","local"],["Working","active","local"],["On Hold","active","local"],["Verification Pending","active","local"],["Completed","active","local"],["PM Testing","active","local"],["Shelved","active","local"],["Provider Adoption","active","github"],["Related Batch","active","github"],["Evidence Only","active","github"],["Retirement","active","github"],["Release Provenance","active","github"],["Delivery Evidence","active","github"]]){
@@ -41,7 +41,7 @@ async function fixture(db,sourceCommit){
   await act("capture.create",{sourceId:"fixture-delete-note",projectId:null,text:"Fictional disposable note for delete confirmation",channel:"workbench"});
  });
  const now=new Date().toISOString(),grant={id:"fictional-canary",label:"Synthetic Canary Fixture",projects:Object.values(ids),types:["worker.lifecycle","question.request","pm.showcase","issue.adapter","issue.duplicate_check","issue.adopt","adapter.observe","guide.inventory","guide.link","workshop.claim","workshop.reply","workshop.generation_claim","workshop.generated","release.record","ci.observe"],workstreams:[]};
- async function report(payload,when=now,scopeGrant=grant){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,scopeGrant,{now:when,uuid});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
+ async function report(payload,when=now,scopeGrant=grant){const p={observedAt:when,...payload},before=state,r=await applyReport(before,p,scopeGrant,{now:when,uuid,retainedHistoryFixture:true});if(r.state!==before&&!seedBatch&&!await store.commit(before,r.state))fail("Synthetic report conflict");state=r.state}
  for(const names of [["On Hold","Verification Pending"],["Working","Completed","PM Testing"]])await group(async()=>{for(const name of names){
   await act("intake.request",{projectId:ids[name],channel:"workbench",sourceId:"fixture-"+name.replaceAll(" ","-"),text:"Fictional exact candidate"});const i=state.issues.find(x=>x.projectId===ids[name]);
   state=await act("issue.approve",{projectId:ids[name],issueId:i.id,draftRevision:i.draftRevision,title:i.title,body:i.body});const p=state.projects.find(p=>p.id===ids[name]),w=state.workstreams.find(w=>w.id===p.queueControl.activeWorkstreamId);grant.workstreams.push(w.id);

@@ -8,7 +8,8 @@ test('one shared accessible nav and header; desktop sidebar is removed from DOM'
  assert.equal(nav.length,1,'one semantic main navigation must exist at every viewport');
  assert.match(nav[0][0],/id="mobile-nav"/);
  assert.doesNotMatch(html,/<aside\b[^>]*class="sidebar"/);
- for(const id of ['manager-entry-mobile','capture-global','settings-mobile','connection-status'])assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.match(html,/id="request-issue-global"[^>]*aria-label="Request Issue"/);
+ for(const id of ['manager-entry-mobile','request-issue-global','settings-mobile','connection-status'])assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
  assert.doesNotMatch(html,/id="(?:desktop-nav|manager-entry-desktop|settings-desktop|sidebar-connection|accent)"/);
 });
 test('shared layout uses available width and fixed safe-area bottom navigation outside media-only mode',()=>{

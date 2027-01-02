@@ -1,3 +1,4 @@
+import {archiveClosedAgentNotes} from "./agent-notes.mjs";
 import {skillVersionReport} from "./skill-version.mjs";
 import {authorizeCoordinatedOperation,retainCoordinationProof} from "./coordinated-delivery.mjs";
 import {archiveDigest,verifyPriorRunArchives} from "./prior-run-archive.mjs";
@@ -77,7 +78,8 @@ function normalize(payload,grant,now){
  }
  return x;
 }
-export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),maintenanceRecovery=null,coordinationReader}={}){
+export async function applyReport(current,payload,grant,{now=new Date().toISOString(),uuid=()=>crypto.randomUUID(),maintenanceRecovery=null,coordinationReader,retainedHistoryFixture=false}={}){
+ if(isChatReport(payload?.type)&&!retainedHistoryFixture)throw new APIError("Standalone Workshop reports retired; historical records retained",410);
  if(!grant||!Array.isArray(grant.projects)||!Array.isArray(grant.types)||!Array.isArray(grant.workstreams))throw new APIError("Reporter not configured",403);
  const reporterId=id(grant.id,"reporter id"),reporterLabel=plain(grant.label,"reporter label",80);
  if(payload?.type==="skill.version")return skillVersionReport(current,obj(payload),grant,{now,uuid,reporterId,reporterLabel});
@@ -133,6 +135,7 @@ export async function applyReport(current,payload,grant,{now=new Date().toISOStr
   const coordination=await authorizeCoordinatedOperation(current,p,{now,reader:coordinationReader,grant});
   const state=structuredClone(current);retainCoordinationProof(state,p,coordination);const a=isChatReport(p.type)?chatReport(state,{...p,projectId,reportId},grant,now,uuid):isGuideReport(p.type)?await guideReport(state,{...p,projectId,reportId},now,grant):isAdapterReport(p.type)?adapterReport(state,{...p,projectId,reportId},now):isStructuredReport(p.type)?structuredReport(state,{...p,projectId,reportId},grant,now,{maintenanceRecovery:coordination?.compatibilityAuthority??maintenanceRecovery,archiveContext,priorPlanArchive}):pipelineReport(state,{...p,projectId,reportId},grant,now,uuid,{maintenanceRecovery});
   if(a.readOnly)return {state:current,readOnly:true,receipt:{accepted:true,duplicate:false,reportId,...a.receipt,...coordination?{coordinationProof:coordination}:{}}};
+  if(p.type==="issue.adapter"&&p.op==="lookup"&&p.receipt?.state==="closed"&&p.receipt.stateReason==="completed")archiveClosedAgentNotes(state,state.projects.find(x=>x.id===projectId),now);
   if((!isChatReport(p.type)||p.type==="workshop.generated")&&!isGuideReport(p.type)&&!isAdapterReport(p.type))refreshPipelineSummary(state,state.projects.find(x=>x.id===projectId),now);
   if(!isChatReport(p.type)||p.type==="workshop.generated")reconcileQuestions(state,state.projects.find(x=>x.id===projectId),now);
   // The same exact accepted candidate Guide event seals the original raw

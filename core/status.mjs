@@ -1,7 +1,6 @@
 import {deliveryEvidenceProjection} from "./pm-review.mjs";
 import {draftPurgeEligible} from "./draft-purge.mjs";
 import {terminalDeliveryAttention} from "./terminal-recovery.mjs";
-import {chatProjection} from "./workshop-chat.mjs";
 import {guideLinkProjection} from "./guide-link.mjs";
 import {eligibleOrphan,visibleWorkstream} from "./workstreams.mjs";
 import {effectiveCIPolicy} from "./ci-policy.mjs";
@@ -38,7 +37,7 @@ export function presentRecord(kind, value, now, hasPendingReview=false, state=nu
  if(kind==="events"&&value.status)return {...value,presentationStatus:eventStatus(value.status,value.type)};
  return value;
 }
-export function presentState(state, now = new Date().toISOString()) {
+export function presentState(state, now = new Date().toISOString(),{history=false}={}) {
  const deck=commandDeck(state,now);
  const projects=state.projects.map(p=>({...presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"),state),batchAvailability:batchAvailability(state,p)}));
  const issues=(state.issues||[]).filter(i=>i.status!=="purged").map(i=>presentRecord("issues",i,now,false,state));
@@ -65,7 +64,7 @@ export function presentState(state, now = new Date().toISOString()) {
  const progress=deck.progress.map(w=>{const status=byId.get(w.id),key=status?.key;return {...w,presentationStatus:status,activeEvidence:key==="working"?w.working===true||w.currentLease===true:key==="deploying"?!!w.releaseLabel:key==="verifying"?!!w.verificationEvidence:false}});
  const counts=Object.fromEntries(Object.keys(STATUS_CATALOG).map(k=>[k,0]));
  for(const i of statusItems)counts[i.presentationStatus.key]++;
- return {...state,...(state.workshopSessions?{workshopSessions:state.workshopSessions.map(w=>chatProjection(state,w,now))}:{}),statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts,statusItems},observedAt:now,projects,issues,intakes:(state.intakes||[]).filter(i=>!i.purged),
+ return {...state,captures:[],workshopSessions:history?(state.workshopSessions??[]):[],workshopMessages:history?(state.workshopMessages??[]):[],statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts,statusItems},observedAt:now,projects,issues,intakes:(state.intakes||[]).filter(i=>!i.purged),
  workstreams:state.workstreams.filter(visibleWorkstream).map(w=>({...presentRecord("workstreams",w,now,false,state),...(w.id?.startsWith("issue:")&&byId.has(w.id.slice(6))?{presentationStatus:byId.get(w.id.slice(6))}:{}),orphanRemovalEligible:eligibleOrphan(state,w)})),
  ...Object.fromEntries(["reviews","pmReviews","questions","events"].filter(k=>Array.isArray(state[k])).map(k=>[k,state[k].map(v=>presentRecord(k,v,now,false,state))]))};
 }
