@@ -182,14 +182,24 @@ enum LinkState {case disconnected,connecting,connected,failed}
     private func reconcileApprovals(_ c:APIClient)async {
         let g=generation;for (id,pending) in pendingApprovals {let attempts=pendingApprovalAttempts[id] ?? 0;if attempts>=3{continue};pendingApprovalAttempts[id]=attempts+1;do{let receipt=try await c.approvalReceipt(pending);guard generation==g else{return};if receipt.confirms(pending.id,pending.digest){pendingApprovals.removeValue(forKey:id);pendingApprovalAttempts.removeValue(forKey:id);message="Approval saved · revision \(receipt.revision)"}}catch APIError.conflict(_, _){if generation==g{pendingApprovals.removeValue(forKey:id);message="Approval receipt conflicted. Review the current exact scope."}}catch{}}
     }
+    // Conflict recovery is exceptional: a settled review is intentionally absent
+    // from the polling view. Read the owner-authorized historical projection once
+    // and invalidate prior in-flight polling results before repairing the detail.
+    private func refreshConflict(_ detail:String?)async {
+        generation+=1;let g=generation
+        defer{if generation==g{busy=false}}
+        do{let updated=try await client().fetchView("detail");guard generation==g else{return};state=updated;lastSynced=Date();link = .connected;repairSelection(refreshDetail:false);showConflict=true;message=(detail ?? "Conflict")+" · refreshed server state. Review before retrying."}
+        catch{if generation==g{showConflict=true;message=(detail ?? "Conflict")+" · current server state unavailable. Reconnect before retrying.";link = .failed}}
+    }
     private func writeCompactApproval(_ type:String,_ payload:[String:Any],guardToken:String,generation g:Int)async->Bool {
-        let id=UUID().uuidString.lowercased();do{let c=try client(),digest=try approvalReceiptDigest(type:type,payload:payload,guardToken:guardToken),pending=PendingApprovalIdentity(id:id,digest:digest);if let prior=pendingApprovals.values.first(where:{$0.digest==digest}){if let receipt=try? await c.approvalReceipt(prior),receipt.confirms(prior.id,prior.digest){pendingApprovals.removeValue(forKey:prior.id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Review current scope before another confirmation.";return false};guard pendingApprovals.count<8 else{message="Pending approvals are being reconciled.";return false};pendingApprovals[id]=pending;var confirmed=false;do{let receipt=try await c.compactApproval(revision:state.revision,type:type,payload:payload,guardToken:guardToken,actionId:id);confirmed=receipt.confirms(id,digest)}catch APIError.conflict(_,let detail){pendingApprovals.removeValue(forKey:id);message=detail ?? "Approval conflict";Task{await Task.yield();await self.quietRefresh()};return false}catch APIError.http(let status,let detail) where (400...499).contains(status){pendingApprovals.removeValue(forKey:id);message="Approval rejected · "+detail;return false}catch{if let receipt=try? await c.approvalReceipt(pending){confirmed=receipt.confirms(id,digest)}};guard generation==g else{return false};if confirmed{pendingApprovals.removeValue(forKey:id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Checking the exact confirmation automatically.";return false}catch{message="Approval could not be confirmed.";return false}
+        let id=UUID().uuidString.lowercased();do{let c=try client(),digest=try approvalReceiptDigest(type:type,payload:payload,guardToken:guardToken),pending=PendingApprovalIdentity(id:id,digest:digest);if let prior=pendingApprovals.values.first(where:{$0.digest==digest}){if let receipt=try? await c.approvalReceipt(prior),receipt.confirms(prior.id,prior.digest){pendingApprovals.removeValue(forKey:prior.id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Review current scope before another confirmation.";return false};guard pendingApprovals.count<8 else{message="Pending approvals are being reconciled.";return false};pendingApprovals[id]=pending;var confirmed=false;do{let receipt=try await c.compactApproval(revision:state.revision,type:type,payload:payload,guardToken:guardToken,actionId:id);confirmed=receipt.confirms(id,digest)}catch APIError.conflict(_,let detail){pendingApprovals.removeValue(forKey:id);await refreshConflict(detail ?? "Approval conflict");return false}catch APIError.http(let status,let detail) where (400...499).contains(status){pendingApprovals.removeValue(forKey:id);message="Approval rejected · "+detail;return false}catch{if let receipt=try? await c.approvalReceipt(pending){confirmed=receipt.confirms(id,digest)}};guard generation==g else{return false};if confirmed{pendingApprovals.removeValue(forKey:id);message="Approval saved";Task{await Task.yield();await self.quietRefresh()};return true};message="Approval outcome unknown. Checking the exact confirmation automatically.";return false}catch{message="Approval could not be confirmed.";return false}
     }
     func write(_ type:String,_ payload:[String:Any],precondition:String?=nil)async->Bool {
         guard writable else{message="Connect before making changes.";return false}
         busy=true;let g=generation
         defer{if generation==g{busy=false}}
         let token=precondition ?? guardFor(type,payload)
+        if state.workspaceViewVersion==3,["review.decide","review.workshop_decide","issue.approve","pm.decide"].contains(type),token==nil{await refreshConflict("Exact review is no longer available for this action");return false}
         if state.approvalReceiptVersion==3,["issue.approve","pm.decide"].contains(type),let token{return await writeCompactApproval(type,payload,guardToken:token,generation:g)}
         let key=(try? JSONSerialization.data(withJSONObject:["type":type,"payload":payload,"precondition":token ?? ""],options:.sortedKeys)).flatMap{String(data:$0,encoding:.utf8)} ?? UUID().uuidString
         let actionId=token.map{_ in pendingMutationIDs[key] ?? UUID().uuidString};if let actionId{pendingMutationIDs[key]=actionId}
@@ -198,7 +208,7 @@ enum LinkState {case disconnected,connecting,connected,failed}
             state=updated;lastSynced=Date();message="Saved · revision \(updated.revision)";repairSelection();return true
         }catch APIError.conflict(_,let detail){
             if generation==g{
-                busy=false;await refresh();showConflict=true;message=(detail ?? "Conflict")+" · refreshed server state. Review before retrying."
+                await refreshConflict(detail)
             }
             return false
         }catch APIError.http(let code,let detail) where (400...499).contains(code){if generation==g{message="Not saved · "+detail};return false}
@@ -222,13 +232,13 @@ enum LinkState {case disconnected,connecting,connected,failed}
         case .attention,.status:return true
         }
     }
-    func repairSelection(){
+    func repairSelection(refreshDetail:Bool=true){
         // A successful review action removes that now-resolved actionable
         // layer, not the originating tab. Historical details are explicit
         // read-only layers and are never auto-opened as a completion redirect.
         if let index=detailStack.firstIndex(where:{!validDetail($0)}){
             let removed=detailStack[index];detailStack=Array(detailStack.prefix(index))
-            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;Task{await self.quietRefresh()}
+            focusReturnDetail=removed;focusReturnOrigin=detailOrigin;focusReturnVersion+=1;if refreshDetail{Task{await self.quietRefresh()}}
         }
         switch section{
         case .projects:if !state.projects.contains(where:{$0.id==selected}){selected=state.projects.first?.id}

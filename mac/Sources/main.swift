@@ -341,6 +341,12 @@ import UniformTypeIdentifiers
     let conflict=await second.write("review.decide",["id":r.id,"optionId":option.id,"grade":"F","notes":"Stale choice"])
     verify(!conflict && second.showConflict && second.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","Changed exact target fails without overwrite")
     verify(second.section == .today && !second.detailPresented,"failed stale approval refresh preserves Command Deck rather than redirecting")
+    await second.quietRefresh()
+    // Once scoped polling omits the resolved review, an absent guard must
+    // never turn that stale decision into an unguarded mutation.
+    let omittedConflict=await second.write("review.decide",["id":r.id,"optionId":option.id,"grade":"F","notes":"Stale choice without scoped guard"])
+    verify(!omittedConflict && second.showConflict && second.state.reviews.first{$0.id==r.id}?.decision?.grade=="A-","Scoped stale review without guard recovers exact settled decision")
+
 
     let third=WorkbenchStore();await third.configure(base,"")
     let later=await m.write("capture.create",["text":"Native unrelated update","projectId":NSNull()])
