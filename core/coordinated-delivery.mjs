@@ -68,9 +68,12 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
   }
   if(releaseCheck){
    const pr=new URL(releaseCheck.prUrl),m=pr.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)$/);
-   if(pr.origin!=='https://github.com'||pr.username||pr.password||pr.search||pr.hash||!m||'/'+m[1]+'/'+m[2]!==repo||!commitToken(releaseCheck.candidate))fail('Exact current approved PR required');
-   const [pull,comparison]=await Promise.all([get('/pulls/'+m[3]),get('/compare/'+main+'...'+releaseCheck.candidate)]);
-   if(pull.html_url!==releaseCheck.prUrl||pull.state!=='open'||pull.head?.sha!==releaseCheck.candidate||pull.base?.ref!=='main'||String(pull.base?.repo?.id)!==project.identity.externalId||comparison.merge_base_commit?.sha!==main||comparison.behind_by!==0||!['ahead','identical'].includes(comparison.status))fail('Latest provider main is not in exact approved candidate; compatibility requalification required');
+   if(pr.origin!=='https://github.com'||pr.username||pr.password||pr.search||pr.hash||!m||'/'+m[1]+'/'+m[2]!==repo||!commitToken(releaseCheck.candidate))fail('Exact current designated PR required');
+   // GitHub includes changed-file patches on page one regardless of commit
+   // page size. Only ancestry metadata is needed, including for an empty
+   // page two. Keep the existing response bound and final exact ref checks.
+   const [pull,comparison]=await Promise.all([get('/pulls/'+m[3]),get('/compare/'+main+'...'+releaseCheck.candidate+'?per_page=1&page=2')]);
+   if(pull.html_url!==releaseCheck.prUrl||pull.state!=='open'||pull.head?.sha!==releaseCheck.candidate||pull.base?.ref!=='main'||String(pull.base?.repo?.id)!==project.identity.externalId||comparison.merge_base_commit?.sha!==main||comparison.behind_by!==0||!['ahead','identical'].includes(comparison.status))fail('Latest provider main is not in exact designated candidate; compatibility requalification required');
   }
   if(merge){
    if(!commitToken(merge.mainSha)||merge.mainSha!==main||!commitToken(merge.candidate)||!commitToken(merge.mainTree))fail('Exact provider current-main merge identity required');
@@ -94,7 +97,7 @@ export async function authorizeCoordinatedOperation(state,payload,{now,reader=de
  const rid=payload.type==='worker.lifecycle'?payload.runId:p.worker?.runId;if(!rid)fail('Exact selected worker coordination required');
  const teamId=await teamCoordinationId(root.workflow.teamId),runId=await runCoordinationId(rid);
  const memberIds=p.queueControl.activeBatch?.issueIds??[root.id],external=memberIds.map(id=>state.issues.find(i=>i.id===id&&i.projectId===p.id)?.external?.externalId);
- let snapshot;try{snapshot=await reader(p,{compatibility:payload.type==='delivery.practice'&&payload.phase==='requalify'?payload:null,merge:payload.type==='release.record'&&payload.phase==='merged'?payload.merge:null,releaseCheck:payload.type==='pm.merge_scope'?{prUrl:payload.prUrl,candidate:payload.candidate}:null})}catch(e){if(e instanceof APIError)throw e;fail('Independent repository coordination read unavailable',503)}
+ let snapshot;try{snapshot=await reader(p,{compatibility:payload.type==='delivery.practice'&&payload.phase==='requalify'?payload:null,merge:payload.type==='release.record'&&payload.phase==='merged'?payload.merge:null,releaseCheck:payload.type==='pm.merge_scope'?{prUrl:payload.prUrl,candidate:payload.candidate}:payload.type==='pm.showcase'&&payload.candidateType!=='evidence_only'?{prUrl:root.external?.prUrl,candidate:payload.candidate}:null})}catch(e){if(e instanceof APIError)throw e;fail('Independent repository coordination read unavailable',503)}
  if(!snapshot||!commitToken(snapshot.head)||!commitToken(snapshot.main)||!snapshot.observedAt||!Number.isFinite(Date.parse(snapshot.observedAt))||Math.abs(Date.parse(now)-Date.parse(snapshot.observedAt))>60000)fail('Fresh independent repository coordination claim required');
  let ledger;try{ledger=validateCoordination(snapshot.state,p.identity.externalId)}catch{fail('Invalid independently read coordination ledger',503)}const work=ledger.work.find(x=>x.teamId===teamId&&x.runId===runId);
  if(!work||!same(work.issueIds,external))fail('Exact selected provider member coordination claim required');
