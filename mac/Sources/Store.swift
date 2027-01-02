@@ -75,6 +75,24 @@ enum LinkState {case disconnected,connecting,connected,failed}
     func projectReason(_ p:Project)->String{if projectLane(p)=="verifying" && p.presentationStatus?.key=="working"{return link == .connected ? "Worker lease expired; retained ownership needs reconciliation":"Cannot verify current worker lease while disconnected"};return p.presentationStatus?.reason ?? p.laneReason}
     func issueLabel(_ i:ManagedIssue)->String{let k=i.presentationStatus?.key ?? ["draft":"needs_review","closed":"closed","retired":"canceled","superseded":"canceled","open":"queued","approved":"queued","changes_requested":"queued"][i.status] ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==i.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
     func progressLabel(_ w:CommandProgress)->String{let k=w.presentationStatus?.key ?? "verifying";if k=="working",let p=state.projects.first(where:{$0.id==w.projectId}),!projectActive(p){return statusLabel("verifying")};return statusLabel(k)}
+    // One authoritative server membership list, locally downgraded only when a
+    // previously working lease has expired or the connection cannot verify it.
+    var statusUnits:[CommandStatusUnit]{
+        if let rows=state.commandDeck?.statusItems{return rows}
+        var rows=(state.issues ?? []).filter{$0.batchRootId==nil && $0.plannedBatchId==nil}.map{i in
+            let k=["draft":"needs_review","closed":"closed","retired":"canceled","superseded":"canceled","open":"queued","approved":"queued","changes_requested":"queued"][i.status] ?? "verifying";return CommandStatusUnit(id:i.id,kind:"issue",projectId:i.projectId,title:i.title,issueIds:[i.id],presentationStatus:i.presentationStatus ?? PresentationStatus(key:k,label:statusLabel(k),tone:"stale"))
+        }
+        for p in state.projects{for plan in p.batchAvailability?.plannedBatches ?? []{let k=plan.blockedReason==nil ? "queued":"blocked";rows.append(CommandStatusUnit(id:plan.id,kind:"planned_batch",projectId:p.id,title:"Planned Batch · \(plan.issueIds.count) Issues",issueIds:plan.issueIds,presentationStatus:PresentationStatus(key:k,label:statusLabel(k),tone:k=="blocked" ? "blocked":"waiting",reason:plan.blockedReason)))}}
+        return rows
+    }
+    func unitKey(_ item:CommandStatusUnit)->String{let k=item.presentationStatus.key;if k=="working",let p=state.projects.first(where:{$0.id==item.projectId}),!projectActive(p){return "verifying"};return k}
+    func unitReason(_ item:CommandStatusUnit)->String{if item.presentationStatus.key=="working" && unitKey(item)=="verifying"{return link == .connected ? "Worker lease expired; retained ownership needs reconciliation":"Cannot verify current worker lease while disconnected"};return item.presentationStatus.reason ?? ""}
+    func statusUnits(_ key:String)->[CommandStatusUnit]{statusUnits.filter{unitKey($0)==key}}
+    func statusCount(_ key:String)->Int{statusUnits(key).count}
+    func activeProgress(_ row:CommandProgress)->Bool{let k=row.presentationStatus?.key;if k=="working",let p=state.projects.first(where:{$0.id==row.projectId}),!projectActive(p){return false};return row.activeEvidence ?? (row.working || (row.releaseLabel != nil && ["deploying","verifying"].contains(k ?? "")))}
+    var workInProgress:[CommandProgress]{(state.commandDeck?.progress ?? []).filter{activeProgress($0)}}
+    func selectedProgress(_ id:String)->CommandProgress?{state.commandDeck?.progress?.first(where:{$0.id==id})}
+    var waitingStatusUnits:[CommandStatusUnit]{let active=Set(workInProgress.map{$0.id});return statusUnits.filter{u in let k=unitKey(u);return !active.contains(u.id) && (["queued","blocked","on_hold","verifying"].contains(k) || (k=="needs_review" && selectedProgress(u.id) != nil))}}
     var attention:[CommandAttention] {
         if let deck=state.commandDeck{return deck.attention}
         var result:[CommandAttention]=[]

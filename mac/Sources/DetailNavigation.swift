@@ -37,72 +37,22 @@ struct CommandAttentionDetail:View{
 struct CommandStatusDetail:View{
     @ObservedObject var m:WorkbenchStore
     let key:String
-
-    private struct PlannedRow:Identifiable{
-        let project:Project
-        let plan:PlannedBatch
-        var id:String{project.id+":"+plan.id}
-    }
-
-    var issues:[ManagedIssue]{
-        let label=m.statusLabel(key)
-        return (m.state.issues ?? []).filter{issue in
-            issue.batchRootId==nil && issue.plannedBatchId==nil && m.issueLabel(issue)==label
-        }
-    }
-
-    private var plannedRows:[PlannedRow]{
-        var result:[PlannedRow]=[]
-        for project in m.state.projects{
-            for plan in project.batchAvailability?.plannedBatches ?? []{
-                let status=plan.blockedReason==nil ? "queued":"blocked"
-                if status==key{result.append(PlannedRow(project:project,plan:plan))}
-            }
-        }
-        return result
-    }
-
-    var body:some View{
-        FlowScroll{content}
-    }
-
-    private var content:some View{
-        VStack(alignment:.leading,spacing:12){
-            Text(m.statusLabel(key)).font(.headline)
-            ForEach(issues){issue in issueRow(issue)}
-            ForEach(plannedRows){row in plannedRow(row)}
-            if issues.isEmpty && plannedRows.isEmpty{Text("No Current Issue Records").small()}
-        }.padding(24)
-    }
-
-    private func issueRow(_ issue:ManagedIssue)->some View{
-        let projectName=m.projectName(issue.projectId)
-        return Card{
-            HStack{
-                VStack(alignment:.leading,spacing:4){
-                    Text(issue.title).font(.headline)
-                    Text(projectName).small()
-                }
-                Spacer()
-                ButtonP(title:"Open Issue"){m.selectIssue(issue.id,projectId:issue.projectId)}
-                    .restoreDetailFocus(m,issue.id)
-            }
-        }
-    }
-
-    private func plannedRow(_ row:PlannedRow)->some View{
-        let project=row.project
-        let title="Planned Batch · "+String(row.plan.issueIds.count)+" Issues"
-        return Card{
-            HStack{
-                VStack(alignment:.leading,spacing:4){
-                    Text(title).font(.headline)
-                    Text(project.name).small()
-                }
-                Spacer()
-                ButtonP(title:"Issue Library"){m.selectIssues(project.id)}
-                    .restoreDetailFocus(m,project.id)
-            }
-        }
-    }
+    var body:some View{FlowScroll{VStack(alignment:.leading,spacing:12){
+        Text(m.statusLabel(key)).font(.headline)
+        ForEach(m.statusUnits(key)){item in CommandStatusRow(m:m,item:item)}
+        if m.statusUnits(key).isEmpty{Text("No Current Issue Records").small()}
+    }.padding(24)}}
+}
+struct CommandStatusRow:View{
+    @ObservedObject var m:WorkbenchStore
+    let item:CommandStatusUnit
+    var body:some View{Card{VStack(alignment:.leading,spacing:5){
+        Text(m.projectName(item.projectId)).small()
+        HStack{Text(item.title).font(.headline);Spacer();Badge(value:m.statusLabel(m.unitKey(item)))}
+        if !m.unitReason(item).isEmpty{Text(m.unitReason(item)).caption().fixedSize(horizontal:false,vertical:true)}
+        if item.kind == "planned_batch"{
+            Text(item.issueIds.map{id in m.state.issues?.first(where:{$0.id==id})?.title ?? "Retained member"}.joined(separator:" · ")).caption().fixedSize(horizontal:false,vertical:true)
+            ButtonP(title:"Issue Library"){m.selectIssues(item.projectId)}.restoreDetailFocus(m,item.projectId)
+        }else{ButtonP(title:"Open Issue"){m.selectIssue(item.id,projectId:item.projectId)}.restoreDetailFocus(m,item.id)}
+    }.frame(maxWidth:.infinity,alignment:.leading)}}
 }
