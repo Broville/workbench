@@ -1,5 +1,6 @@
 import {fixtureSourcePlan,qualifySource} from "./fixtures/source-delivery.mjs";
 import test from 'node:test';import assert from 'node:assert/strict';import {applyAction,demoState} from '../core/state.mjs';import {applyReport} from '../core/report.mjs';import {presentState} from '../core/status.mjs';
+import {pmContextCurrent} from '../core/pm-review.mjs';
 const now='2026-12-28T21:00:00.000Z',head='a'.repeat(40),repo='https://github.com/example/atlas',projectId='atlas';
 import {fixtureAction} from './fixtures/duplicate-qualified.mjs';
 const act=(s,type,payload)=>fixtureAction(s,{revision:s.revision,type,payload},{now}),q=s=>s.projects[0].queueControl;
@@ -21,10 +22,11 @@ test('exact approved batch is one worker and one PM; every external closure inde
  s=act(s,'pm.publish',pm(s));let r=s.pmReviews[0];assert.equal(r.batchIssues.length,2);
  await assert.rejects(lookup(s,s.issues[0],1,'premature-root-closure',{state:'closed'}),/terminal success/);
  s=act(s,'pm.decide',{projectId,issueId:a.id,id:r.id,revision:1,candidate:head,outcome:'approved'});
+ assert.equal(pmContextCurrent(s,s.projects[0],s.issues[0],s.pmReviews[0]),true);const staleMember=structuredClone(s);staleMember.issues[1].external.prHead='b'.repeat(40);assert.equal(pmContextCurrent(staleMember,staleMember.projects[0],staleMember.issues[0],staleMember.pmReviews[0]),false);
  const scope=await report(s,{type:'pm.merge_scope',issueId:a.id,id:r.id,revision:1,candidate:head,prUrl:repo+'/pull/4',reportId:'merge-scope'});
  assert.equal(scope.receipt.mergeScope.batchIssues.length,2);assert.equal(scope.receipt.executionPermit,false);
  s=(await applyReport(s,worker(a.id,'success',1),rootGrant,{now})).state;
- s=await qualifySource(s,rootGrant,now,a.id);s=(await lookup(s,s.issues[0],1,'root-closed',{state:'closed'})).state;assert.equal(q(s).activeIssueId,a.id);assert.ok(q(s).activeBatch);
+ s=await qualifySource(s,rootGrant,now,a.id);s=(await lookup(s,s.issues[0],1,'root-closed',{state:'closed'})).state;assert.equal(q(s).activeIssueId,a.id);assert.ok(q(s).activeBatch);assert.equal(pmContextCurrent(s,s.projects[0],s.issues[0],s.pmReviews[0]),true);
  s=(await lookup(s,s.issues[1],2,'member-closed',{state:'closed'})).state;assert.equal(q(s).activeIssueId,c.id);assert.equal(q(s).activeBatch,undefined);assert.deepEqual(q(s).lastBatch.issueIds,[a.id,b.id]);assert.equal(s.issues[0].status,'closed');assert.equal(s.issues[1].status,'closed');
 });
 test('batch split before execution requeues only requested members; changed member head invalidates combined PM',async()=>{
