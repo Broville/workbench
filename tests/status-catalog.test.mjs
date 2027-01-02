@@ -29,6 +29,6 @@ test("release, prior success, source-only, cancellation, intentional holds and i
  assert.equal(status({project:{...p,status:"shelved"}}),"Shelved");
  assert.equal(issueStatus(state(),{...i,status:"closed"},now).label,"Closed");
  assert.equal(issueStatus(state(),{...i,status:"retired"},now).label,"Canceled");
- assert.equal(issueStatus(state(),{...i,status:"verification_pending"},now).label,"Verifying");
+ assert.equal(issueStatus(state(),{...i,status:"verification_pending"},now).label,"Blocked");
  const project={...p,queueControl:{...p.queueControl,selectedRelease:{issueId:"i",phase:"qualified"}}};assert.equal(status({project,issues:[{...i,release:{plan:{policy:"source-only-after-pm"}}}]}),"Verifying");
 });

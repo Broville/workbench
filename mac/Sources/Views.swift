@@ -180,7 +180,7 @@ struct MiddlePane:View{
                     switch m.section{
                     case .today:
                         metric("Needs Review · Action Cards",m.attention.count,"rectangle.on.rectangle",P.accentText,focus:"attention"){m.openDetail(.attention)}
-                        ForEach(["queued","working","verifying","deploying","blocked","on_hold"],id:\.self){k in metric(m.statusLabel(k),m.state.commandDeck?.statusCounts?[k] ?? 0,"list.bullet.rectangle",P.accentText,focus:k){m.openDetail(.status(k))}}
+                        ForEach(["queued","working","verifying","deploying","blocked","on_hold"],id:\.self){k in metric(m.statusLabel(k),m.statusCount(k),"list.bullet.rectangle",P.accentText,focus:k){m.openDetail(.status(k))}}
                     case .projects:
                         ForEach(ProjectLanes.order,id:\.self){lane in if m.state.projects.contains(where:{m.projectLane($0)==lane}){LabelCaps(value:ProjectLanes.label(lane));ForEach(m.state.projects.filter{m.projectLane($0)==lane}){p in row(p.name,p.objective,m.projectLabel(p),p.id)}}}
                     case .issues:
@@ -232,18 +232,28 @@ struct TodayDetail:View {
             ForEach(Array(m.attention.prefix(3))){a in Card{HStack{VStack(alignment:.leading,spacing:5){Text(a.title).font(.system(size:15,weight:.semibold));Text(a.gate+" · "+m.projectName(a.projectId)).small()};Spacer();if let id=a.displayId{ButtonP(title:id){NSPasteboard.general.clearContents();NSPasteboard.general.setString(id,forType:.string);m.message="Copied "+id}};ButtonP(title:a.actionLabel,prominent:true){m.openAttention(a)}.restoreDetailFocus(m,a.targetId)}}}
             if m.attention.count>3{ButtonP(title:"View All "+String(m.attention.count)+" Requests"){m.openDetail(.attention)}.restoreDetailFocus(m,"attention")}
             heading("Work In Progress","")
-            if (m.state.commandDeck?.progress ?? []).isEmpty{Text("No Selected Work").small()}
-            ForEach(m.state.commandDeck?.progress ?? []){w in Card{VStack(alignment:.leading,spacing:7){
-                Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
-                HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:m.progressLabel(w),tint:w.presentationStatus?.key=="blocked" ? P.red:w.presentationStatus?.key=="working" ? P.green:P.amber)}
-
-                HStack{ButtonP(title:"Open Issue"){m.selectIssue(w.id,projectId:w.projectId)}.restoreDetailFocus(m,w.id);if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let u=w.ciEvidenceUrl{ButtonP(title:"CI Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}.restoreDetailFocus(m,r)};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
-            }}}
+            if m.workInProgress.isEmpty{Text("No Active Work").small()}
+            ForEach(m.workInProgress){w in CommandProgressRow(m:m,row:w)}
+            heading("Waiting Or Queued","")
+            if m.waitingStatusUnits.isEmpty{Text("No Waiting Work").small()}
+            ForEach(m.waitingStatusUnits){item in
+                if let w=m.selectedProgress(item.id){CommandProgressRow(m:m,row:w)}else{CommandStatusRow(m:m,item:item)}
+            }
             heading("Recent Activity","Latest meaningful milestones")
-            ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
+            ForEach(Array(ActivityProjection.groups(m.state).prefix(3))){g in HStack{Text(g.latest.project+" · "+g.latest.title).font(.system(size:13));Spacer();Badge(value:g.latest.event.presentationStatus?.label ?? g.latest.status,tint:m.activityStatusColor ? ActivityProjection.tint(g.latest.status):P.muted);Text(Stamp.display(g.latest.event.createdAt)).caption()}.padding(.vertical,6)}
         }.padding(24)
     }}
     func heading(_ title:String,_ sub:String)->some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:18,weight:.semibold));if !sub.isEmpty{Text(sub).caption()}}}
+}
+struct CommandProgressRow:View{
+    @ObservedObject var m:WorkbenchStore
+    let row:CommandProgress
+    var body:some View{let w=row;let key=m.statusUnits.first(where:{$0.id==w.id}).map{m.unitKey($0)} ?? w.presentationStatus?.key;Card{VStack(alignment:.leading,spacing:7){
+        Text(w.projectName+(w.batchCount>1 ? " · "+String(w.batchCount)+" Related Issues":"")).small()
+        HStack{Text(w.title).font(.system(size:15,weight:.semibold));Spacer();Badge(value:m.progressLabel(w),tint:key=="blocked" ? P.red:key=="working" ? P.green:P.amber)}
+        if !m.activeProgress(w){let reason=m.statusUnits.first(where:{$0.id==w.id}).map{m.unitReason($0)} ?? w.reason;if !reason.isEmpty{Text(reason).caption().fixedSize(horizontal:false,vertical:true)}}
+        HStack{ButtonP(title:"Open Issue"){m.selectIssue(w.id,projectId:w.projectId)}.restoreDetailFocus(m,w.id);if let u=w.releaseEvidenceUrl{ButtonP(title:"Release Evidence"){m.openReviewURL(u)}};if let u=w.ciEvidenceUrl{ButtonP(title:"CI Evidence"){m.openReviewURL(u)}};if let r=w.reviewId{ButtonP(title:"Open Review"){m.selectReview(r)}.restoreDetailFocus(m,r)};if let v=w.sourceIssue,let u=URL(string:v){Link("Source Issue",destination:u)};if let v=w.sourcePR,let u=URL(string:v){Link("PR",destination:u)};if let v=w.sourceChecks,let u=URL(string:v){Link("Checks",destination:u)}}
+    }}}
 }
 struct MediaView:View{
     @ObservedObject var m:WorkbenchStore

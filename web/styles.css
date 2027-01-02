@@ -186,3 +186,7 @@ body.manager-mode #mobile-nav .nav-label{white-space:normal;text-align:center}
 .patch-note-group h4{margin:0 0 4px;font-size:13px;color:var(--accent)}
 .patch-note-group ul{margin:0;padding-left:22px}
 .patch-note-group li{margin:4px 0;overflow-wrap:anywhere;line-height:1.5}
+
+button.summary-stat{border:0;background:transparent;padding:5px 6px;min-height:44px;font-weight:inherit;text-align:left;justify-content:flex-start;align-items:baseline}button.summary-stat:hover:not(:disabled){background:var(--raised)}button.summary-stat:disabled{opacity:1;cursor:default}
+
+.status-item-reason{display:block;margin-top:6px;line-height:1.45}

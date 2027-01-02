@@ -296,6 +296,9 @@ import UniformTypeIdentifiers
     verify(m.state.projects.filter{$0.id != ciProject.id}.allSatisfy{$0.ciPolicy?.revision==0},"Native unrelated per-project CI defaults preserved")
 
     verify(m.state.commandDeck?.schemaVersion==1 && m.attention.contains{$0.kind=="issue_draft"} && m.attention.contains{$0.kind=="pm_testing"} && m.attention.contains{$0.kind=="question"},"Native authoritative shared attention projection with distinct gate kinds")
+    let visibleStatusKeys=["queued","working","verifying","deploying","blocked","on_hold"]
+    verify(m.state.commandDeck?.statusItems != nil && Set(m.statusUnits.map{$0.id}).count==m.statusUnits.count && visibleStatusKeys.allSatisfy{m.statusCount($0)==m.state.commandDeck?.statusCounts?[$0]},"Native exact status membership agrees with shared header counts")
+    verify(m.workInProgress.allSatisfy{m.activeProgress($0)} && m.waitingStatusUnits.allSatisfy{unit in !m.workInProgress.contains(where:{$0.id==unit.id})},"Native genuine active work is disjoint from queued or waiting items")
     if let rp=m.state.projects.first(where:{$0.name=="Fictional Release Provenance"}),let release=m.state.pmReviews?.first(where:{$0.projectId==rp.id}),let plan=release.releasePlan{
         verify(plan.site?.priorSiteSourceSha != plan.site?.priorCanonicalSha && plan.candidateTree==String(repeating:"2",count:40),"Native exact typed release plan distinguishes canonical and private Site source")
         verify(m.state.commandDeck?.progress?.first(where:{$0.projectId==rp.id})?.releaseLabel=="Release Blocked" && rp.lane()=="releasing" && rp.lifecycle?.releaseLabel=="Release Blocked" && rp.ciMonitoring?.alerts.first?.status=="failed" && m.state.commandDeck?.progress?.first(where:{$0.projectId==rp.id})?.ciLabel=="CI Remediation Pending" && release.decision?.productionAuthorized==true && release.recordedScope.contains("normal Production promotion approved") && !m.attention.contains{$0.projectId==rp.id},"Native truthful exact release and CI remediation without extra Workbench gate")
@@ -318,6 +321,7 @@ import UniformTypeIdentifiers
         let planned=m.state.projects.first{$0.id==batch.id}
         verify(didPlan && planned?.queueControl?.activeIssueId==ids[0] && planned?.queueControl?.activeBatch==nil && planned?.batchAvailability?.plannedBatches?.first?.issueIds==later,"Native unified batch queues exactly selected companions without changing current selection")
         guard let plan=planned?.batchAvailability?.plannedBatches?.first,let pq=planned?.queueControl else{fatalError("Missing native planned batch fixture")}
+        verify(m.statusUnits.filter{$0.id==plan.id}.count==1 && m.statusUnits.first(where:{$0.id==plan.id})?.issueIds==later && !m.statusUnits.contains{later.contains($0.id)},"Native planned batch is counted once with exact member identities")
         let didPlanSplit=await m.write("queue.plan_split",["projectId":batch.id,"queueRevision":pq.revision,"planId":plan.id])
         guard let refreshed=m.state.projects.first(where:{$0.id==batch.id}),let refreshedQueue=refreshed.queueControl else{fatalError("Missing native queue after plan split")}
         verify(didPlanSplit && (refreshed.batchAvailability?.plannedBatches ?? []).isEmpty,"Native planned batch split remains independently available")

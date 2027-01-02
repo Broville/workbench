@@ -35,19 +35,37 @@ export function presentRecord(kind, value, now, hasPendingReview=false, state=nu
  if(kind==="issues")return {...value,draftDeleteEligible:draftPurgeEligible(context.projects.find(p=>p.id===value.projectId),value,context.workstreams||[]),presentationStatus:issueStatus(context,value,now)};
  if(kind==="pmReviews"){const evidence=deliveryEvidenceProjection(value);return {...value,...evidence!==undefined?{deliveryEvidenceText:evidence}:{},presentationStatus:reviewStatus(value)}}
  if(["reviews","questions"].includes(kind))return {...value,presentationStatus:reviewStatus(value)};
- if(kind==="events"&&value.status)return {...value,presentationStatus:eventStatus(value.status)};
+ if(kind==="events"&&value.status)return {...value,presentationStatus:eventStatus(value.status,value.type)};
  return value;
 }
 export function presentState(state, now = new Date().toISOString()) {
  const deck=commandDeck(state,now);
  const projects=state.projects.map(p=>({...presentRecord("projects",p,now,[...state.reviews,...(state.pmReviews||[]),...(state.questions||[])].some(r=>r.projectId===p.id&&r.status==="pending"),state),batchAvailability:batchAvailability(state,p)}));
  const issues=(state.issues||[]).filter(i=>i.status!=="purged").map(i=>presentRecord("issues",i,now,false,state));
+ // One compact set of counted units and their membership: no duplicated
+ // batch companions, no independent client-side filtering of raw records.
+ const keyStatus=(key,reason)=>({...STATUS_CATALOG[key],reason});
+ const byProject=new Map(projects.map(p=>[p.id,p])),byIssue=new Map(issues.map(i=>[i.id,i]));
+ const planMembers=new Set(),statusItems=[];
+ for(const p of projects)for(const plan of p.batchAvailability.plannedBatches?.length?p.batchAvailability.plannedBatches:p.queueControl?.plannedBatches||[]){
+  const members=(plan.issueIds||[]).filter(id=>byIssue.get(id)?.projectId===p.id);
+  const blocked=plan.blockedReason||p.queueControl?.plannedBlocked?.planId===plan.id&&p.queueControl.plannedBlocked.reason||members.length!==(plan.issueIds||[]).length&&"Planned batch member needs reconciliation";
+  const status=p.status==="shelved"?keyStatus("on_hold","Project shelved"):blocked?keyStatus("blocked",blocked):keyStatus("queued","Planned batch awaiting eligible dispatch");
+  for(const id of members){const i=byIssue.get(id);if(i.plannedBatchId===plan.id){planMembers.add(id);if(i.status==="open")i.presentationStatus=status;}}
+  statusItems.push({id:plan.id,kind:"planned_batch",projectId:p.id,title:"Planned Batch · "+(plan.issueIds||[]).length+" Issues",issueIds:[...(plan.issueIds||[])],presentationStatus:status});
+ }
+ const grouped=new Map();
+ for(const i of issues){const root=byIssue.get(i.batchRootId);if(root&&root.projectId===i.projectId&&!planMembers.has(i.id)){const ids=grouped.get(root.id)||[];ids.push(i.id);grouped.set(root.id,ids);}}
+ for(const i of issues){const root=byIssue.get(i.batchRootId);if(planMembers.has(i.id)||root&&root.projectId===i.projectId)continue;
+  if(i.plannedBatchId&&!planMembers.has(i.id)&&i.status==="open")i.presentationStatus=keyStatus("blocked","Planned batch record missing; reconciliation required");
+  const batch=byProject.get(i.projectId)?.queueControl?.activeBatch,ids=batch?.rootIssueId===i.id?batch.issueIds.filter(id=>byIssue.get(id)?.projectId===i.projectId):[i.id,...grouped.get(i.id)||[]];
+  statusItems.push({id:i.id,kind:"issue",projectId:i.projectId,title:i.title,issueIds:ids,presentationStatus:i.presentationStatus});
+ }
  const byId=new Map(issues.map(i=>[i.id,i.presentationStatus]));
- const progress=deck.progress.map(w=>({...w,presentationStatus:byId.get(w.id)}));
+ const progress=deck.progress.map(w=>{const status=byId.get(w.id),key=status?.key;return {...w,presentationStatus:status,activeEvidence:key==="working"?w.working===true||w.currentLease===true:key==="deploying"?!!w.releaseLabel:key==="verifying"?!!w.verificationEvidence:false}});
  const counts=Object.fromEntries(Object.keys(STATUS_CATALOG).map(k=>[k,0]));
- for(const i of issues)if(!i.batchRootId&&!i.plannedBatchId)counts[i.presentationStatus.key]++;
- for(const p of projects)for(const plan of p.batchAvailability.plannedBatches||[])counts[plan.blockedReason?"blocked":"queued"]++;
- return {...state,...(state.workshopSessions?{workshopSessions:state.workshopSessions.map(w=>chatProjection(state,w,now))}:{}),statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts},observedAt:now,projects,issues,intakes:(state.intakes||[]).filter(i=>!i.purged),
- workstreams:state.workstreams.filter(visibleWorkstream).map(w=>({...presentRecord("workstreams",w,now,false,state),orphanRemovalEligible:eligibleOrphan(state,w)})),
+ for(const i of statusItems)counts[i.presentationStatus.key]++;
+ return {...state,...(state.workshopSessions?{workshopSessions:state.workshopSessions.map(w=>chatProjection(state,w,now))}:{}),statusCatalog:STATUS_CATALOG,commandDeck:{...deck,progress,statusCounts:counts,statusItems},observedAt:now,projects,issues,intakes:(state.intakes||[]).filter(i=>!i.purged),
+ workstreams:state.workstreams.filter(visibleWorkstream).map(w=>({...presentRecord("workstreams",w,now,false,state),...(w.id?.startsWith("issue:")&&byId.has(w.id.slice(6))?{presentationStatus:byId.get(w.id.slice(6))}:{}),orphanRemovalEligible:eligibleOrphan(state,w)})),
  ...Object.fromEntries(["reviews","pmReviews","questions","events"].filter(k=>Array.isArray(state[k])).map(k=>[k,state[k].map(v=>presentRecord(k,v,now,false,state))]))};
 }
