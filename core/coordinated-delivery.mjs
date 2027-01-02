@@ -56,7 +56,7 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
   if(data.length!==blob.size)fail('Provider ledger byte length mismatch',503);const prefix=new TextEncoder().encode('blob '+data.length+'\0'),all=new Uint8Array(prefix.length+data.length);all.set(prefix);all.set(data,prefix.length);
   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',all)),x=>x.toString(16).padStart(2,'0')).join('');if(actual!==blob.sha)fail('Provider ledger blob digest mismatch',503);
   let state;try{state=validateCoordination(JSON.parse(new TextDecoder().decode(data)),project.identity.externalId)}catch{fail('Invalid provider coordination ledger',503)}
-  let compatibilityProof=null;
+  let compatibilityProof=null,premergeProof=null;
   if(compatibility){
    const {priorCandidate,priorTree,mainCommit,mainTree,candidate,candidateTree,parents,prUrl}=compatibility;
    if(![priorCandidate,priorTree,mainCommit,mainTree,candidate,candidateTree].every(commitToken)||mainCommit!==main||!same(parents,[priorCandidate,mainCommit]))fail('Exact ordinary compatibility main and ordered parents required');
@@ -73,7 +73,12 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
    // page size. Only ancestry metadata is needed, including for an empty
    // page two. Keep the existing response bound and final exact ref checks.
    const [pull,comparison]=await Promise.all([get('/pulls/'+m[3]),get('/compare/'+main+'...'+releaseCheck.candidate+'?per_page=1&page=2')]);
-   if(pull.html_url!==releaseCheck.prUrl||pull.state!=='open'||pull.head?.sha!==releaseCheck.candidate||pull.base?.ref!=='main'||String(pull.base?.repo?.id)!==project.identity.externalId||comparison.merge_base_commit?.sha!==main||comparison.behind_by!==0||!['ahead','identical'].includes(comparison.status))fail('Latest provider main is not in exact designated candidate; compatibility requalification required');
+   const samePull=pull.html_url===releaseCheck.prUrl&&pull.state==='open'&&pull.head?.sha===releaseCheck.candidate&&pull.base?.ref==='main'&&String(pull.base?.repo?.id)===project.identity.externalId;
+   if(releaseCheck.mode==='defer_premerge'){
+    const object=await get('/git/commits/'+releaseCheck.candidate),base=comparison.merge_base_commit?.sha;
+    if(!samePull||pull.merged!==false||!commitToken(releaseCheck.candidateTree)||object.sha!==releaseCheck.candidate||object.tree?.sha!==releaseCheck.candidateTree||comparison.status!=='diverged'||!Number.isSafeInteger(comparison.ahead_by)||comparison.ahead_by<1||!Number.isSafeInteger(comparison.behind_by)||comparison.behind_by<1||!commitToken(base)||base===main||base===releaseCheck.candidate)fail('Exact open unmerged premerge candidate and genuine changed main required');
+    premergeProof={prUrl:releaseCheck.prUrl,candidate:releaseCheck.candidate,tree:releaseCheck.candidateTree,main,mergeBase:base,ahead:comparison.ahead_by,behind:comparison.behind_by,status:comparison.status};
+   }else if(!samePull||comparison.merge_base_commit?.sha!==main||comparison.behind_by!==0||!['ahead','identical'].includes(comparison.status))fail('Latest provider main is not in exact designated candidate; compatibility requalification required');
   }
   if(merge){
    if(!commitToken(merge.mainSha)||merge.mainSha!==main||!commitToken(merge.candidate)||!commitToken(merge.mainTree))fail('Exact provider current-main merge identity required');
@@ -82,7 +87,7 @@ export function createGitHubCoordinationReader({fetcher=fetch,token=null,refresh
    if(object.sha!==main||object.tree?.sha!==merge.mainTree||!same(object.parents?.map(x=>x.sha),merge.parents)||pull.merged!==true||pull.merge_commit_sha!==main||pull.head?.sha!==merge.candidate||String(pull.base?.repo?.id)!==project.identity.externalId)fail('Provider actual merge evidence changed');
   }
   const [afterHead,afterMain]=await Promise.all([ref(COORDINATION_REF.slice(5)),ref('heads/main')]);if(afterHead!==head||afterMain!==main)fail('Provider coordination or main changed during read; reconcile',409);
-  return {head,main,state,observedAt:clock(),compatibilityProof};
+  return {head,main,state,observedAt:clock(),compatibilityProof,premergeProof};
  };
 }
 const defaultReader=createGitHubCoordinationReader();
@@ -97,7 +102,7 @@ export async function authorizeCoordinatedOperation(state,payload,{now,reader=de
  const rid=payload.type==='worker.lifecycle'?payload.runId:p.worker?.runId;if(!rid)fail('Exact selected worker coordination required');
  const teamId=await teamCoordinationId(root.workflow.teamId),runId=await runCoordinationId(rid);
  const memberIds=p.queueControl.activeBatch?.issueIds??[root.id],external=memberIds.map(id=>state.issues.find(i=>i.id===id&&i.projectId===p.id)?.external?.externalId);
- let snapshot;try{snapshot=await reader(p,{compatibility:payload.type==='delivery.practice'&&payload.phase==='requalify'?payload:null,merge:payload.type==='release.record'&&payload.phase==='merged'?payload.merge:null,releaseCheck:payload.type==='pm.merge_scope'?{prUrl:payload.prUrl,candidate:payload.candidate}:payload.type==='pm.showcase'&&payload.candidateType!=='evidence_only'?{prUrl:root.external?.prUrl,candidate:payload.candidate}:null})}catch(e){if(e instanceof APIError)throw e;fail('Independent repository coordination read unavailable',503)}
+ let snapshot;try{snapshot=await reader(p,{compatibility:payload.type==='delivery.practice'&&payload.phase==='requalify'?payload:null,merge:payload.type==='release.record'&&payload.phase==='merged'?payload.merge:null,releaseCheck:payload.type==='release.record'&&payload.phase==='defer_premerge'?{mode:'defer_premerge',prUrl:root.external?.prUrl,candidate:payload.candidate,candidateTree:root.release?.plan?.candidateTree}:payload.type==='pm.merge_scope'?{prUrl:payload.prUrl,candidate:payload.candidate}:payload.type==='pm.showcase'&&payload.candidateType!=='evidence_only'?{prUrl:root.external?.prUrl,candidate:payload.candidate}:null})}catch(e){if(e instanceof APIError)throw e;fail('Independent repository coordination read unavailable',503)}
  if(!snapshot||!commitToken(snapshot.head)||!commitToken(snapshot.main)||!snapshot.observedAt||!Number.isFinite(Date.parse(snapshot.observedAt))||Math.abs(Date.parse(now)-Date.parse(snapshot.observedAt))>60000)fail('Fresh independent repository coordination claim required');
  let ledger;try{ledger=validateCoordination(snapshot.state,p.identity.externalId)}catch{fail('Invalid independently read coordination ledger',503)}const work=ledger.work.find(x=>x.teamId===teamId&&x.runId===runId);
  if(!work||!same(work.issueIds,external))fail('Exact selected provider member coordination claim required');
@@ -143,6 +148,14 @@ export async function authorizeCoordinatedOperation(state,payload,{now,reader=de
   }
   if(review.id!==payload.id||review.revision!==payload.revision||review.candidate!==payload.candidate||review.decision.mergeAuthorized!==true||!review.releasePlan)fail('Exact approved review and release plan required');
   const reviewHash=await reviewCoordinationDigest(review),target=await targetCoordinationId(review.releasePlan,p.identity.externalId),slot=ledger.release;
+  if(payload.type==='release.record'&&payload.phase==='defer_premerge'){
+   const v=snapshot.premergeProof,old=root.release;
+   if(!old||old.phase!=='blocked'||old.reviewId!==review.id||old.revision!==review.revision||old.candidate!==review.candidate||!same(old.plan,review.releasePlan)||!v||v.prUrl!==review.source.prUrl||v.candidate!==review.candidate||v.tree!==review.releasePlan.candidateTree||v.main!==snapshot.main||v.status!=='diverged'||!Number.isSafeInteger(v.ahead)||v.ahead<1||!Number.isSafeInteger(v.behind)||v.behind<1||!commitToken(v.mergeBase)||v.mergeBase===v.main||v.mergeBase===v.candidate||work.main!==snapshot.main||slot||ledger.queue.some(x=>x.teamId===teamId))fail('Exact deferred unmerged premerge scope, retained claim and empty release slot required');
+   if(review.appUrl&&review.releasePlan.policy!=='source-only-after-pm'){
+    const stageTarget=await stagingCoordinationId(review.appUrl),stage=ledger.staging.find(x=>x.target===stageTarget&&x.teamId===teamId&&x.runId===runId&&x.fence===work.fence&&x.candidate===review.candidate&&x.tree===review.releasePlan.candidateTree);if(!stage)fail('Exact approved Staging reservation required before premerge reconciliation');proof.stage={...stage,targetOrigin:origin(review.appUrl),observedAt:snapshot.observedAt};
+   }
+   proof.premerge={...v,review:reviewHash,target};return proof;
+  }
   if(!slot||slot.teamId!==teamId||slot.runId!==runId||slot.fence!==work.fence||slot.candidate!==review.candidate||slot.tree!==review.releasePlan.candidateTree||slot.review!==reviewHash||slot.target!==target)fail('Exact approved review repository release slot required');
   if(payload.type==='pm.merge_scope'){
    if(slot.merged||slot.main!==snapshot.main)fail('Latest main compatibility must be rechecked before merge');
@@ -160,5 +173,5 @@ export async function authorizeCoordinatedOperation(state,payload,{now,reader=de
 }
 export function retainCoordinationProof(state,payload,proof){
  if(!proof)return;const p=state.projects.find(x=>x.id===payload.projectId),root=scopeRoot(state,p,payload);if(!root)return;
- const prior=root.workflowCoordination??{},safe={...proof};delete safe.compatibilityAuthority;root.workflowCoordination={...prior,...safe,...proof.stage?{}:prior.stage?{stage:prior.stage}:{},...proof.release?{}:prior.release?{release:prior.release}:{}};
+ const prior=root.workflowCoordination??{},safe={...proof};delete safe.compatibilityAuthority;delete safe.premerge;root.workflowCoordination={...prior,...safe,...proof.stage?{}:prior.stage?{stage:prior.stage}:{},...proof.release?{}:prior.release?{release:prior.release}:{}};
 }
