@@ -1,5 +1,6 @@
 // Server-owned GitHub App verification identity. No caller token, URL, or grant.
 import {APIError} from './state.mjs';
+import {createAppOAuth,oauthCredentials} from './github-app-oauth.mjs';
 const enc=new TextEncoder(), dec=new TextDecoder();
 const allowed=Object.freeze({metadata:'read',contents:'read',pull_requests:'read'});
 export const githubPermissions=allowed;
@@ -59,9 +60,9 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
  }
  function discoveredApp(a){if(!accountName(a?.owner?.login)||!['Organization','User'].includes(a.owner.type))fail('GitHub App owner could not be identified',409);return appIdentity(a,a.owner.login.toLowerCase(),a.owner.type,true)}
  async function inspectRegistration(id,pem){const jwt=await appJWT({id,pem},clock()),a=discoveredApp(await api('/app',{jwt}));if(a.id!==id)fail('GitHub App identity changed',409);return {...a,pem,shared:true}}
- async function conversionDiscover(code){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=discoveredApp(a);await appJWT({...id,pem:a.pem},clock());return {...id,pem:a.pem,shared:true}}
+ async function conversionDiscover(code){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=discoveredApp(a);await appJWT({...id,pem:a.pem},clock());const oauth=oauthCredentials(a.client_id,a.client_secret);return {...id,pem:a.pem,shared:true,...oauth?{oauth}: {}}}
  async function conversion(code,owner,type){if(typeof code!=='string'||! /^[A-Za-z0-9_-]{1,200}$/.test(code))fail('Invalid GitHub authorization code',400);const a=await api('/app-manifests/'+code+'/conversions',{method:'POST'}),id=appIdentity(a,owner,type);await appJWT({...id,pem:a.pem},clock());return {...id,pem:a.pem}}
- async function describe(app){const jwt=await appJWT(app,clock()),a=appIdentity(await api('/app',{jwt}),app.owner,app.type,app.shared===true);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug)fail('GitHub App identity changed',409);return {jwt,name:a.name}}
+ async function describe(app){const jwt=await appJWT(app,clock()),raw=await api('/app',{jwt}),a=appIdentity(raw,app.owner,app.type,app.shared===true);if(a.id!==app.id||a.ownerId!==app.ownerId||a.slug!==app.slug||app.oauth&&raw.client_id!==undefined&&raw.client_id!==app.oauth.clientId)fail('GitHub App identity changed',409);return {jwt,name:a.name}}
  async function inspect(app){return (await describe(app)).jwt}
  async function appName(app){return (await describe(app)).name}
  async function recover(id,owner,type,pem){const jwt=await appJWT({id,pem},clock()),a=appIdentity(await api('/app',{jwt}),owner,type);if(a.id!==id)fail('GitHub App identity changed',409);return {...a,pem}}
@@ -115,5 +116,5 @@ export function createAppProvider({fetcher=globalThis.fetch,clock=()=>Date.now()
   if(typeof r.token!=='string'||r.token.length<20||r.token.length>8192||!/^ghs_[A-Za-z0-9_.-]+$/.test(r.token)||!exactReadPermissions(r.permissions)||!Number.isFinite(expires)||expires<=clock()+60000||expires>clock()+7200000||r.repositories!==undefined&&(!Array.isArray(r.repositories)||r.repositories.length!==1||r.repositories[0].id!==repo.id))fail('GitHub returned an invalid restricted installation token');
   return {token:r.token,expires};
  }
- return {conversion,conversionDiscover,inspectRegistration,discoverInstall,verifyNamedInstall,verifyApp,recover,verifyInstall,verifyAccountInstall,token,appName,uninstall,listRepositories};
+ return {conversion,conversionDiscover,inspectRegistration,discoverInstall,verifyNamedInstall,verifyApp,recover,verifyInstall,verifyAccountInstall,token,appName,uninstall,listRepositories,oauth:createAppOAuth({fetcher,clock})};
 }
